@@ -84,7 +84,7 @@ test('month switch during an in-flight report load supersedes old loading and fi
     const ui=initMonthlyReports({source:()=>null,vault:()=>vault,openMonth:()=>{}});
     ui.openPeriod('2026-11');ui.render();
     assert.equal(ui.isBusy(),true);
-    assert.ok(root.querySelector('.reports-controls'));assert.ok(walk(root).some(n=>n.textContent==='読み込み中…'));assert.equal(root.querySelector('.reports-metrics'),null);
+    assert.ok(root.querySelector('.reports-controls'));assert.ok(!walk(root).some(n=>n.textContent==='読み込み中…'),'the activity toast is the only loading message');assert.equal(root.querySelector('.reports-metrics'),null);
     ui.openPeriod('2026-10');ui.render();
     assert.equal(ui.isBusy(),true);
     pending.get('2026-11').resolve([[],null]);

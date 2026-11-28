@@ -11,7 +11,7 @@ import {monthNavigator,localMonth} from './period-navigator.js';
 import { pointBenefitsSection,archivedPointCoverage } from './point-benefits.js';
 
 type ReportComparisonState='unchecked'|'checking'|'unchanged'|'changed'|'unavailable';
-export interface MonthlyReportsUi { render():void; openPeriod(period:string):void; reset():void; isBusy():boolean; isDirty():boolean }
+export interface MonthlyReportsUi { render():void; refreshSource():void; openPeriod(period:string):void; reset():void; isBusy():boolean; isDirty():boolean }
 export interface MonthlyReportsDeps { source():MonthlySource|null; vault():LiveVault|null }
 const today=localMonth;
 const yen=(value:number|null)=>sharedYen(value,0,DATA_STATUS.missing);
@@ -69,7 +69,7 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
   let periods:string[]=[];let archiveYear=today().slice(0,4);let busy=false;let saving=false;let message='';let draft='';let chosenRevision:string|null=null;
   let request=0;let comparisonRequest=0;let comparison:ReportComparisonState='unchecked';let loadFailed=false;let draftConflict=false;
   const confirmationOwner={};
-  const drafts=new Map<string,{note:string;revision:string|null}>();
+  const drafts=new Map<string,{note:string;revision:string|null;baseNote:string}>();
   const active=()=>deps.vault()?.unlocked===true;
   function reset():void {++request;cancelConfirmation(confirmationOwner);selected=today();archiveYear=selected.slice(0,4);loadedPeriod='';archive=null;periods=[];busy=false;saving=false;message='';draft='';comparison='unchecked';++comparisonRequest;loadFailed=false;draftConflict=false;chosenRevision=null;drafts.clear();container.replaceChildren();}
   async function fetch():Promise<void>{
@@ -82,7 +82,9 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
       periods=list;archive=document;loadedPeriod=selected;
       if(drafts.get(selected)?.note===(document?.current.note??''))drafts.delete(selected);
       const held=drafts.get(selected);
-      draftConflict=!!held&&held.revision!==(document?.current.id??null);
+      const remoteNote=document?.current.note??'';
+      draftConflict=!!held&&held.revision!==(document?.current.id??null)&&held.baseNote!==remoteNote;
+      if(held&&!draftConflict){held.revision=document?.current.id??null;held.baseNote=remoteNote;}
       draft=held?.note??document?.current.note??'';comparison='unchecked';++comparisonRequest;loadFailed=false;chosenRevision=null;
       // Only decrypted in the unlocked session. Do not cache report bodies in browser storage.
       message='';
@@ -101,6 +103,8 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
         result=await vault.saveArchivedReportNote(selected,draft,archive.current.id);
       }else{
         const source=deps.source();if(!source)throw new Error('現在の集計データを確認できません。');
+        // Check again at the write boundary, even if an older button was enabled.
+        if(source.payroll.loading){finishActivity('月次レポート');return;}
         const snapshot=reportSnapshot(selected,source);
         result=await vault.saveArchivedReport(snapshot,draft,archive?.current.id??null);
       }
@@ -150,6 +154,59 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     return true;
   }
   let renderedPeriod='';
+  function liveSource():MonthlySource|null {
+    // A failed source read must not hide a stored report or its memo.
+    try{return deps.source();}catch{return null;}
+  }
+  function livePreview(source:MonthlySource|null):{snapshot:ReportSnapshot|null;error:boolean}{
+    try{return {snapshot:source?reportSnapshot(selected,source):null,error:false};}
+    catch{return {snapshot:null,error:true};}
+  }
+  function updateLiveControls(submit:HTMLButtonElement,status:HTMLElement,error:HTMLElement,source:MonthlySource|null,preview:ReturnType<typeof livePreview>):void {
+    const loading=source?.payroll.loading===true;
+    status.textContent=loading?'給与を読み込み中…':!source?.payroll.ready?'Payroll未同期':!source.payroll.entries.some(entry=>entry.paidOn.slice(0,7)===selected)?'給与実績なし':'';
+    status.hidden=!status.textContent;
+    error.textContent=preview.error?'プレビューを算出できません。集計データを確認してください。':'';
+    error.hidden=!preview.error;error.className=preview.error?'reports-preview-error reports-feedback-error':'reports-preview-error';
+    submit.disabled=busy||loadFailed||draftConflict||loading||(!archive&&!preview.snapshot);
+  }
+  function reportParts(snapshot:ReportSnapshot|null,revision:MonthlyReportDocument['current']|null):{before:HTMLElement[];after:HTMLElement[]}{
+    const before:HTMLElement[]=[],after:HTMLElement[]=[];
+    if(snapshot){
+      const heading=el('div','reports-revision-bar');heading.append(el('strong','',`${month(selected)} · ${chosenRevision?'過去の版':revision?'保存済み':'未保存プレビュー'}`));
+      if(revision)heading.append(el('span','reports-muted',`保存：${formatDateTime(revision.savedAt,true)}`));
+      if(chosenRevision){const latest=button('最新版へ戻る',()=>{if(busy)return;chosenRevision=null;comparison='unchecked';render();void compareSource();});latest.disabled=busy;heading.append(latest);}
+      before.push(heading,reportMetrics(snapshot));
+      // Stored quality belongs to the saved version, not the live Payroll state.
+      const quality=revision?snapshot.quality:snapshot.quality.filter(item=>item!=='Payroll未同期');
+      if(quality.length)before.push(el('p','reports-quality',(revision&&quality.includes('Payroll未同期')?'保存時：':'')+quality.join(' · ')));
+      const detail=el('details','reports-detail');detail.append(el('summary','','収支・口座の内訳'));
+      const body=el('div','reports-detail-body');renderSnapshot(body,snapshot,false);detail.append(body);after.push(detail);
+      if(snapshot.points)after.push(pointBenefitsSection('推定ポイント',snapshot.points,archivedPointCoverage(snapshot)));
+    }else before.push(el('p','reports-muted','未保存・集計データ未取得'));
+    if(!revision)for(const node of [...before,...after])node.classList.add('reports-live-preview');
+    return {before,after};
+  }
+  // Only the live preview and save controls depend on Payroll. Do not detach
+  // the existing textarea or its ancestors (IME, caret and focus stay intact).
+  function refreshSource():void {
+    const memo=container.querySelector<HTMLTextAreaElement>('#reports-memo');
+    const control=memo?.closest<HTMLElement>('.reports-panel');
+    if(!memo||!control||!active()||busy||loadedPeriod!==selected||renderedPeriod!==selected){render();return;}
+    const submit=control.querySelector<HTMLButtonElement>('.save-action');
+    const status=control.querySelector<HTMLElement>('.reports-payroll-status');
+    const error=control.querySelector<HTMLElement>('.reports-preview-error');
+    if(!submit||!status||!error){render();return;}
+    const source=liveSource(),preview=archive?{snapshot:null,error:false}:livePreview(source);
+    updateLiveControls(submit,status,error,source,preview);
+    if(!archive){
+      const wasOpen=container.querySelector<HTMLDetailsElement>('details.reports-live-preview')?.open??false;
+      const parts=reportParts(preview.snapshot,null);
+      for(const node of container.querySelectorAll(':scope > .reports-live-preview'))node.remove();
+      control.before(...parts.before);control.after(...parts.after);
+      const details=container.querySelector<HTMLDetailsElement>('details.reports-live-preview');if(details)details.open=wasOpen;
+    }
+  }
   function render():void{
     const openDetails=renderedPeriod===selected?Array.from(container.querySelectorAll<HTMLDetailsElement>('details.reports-detail')).map(node=>node.open):[];
     renderedPeriod=selected;container.replaceChildren();
@@ -172,8 +229,7 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     // Keep failures beside the operation, even after the activity card expires.
     if(loadedPeriod!==selected){
       if(loadFailed){const error=el('p','reports-feedback-error',message);error.setAttribute('role','alert');container.append(error);}
-      else if(busy){const pending=el('p','reports-muted','読み込み中…');pending.setAttribute('role','status');container.append(pending);}
-      else void fetch();
+      else if(!busy)void fetch();
       return;
     }
     if(periods.length){
@@ -205,8 +261,14 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     const state=archive?.current;
     if(state){const notice=el('p','reports-quality reports-source-changed');notice.setAttribute('role','status');control.body.append(notice);}
     if(draftConflict){
-      control.body.append(el('p','reports-quality','別の端末でメモが更新されました。編集中の内容を確認してください。'));
-      const discard=button('編集を破棄',async()=>{
+      control.body.append(el('p','reports-quality','別の端末でメモが更新されました。使用する内容を選んでください。'));
+      const latest=el('div','reports-row');latest.append(el('span','','保存済みのメモ'),el('p','reports-insight',state?.note||'（空欄）'));control.body.append(latest);
+      const keep=button('編集中のメモを採用',()=>{
+        if(busy||!active()||!draftConflict||chosenRevision||loadedPeriod!==selected||archive?.current.id!==state?.id)return;
+        drafts.set(selected,{note:draft,revision:state?.id??null,baseNote:state?.note??''});
+        draftConflict=false;render();
+      });keep.disabled=busy||!!chosenRevision;control.body.append(keep);
+      const discard=button('保存済みのメモを採用',async()=>{
         const id=request,period=selected,vault=deps.vault(),note=draft,revision=archive?.current.id;
         if(!await requestConfirmation({owner:confirmationOwner,title:'編集中のメモを破棄しますか？',message:'保存済みの最新レポートを表示します。',acceptLabel:'破棄する',destructive:true}))return;
         if(id!==request||period!==selected||vault!==deps.vault()||!vault?.unlocked||busy||!draftConflict||draft!==note||archive?.current.id!==revision)return;
@@ -220,34 +282,28 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
       draft=memo.value;
       // Keep the original revision during a conflict; typing cannot approve a remote overwrite.
       if(!draftConflict&&draft===(archive?.current.note??''))drafts.delete(selected);
-      else {const held=drafts.get(selected);drafts.set(selected,{note:draft,revision:held?held.revision:archive?.current.id??null});}
+      else {const held=drafts.get(selected);drafts.set(selected,{note:draft,revision:held?held.revision:archive?.current.id??null,baseNote:held?held.baseNote:archive?.current.note??''});}
       const noteOnly=container.querySelector<HTMLButtonElement>('.reports-note-only');
       if(noteOnly)noteOnly.disabled=busy||loadFailed||draftConflict||draft===archive?.current.note;
     });
     control.body.append(memo);
+    const source=liveSource();
+    const revision=chosenRevision?archive?.history.find(item=>item.id===chosenRevision)??state:state;
+    const preview=revision?{snapshot:null,error:false}:livePreview(source);
     const submit=button(state?'レポートを更新':'レポートを作成',()=>{void save();},'save-action');
-    submit.disabled=busy||loadFailed||draftConflict;control.body.append(submit);
+    control.body.append(submit);
+    const status=el('p','reports-muted reports-payroll-status');control.body.append(status);
+    const previewError=el('p','reports-preview-error');control.body.append(previewError);
+    updateLiveControls(submit,status,previewError,source,preview);
     if(state){
       const noteOnly=button('メモのみ保存',()=>{void save(true);},'secondary-action reports-note-only');
       noteOnly.disabled=busy||loadFailed||draftConflict||draft===state.note;control.body.append(noteOnly);
     }
-    const revision=chosenRevision?archive?.history.find(item=>item.id===chosenRevision)??state:state;
-    let preview:ReportSnapshot|null=null;
-    if(!revision){const source=deps.source();if(source)try{preview=reportSnapshot(selected,source);}catch{control.body.append(el('p','reports-feedback-error','プレビューを算出できません。集計データを確認してください。'));submit.disabled=true;}}
-    const snapshot=revision?.snapshot??preview;
-    if(snapshot){
-      const heading=el('div','reports-revision-bar');heading.append(el('strong','',`${month(selected)} · ${chosenRevision?'過去の版':revision?'保存済み':'未保存プレビュー'}`));
-      if(revision)heading.append(el('span','reports-muted',`保存：${formatDateTime(revision.savedAt,true)}`));
-      if(chosenRevision){const latest=button('最新版へ戻る',()=>{if(busy)return;chosenRevision=null;comparison='unchecked';render();void compareSource();});latest.disabled=busy;heading.append(latest);}
-      container.append(heading);
-      container.append(reportMetrics(snapshot));
-      if(snapshot.quality.length)container.append(el('p','reports-quality',snapshot.quality.join(' · ')));
-      if(chosenRevision&&revision)container.append(el('p','reports-insight',revision.note||'この版のメモはありません。'));
-      else container.append(control.root);
-      const detail=el('details','reports-detail');detail.append(el('summary','','収支・口座の内訳'));
-      const body=el('div','reports-detail-body');renderSnapshot(body,snapshot,false);detail.append(body);container.append(detail);
-      if(snapshot.points)container.append(pointBenefitsSection('推定ポイント',snapshot.points,archivedPointCoverage(snapshot)));
-    }else{container.append(el('p','reports-muted','未保存・集計データ未取得'),control.root);submit.disabled=true;}
+    const parts=reportParts(revision?.snapshot??preview.snapshot,revision??null);
+    container.append(...parts.before);
+    if(chosenRevision&&revision)container.append(el('p','reports-insight',revision.note||'この版のメモはありません。'));
+    else container.append(control.root);
+    container.append(...parts.after);
     if(archive?.history.length){
       const history=el('details','reports-detail reports-history');
       history.append(el('summary','',`保存履歴（${archive.history.length}件）`));
@@ -262,6 +318,6 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))return;
     selectPeriod(period);
   }
-  return {render:()=>{render();if(archive&&!busy)void compareSource();},openPeriod,reset,
+  return {render:()=>{render();if(archive&&!busy)void compareSource();},refreshSource:()=>{refreshSource();if(archive&&!busy)void compareSource();},openPeriod,reset,
     isBusy:()=>busy||confirmationPending(confirmationOwner),isDirty:()=>drafts.size>0};
 }

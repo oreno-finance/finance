@@ -12,6 +12,7 @@ import {detectCardSubscriptions, fixedCostEvidence, fixedRuleRegisteredKeys, pen
 import {contractMerchantKeys, contractPaymentHistory, nextContractPayment, paymentTermsOn, validatePaymentTerms, type PaymentTerms} from '../fixed-costs/payment-history.js';
 import {fixedCostState, monthlyEquivalent, priceOnDay, type FixedCostEntry, type CostFrequency} from '../fixed-costs/contracts.js';
 import {showActivity} from './activity-feedback.js';
+import {offerSettingsDraftRecovery} from '../cloud/cloud-settings.js';
 
 export interface SubscriptionsUi {render():void;reset():void;isBusy():boolean;isDirty():boolean;openFixedCost(id:string):void;selectCandidates():void}
 interface Deps {source():MonthlySource|null;vault():LiveVault|null;onSaved():void;openAccountSettings():void;openCardRule?(target?:{rule?:MerchantRule;candidate?:SubscriptionCandidate;legacy?:FixedCostEntry}):void}
@@ -50,6 +51,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
   const root=document.getElementById('subscriptions-content');if(!root)throw new Error('固定費管理画面が見つかりません。');
   let tab:Tab='registered',busy=false,notice='';let editing:Item|null=null;
   let baseline='',initialAmount='',initialTerms:PaymentTerms|null=null;
+  let newContractId:string|null=null;
   let futurePaymentDate:string|null=null,futurePriceDate:string|null=null;
   const confirmationOwner={};let epoch=0;
   const confirming=()=>confirmationPending(confirmationOwner);
@@ -213,7 +215,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
   }
   function startEdit(item:Item|null):void {
     const source=deps.source();if(busy||confirming()||!source||editorOpen())return;
-    epoch++;editing=item;error.textContent='';const existing=origin(),today=localDate();
+    epoch++;newContractId=null;editing=item;error.textContent='';const existing=origin(),today=localDate();
     form.classList.add('fixed-cost-create-mode');
     const order=['name','amount','method','cardId','accountId','merchant','choices','category','priceKind','frequency','startOn','month','day','weekday','priceAction','paymentAction','paymentDate','status','statusDate','note'];
     for(const name of order)form.insertBefore(name==='choices'?priceChoices:input(name).closest('.fixed-cost-field')!,equivalent);
@@ -308,7 +310,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
   async function persist(event:SubmitEvent):Promise<void>{
     event.preventDefault();if(busy||confirming()||!editorOpen())return;
     const vault=deps.vault();if(!vault?.unlocked){error.textContent='保管庫の解除が必要です。';return;}
-    const revision=epoch;
+    const revision=epoch,submitted=formSnapshot();
     try {
       const amount=Number(get('amount')),name=get('name').trim(),startOn=get('startOn');
       const frequency=get('frequency') as CostFrequency,method=get('method');
@@ -352,13 +354,13 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
         const shared={name,categoryId,amount,priceKind,note,...schedule,startOn,endOn:null,
           pricing:[{effectiveOn:startOn,amount}],pauses:[]};
         if(method==='bank'){
-          const entry:RecurringEntry={...shared,id:crypto.randomUUID(),kind:'expense',fromAccountId:get('accountId') as AssetAccountId,toAccountId:null,enabled:true};
+          const entry:RecurringEntry={...shared,id:(newContractId??=crypto.randomUUID()),kind:'expense',fromAccountId:get('accountId') as AssetAccountId,toAccountId:null,enabled:true};
           await vault.upsertRecurring(entry);
         }else if(method==='card'||method==='cash'){
           const original=editing?.decision?legacyContract(editing):null;
           const candidate=editing?.candidate;
           const merchantKey=method==='card'?((original&&candidate?candidate.key:original?.merchantKey)??(get('merchant').trim()?cardRecurringKey(get('cardId'),get('merchant').trim()):null)):null;
-          const contract:FixedCostEntry={...shared,id:original?.id??crypto.randomUUID(),payment:method,cardId:method==='card'?get('cardId'):null,
+          const contract:FixedCostEntry={...shared,id:(newContractId??=original?.id??crypto.randomUUID()),payment:method,cardId:method==='card'?get('cardId'):null,
             merchantKey,updatedAt:new Date().toISOString()};
           const decision=contract.payment==='card'&&contract.merchantKey&&candidate?subscriptionDecision(candidate,contract.cardId===candidate.cardId?'registered':'ignored'):undefined;
           await vault.upsertFixedCost(contract,decision);
@@ -367,7 +369,12 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
       if(revision!==epoch||deps.vault()!==vault||!vault.unlocked)return;
       busy=false;form.inert=false;save.disabled=false;void closeDialog(true);notice='';deps.onSaved();render();showActivity('固定費の設定を保存しました。','good');
     } catch(e){if(revision!==epoch||deps.vault()!==vault||!vault.unlocked)return;busy=false;form.inert=false;updateConditional();const msg=e instanceof Error?e.message:'保存できませんでした。';
-      error.textContent=e instanceof CloudWriteUncertainError?'保存結果未確認です。最新データを取得してから再編集してください。':msg;
+      const valid=()=>revision===epoch&&dialog.open&&deps.vault()===vault&&vault.unlocked&&formSnapshot()===submitted;
+      let removeRecovery=()=>{};
+      if(e instanceof CloudWriteUncertainError&&vault.registerSettingsDraftRecovery(e,'assets','固定費の編集',valid,outcome=>{
+        void closeDialog(true);notice='';render();showActivity(outcome==='remote'?'最新の固定費を採用しました。':'固定費の保存を確認しました。','good');
+      },()=>removeRecovery()))removeRecovery=offerSettingsDraftRecovery(error,valid);
+      error.textContent=e instanceof CloudWriteUncertainError?'保存結果未確認です。入力を保持したまま保存結果を確認してください。':msg;
       showActivity(error.textContent,'bad');}
   }
   form.addEventListener('submit',event=>{void persist(event as SubmitEvent);});
@@ -480,7 +487,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
     root!.append(list);
     for(const button of root!.querySelectorAll<HTMLButtonElement>('.fixed-cost-registration-actions button,.fixed-cost-item-actions button'))button.disabled=busy;
   }
-  function reset():void{epoch++;cancelConfirmation(confirmationOwner);tab='registered';busy=false;form.inert=false;notice='';if(dialog.open)dialog.close();editing=null;initialTerms=null;initialAmount='';futurePaymentDate=null;futurePriceDate=null;baseline='';save.disabled=false;form.reset();input<HTMLSelectElement>('category').replaceChildren();input<HTMLSelectElement>('cardId').replaceChildren();input('paymentDate').removeAttribute('min');input('statusDate').removeAttribute('min');context.textContent='';equivalent.textContent='';error.textContent='';histories.replaceChildren();root!.replaceChildren();}
+  function reset():void{epoch++;newContractId=null;cancelConfirmation(confirmationOwner);tab='registered';busy=false;form.inert=false;notice='';if(dialog.open)dialog.close();editing=null;initialTerms=null;initialAmount='';futurePaymentDate=null;futurePriceDate=null;baseline='';save.disabled=false;form.reset();input<HTMLSelectElement>('category').replaceChildren();input<HTMLSelectElement>('cardId').replaceChildren();input('paymentDate').removeAttribute('min');input('statusDate').removeAttribute('min');context.textContent='';equivalent.textContent='';error.textContent='';histories.replaceChildren();root!.replaceChildren();}
   const openFixedCost=(id:string)=>{const source=deps.source();const item=source?itemsFromSource(source).find(x=>x.id===id):undefined;if(item)openDetails(item);};
   const selectCandidates=()=>{tab='candidate';};
   return {render,reset,isBusy:()=>busy||confirming(),isDirty,openFixedCost,selectCandidates};

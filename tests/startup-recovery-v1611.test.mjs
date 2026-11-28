@@ -23,8 +23,8 @@ test('navigation is connected before complex setup and automatic auth never redi
   assert.doesNotMatch(auth,/if\(id&&validId\(id\)\)void action\(/);
 });
 
-test('network read deadline does not time out writes or silently retry them',()=>{
-  assert.match(api,/if\(\(init\.method\?\?'GET'\)\.toUpperCase\(\)!=='GET'\)return this\.http\(url,init\)/);
+test('network deadline bounds Graph reads and writes without silently retrying ambiguous writes',()=>{
+  assert.doesNotMatch(api,/if\(\(init\.method\?\?'GET'\)\.toUpperCase\(\)!=='GET'\)return this\.http\(url,init\)/);
   assert.match(api,/withReadDeadline/);
   assert.match(api,/controller\.abort\(\)/);
   assert.match(api,/readResponseBytes\(response,maxBytes\)/);

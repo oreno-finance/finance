@@ -97,11 +97,12 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
     }
     return area;
   }
-  function summary(data:PeriodAnalytics):HTMLElement{
+  function summary(data:PeriodAnalytics,source:MonthlySource):HTMLElement{
     const result=el('div','analysis-metrics');const totals=data.totals;
     const range=`${labelYearMonth(data.months[0]!.period)}〜${labelYearMonth(data.months.at(-1)!.period)}`;
     const {income,expense,balance}=periodMetrics(data);
-    result.append(metric('収入',income.value,`${income.detail} · ${range} · 実績・見込み`),
+    const payrollStatus=source.payroll.loading?'給与を読み込み中…':!source.payroll.ready?'Payroll未同期':!data.months.some(m=>m.report.incomeLines.length)?'給与実績なし':'';
+    result.append(metric('収入',income.value,[payrollStatus,`${income.detail} · ${range} · 実績・見込み`].filter(Boolean).join(' · ')),
       metric('支出',expense.value,`${expense.detail} · NISAを含む`),
       metric('収支',balance.value,`${balance.detail} · NISAを除く：${sharedYen(balanceWithoutNisa(data.months),0,DATA_STATUS.unavailable)}`,balance.tone),
       metric('平均支出',sharedYen(totals.avgExpense,0,DATA_STATUS.unavailable),`${totals.comparableExpenseMonths}か月分の平均`));
@@ -337,7 +338,7 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
         ?rollingAnalytics(source,end,count,today):annualAnalytics(source,year,today));
       reportContext={source,reports:new Map(data.months.map(m=>[m.period,m.report]))};
       const header=el('div','analysis-range');header.append(el('strong','',mode==='month'?`${labelYearMonth(data.months[0]!.period)}〜${labelYearMonth(data.months.at(-1)!.period)}`:`${year}年の収支`));
-      root!.append(header,summary(data));
+      root!.append(header,summary(data,source));
       const warning=qualitySummary(data);if(warning)root!.append(warning);
       root!.append(measureFinanceSync('ui.analysis.chart',()=>chart(data)),cumulativeChart(data),monthTable(data));
       if(mode==='year')root!.append(annualCompare(data,priorYearAnalytics(source,year,today)));

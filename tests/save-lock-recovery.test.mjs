@@ -187,9 +187,9 @@ test('保存確定後の解除失敗は保存済みの結果を維持し、失�
  const result=await vault.withMutation(guard,async()=>['saved-id'],undefined,false);assert.deepEqual(result,['saved-id']);assert.match(vault.takeMutationWarning(),/保存は確認済み.*synthetic release failure/);
  await assert.rejects(vault.withMutation(guard,async()=>{throw new Error('synthetic upload failure');},undefined,false),e=>e instanceof CloudWriteUncertainError&&/synthetic upload failure.*synthetic release failure/.test(e.message));
 });
-test('復旧UIは入力による確認を要求し、下書きや再開計画を消去しない',()=>{
+test('復旧UIは明示的なボタン承認を要求し、下書きや再開計画を消去しない',()=>{
  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');const ui=readFileSync(new URL('../src/cloud/cloud-settings.ts',import.meta.url),'utf8');const source=readFileSync(new URL('../src/cloud/live-vault.ts',import.meta.url),'utf8');
- assert.match(html,/id="cloud-lock-recover"/);assert.match(ui,/requiredText:'解除'/);assert.match(ui,/他のすべてのFinanceタブを閉じ/);
+ assert.match(html,/id="cloud-lock-recover"/);assert.doesNotMatch(ui,/requiredText:'解除'/);assert.match(ui,/他のすべてのFinanceタブを閉じ/);
  const recover=source.slice(source.indexOf('async recoverSaveLock('),source.indexOf('  /** Old releases'));
  assert.match(recover,/this\.readCurrent/);assert.doesNotMatch(recover,/this\.refresh\(|pendingYearBatch\s*=/);
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
@@ -333,4 +333,17 @@ test('INT3-19: unconfirmed v4 upgrade fences the write; recovery verifies old da
  await vault.setCardDebitAccounts({'rakuten-mizuho':'mizuho-bank'});assert.equal(s.marker,null);
  assert.equal(JSON.parse((await api.readFinanceIndex(true)).text).format,'finance-cloud-index-envelope-v4');
  assert.equal(vault.assetSettings().cardDebitAccounts['rakuten-mizuho'],'mizuho-bank');
+});
+
+test('Graph書込みヘッダー・本文の期限超過とセッション準備の区別',async()=>{
+ const original=globalThis.setTimeout;globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===30000?15:ms,...args);
+ try{
+  const api=new OneDriveTestClient('synthetic-token',async(_url,init)=>{
+   assert.ok(init.signal);return new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('{'));}}),{status:201});
+  });
+  await assert.rejects(api.httpWithReadTimeout('https://graph.microsoft.com/test',{method:'POST'}),e=>e.name==='GraphWriteTimeoutError');
+  await assert.rejects(api.uploadSession('/fixture',new Uint8Array(1)),e=>e.name==='UploadSessionTimeoutError');
+  const stalled=new OneDriveTestClient('synthetic-token',async()=>new Promise(()=>{}));
+  await assert.rejects(stalled.httpWithReadTimeout('https://graph.microsoft.com/test',{method:'DELETE'}),e=>e.name==='GraphWriteTimeoutError');
+ }finally{globalThis.setTimeout=original;}
 });

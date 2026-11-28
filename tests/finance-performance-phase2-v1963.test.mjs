@@ -6,7 +6,7 @@ import {LiveVault} from './helpers/coordinated-vault.mjs';
 import {GraphError,UploadChunkTimeoutError,OneDriveTestClient} from '../dist/src/cloud/onedrive-api.js';
 import {emptyAssets} from '../dist/src/cloud/assets.js';
 import {emptyIndex} from '../dist/src/cloud/layout.js';
-import {deriveCloudKey,encryptIndex,encryptAssets,decryptAssets,freshSalt} from '../dist/src/cloud/cloud-crypto.js';
+import {deriveCloudKey,encryptIndex,encryptAssets,decryptAssets,encryptRules,decryptRules,freshSalt} from '../dist/src/cloud/cloud-crypto.js';
 import {financePerformanceReport,clearFinancePerformance} from '../dist/src/cloud/performance-diagnostics.js';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -161,8 +161,8 @@ test('phase two never disables generation checks, encryption, write uncertainty 
   assert.match(source,/private async assertActiveGeneration\(\)/);
   assert.match(source,/const collisions=detectAssetsEditCollisions\(base,local,current\)/);
   assert.match(source,/const collisions=detectRuleEditCollisions\(base,local,remoteDoc\)/);
-  assert.match(source,/this\.uncertainWrite\('assets',error\)/);
-  assert.match(source,/this\.uncertainWrite\('rules',error\)/);
+  assert.match(source,/this\.uncertainWrite\('assets',error(?:,|\))/);
+  assert.match(source,/this\.uncertainWrite\('rules',error(?:,|\))/);
   assert.match(source,/const encrypted=await encryptDocument\(expected,key,salt\);guard\(\);await this\.client\.writeYearVault\(year,encrypted,null\)/);
   assert.match(api,/uploadSession\(path,bytes,existing\?\.etag,existing\?\.id\)/);
   assert.match(api,/'If-Match':etag/);
@@ -201,4 +201,123 @@ test('pre-final timeout leaves settings editable and allows the existing safe re
   await vault.upsertRecurring(recurring('insurance-retry'));
   assert.equal(state.writes,1);
   assert.equal(vault.assetSettings().recurring[0].id,'insurance-retry');
+});
+
+test('uncertain asset save reconciles exact original target without resending; unchanged ETag allows retry',async()=>{
+ for(const committed of [true,false]){
+  const {vault,driver,state}=await vaultDriver();const write=driver.writeAssetSettings.bind(driver);
+  const entry={id:'test-recovery-balance',accountId:'rakuten-bank',balance:123456,observedAt:'2026-11-28T00:00:00.000Z'};
+  driver.writeAssetSettings=async(...args)=>{if(committed)await write(...args);throw new Error('fixture lost response');};
+  let failed;try{await vault.addBalanceSnapshot(entry);}catch(e){failed=e;}
+  assert.equal(failed?.name,'CloudWriteUncertainError');
+  let blocked;try{await vault.addBalanceSnapshot({...entry,id:'test-other-balance'});}catch(e){blocked=e;}
+  assert.equal(vault.registerSettingsDraftRecovery(blocked,'assets','口座設定',()=>true,()=>{}),false);
+  let adopted=0;assert.equal(vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>true,()=>adopted++),true);
+  assert.equal(vault.recoverableSettingsDraft,'口座設定');
+  await assert.rejects(vault.refreshSettingsDraft(()=>false),/編集中/);
+  const before=state.writes;await vault.refreshSettingsDraft(()=>true);
+  assert.equal(state.writes,before);assert.equal(adopted,committed?1:0);
+  assert.equal(vault.assetSettings().snapshots.length,committed?1:0);
+  assert.equal(vault.recoverableSettingsDraft,null);
+  if(!committed){driver.writeAssetSettings=write;await vault.addBalanceSnapshot(entry);assert.equal(vault.assetSettings().snapshots.length,1);}
+ }
+});
+test('a missing new ID after a divergent revision cannot be resent; latest adoption is explicit',async()=>{
+ const {vault,driver,state,key,salt}=await vaultDriver();
+ driver.writeAssetSettings=async()=>{throw new Error('fixture lost response');};
+ let failed;try{await vault.upsertRecurring(recurring('insurance-uncertain'));}catch(e){failed=e;}
+ assert.equal(failed?.name,'CloudWriteUncertainError');let adopted=0;
+ vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>true,()=>adopted++);
+ const remote=emptyAssets();remote.recurring=[recurring('other-device')];state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"2"';
+ await vault.refreshSettingsDraft(()=>true); // automatic read: no write and no new baseline for the affected editor
+ assert.equal(adopted,0);assert.equal(vault.assetSettings().recurring.length,0);
+ assert.equal(vault.hasSettingsWriteRecovery,true);
+ await assert.rejects(vault.upsertRecurring(recurring('another-id')),e=>e.name==='CloudWriteUncertainError');
+ await vault.refreshSettingsDraft(()=>true,async review=>{assert.equal(review.canRetry,false);return 'local';});
+ assert.equal(adopted,0);assert.equal(vault.hasSettingsWriteRecovery,true);
+ await vault.refreshSettingsDraft(()=>true,async review=>{assert.equal(review.canRetry,false);return 'remote';});
+ assert.equal(adopted,1);assert.equal(vault.hasSettingsWriteRecovery,false);
+ assert.deepEqual(vault.assetSettings().recurring.map(x=>x.id),['other-device']);
+ assert.equal(state.writes,0);
+ vault.lock();assert.equal(vault.recoverableSettingsDraft,null);
+});
+
+
+test('uncertain balance already present by ID is confirmed despite unrelated asset updates',async()=>{
+ const {vault,driver,state,key,salt}=await vaultDriver(),write=driver.writeAssetSettings.bind(driver);
+ const entry={id:'recovery-balance-id',accountId:'rakuten-bank',balance:123456,observedAt:'2026-11-28T00:00:00.000Z'};
+ driver.writeAssetSettings=async(...args)=>{await write(...args);throw new Error('fixture lost response');};
+ let failed;try{await vault.addBalanceSnapshot(entry);}catch(e){failed=e;}
+ let outcome;vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>true,value=>outcome=value);
+ const remote=await decryptAssets(state.assetCipher,key,salt);remote.recurring=[recurring('other-device')];
+ state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"3"';
+ await vault.refreshSettingsDraft(()=>true,async()=>{assert.fail('unrelated edit must not require confirmation');});
+ assert.equal(outcome,'committed');assert.equal(state.writes,1);assert.equal(vault.hasSettingsWriteRecovery,false);
+ assert.equal(vault.assetSettings().snapshots[0].id,entry.id);assert.equal(vault.assetSettings().recurring[0].id,'other-device');
+});
+
+test('actual settings conflict: cancel keeps evidence, local retry preserves unrelated values, remote adoption never writes',async()=>{
+ for(const choice of ['local','remote']){
+  const {vault,driver,state,key,salt}=await vaultDriver(),write=driver.writeAssetSettings.bind(driver);
+  await vault.setBirthMonth('1990-01');driver.writeAssetSettings=async()=>{throw new Error('fixture lost response');};
+  let failed;try{await vault.setBirthMonth('1991-02');}catch(e){failed=e;}
+  let outcome;vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>true,value=>outcome=value);
+  const remote=await decryptAssets(state.assetCipher,key,salt);remote.birthMonth='1992-03';remote.recurring=[recurring('other-device')];
+  state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"3"';driver.writeAssetSettings=write;
+  const review=async info=>{assert.equal(info.conflict,true);assert.equal(info.canRetry,true);assert.equal(info.assets.length,1);assert.equal(info.assets[0].localValue,'1991-02');assert.equal(info.assets[0].remoteValue,'1992-03');};
+  await vault.refreshSettingsDraft(()=>true,async info=>{await review(info);return 'cancel';});
+  assert.equal(state.writes,1);assert.equal(outcome,undefined);assert.equal(vault.hasSettingsWriteRecovery,true);
+  await vault.refreshSettingsDraft(()=>true,async info=>{await review(info);return choice;});
+  assert.equal(outcome,choice==='local'?'committed':'remote');assert.equal(vault.hasSettingsWriteRecovery,false);
+  assert.equal(state.writes,choice==='local'?2:1);
+  assert.equal(vault.assetSettings().birthMonth,choice==='local'?'1991-02':'1992-03');
+  assert.equal(vault.assetSettings().recurring[0].id,'other-device');
+  assert.equal((await decryptAssets(state.assetCipher,key,salt)).birthMonth,choice==='local'?'1991-02':'1992-03');
+ }
+});
+
+test('settings conflict approval cannot be reused after another remote update or local draft change',async()=>{
+ for(const race of ['remote','local']){
+  const {vault,driver,state,key,salt}=await vaultDriver(),write=driver.writeAssetSettings.bind(driver);
+  await vault.setBirthMonth('1990-01');driver.writeAssetSettings=async()=>{throw new Error('fixture lost response');};
+  let failed;try{await vault.setBirthMonth('1991-02');}catch(e){failed=e;}
+  let valid=true,adopted=0;vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>valid,()=>adopted++);
+  const remote=await decryptAssets(state.assetCipher,key,salt);remote.birthMonth='1992-03';state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"3"';driver.writeAssetSettings=write;
+  await assert.rejects(vault.refreshSettingsDraft(()=>true,async()=>{
+    if(race==='remote'){remote.birthMonth='1993-04';state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"4"';}else valid=false;
+    return 'local';
+  }),/変更|更新/);
+  assert.equal(state.writes,1);assert.equal(adopted,0);assert.equal(vault.hasSettingsWriteRecovery,true);
+ }
+});
+
+test('uncertain rule edit confirms the submitted field despite a disjoint edit and retries only its original change',async()=>{
+ for(const committed of [true,false]){
+  const {vault,driver,key,salt}=await vaultDriver();let file=null,writes=0;
+  const rule={id:'recovery-rule-1',pattern:'SHOP',displayName:'SHOP',mode:'exact',priority:100,cardId:null,enabled:true,categoryId:null};
+  driver.readMerchantRules=async()=>file;
+  const write=async(text,ref)=>{assert.equal(ref?.etag??null,file?.etag??null);writes++;return file={text,id:'rule-id',etag:`"${writes}"`};};
+  driver.writeMerchantRules=write;await vault.upsertMerchantRule(rule);
+  driver.writeMerchantRules=async(...args)=>{if(committed)await write(...args);throw new Error('fixture lost response');};
+  let failed;try{await vault.upsertMerchantRule({...rule,displayName:'新しい名前'});}catch(e){failed=e;}
+  let outcome;vault.registerSettingsDraftRecovery(failed,'rules','利用先ルール',()=>true,value=>outcome=value);
+  const latest=await decryptRules(file.text,key,salt);latest.rules[0].priority=101;
+  file={...file,text:await encryptRules(latest,key,salt),etag:'"99"'};driver.writeMerchantRules=write;
+  await vault.refreshSettingsDraft(()=>true,async review=>{assert.equal(committed,false);assert.equal(review.conflict,false);assert.equal(review.canRetry,true);return 'local';});
+  assert.equal(outcome,'committed');assert.equal(writes,2);assert.equal(vault.hasSettingsWriteRecovery,false);
+  const result=vault.merchantRules()[0];assert.equal(result.displayName,'新しい名前');assert.equal(result.priority,101);
+ }
+});
+
+test('retry after a second lost response retains the same draft and does not resend on a later successful read',async()=>{
+ const {vault,driver,state,key,salt}=await vaultDriver(),write=driver.writeAssetSettings.bind(driver);
+ await vault.setBirthMonth('1990-01');driver.writeAssetSettings=async()=>{throw new Error('fixture lost response');};
+ let failed;try{await vault.setBirthMonth('1991-02');}catch(e){failed=e;}
+ let outcomes=[];vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>true,value=>outcomes.push(value));
+ const remote=await decryptAssets(state.assetCipher,key,salt);remote.birthMonth='1992-03';state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"3"';
+ driver.writeAssetSettings=async(...args)=>{await write(...args);throw new Error('fixture lost response again');};
+ await assert.rejects(vault.refreshSettingsDraft(()=>true,async()=> 'local'),e=>e.name==='CloudWriteUncertainError');
+ assert.equal(vault.recoverableSettingsDraft,'口座設定');assert.deepEqual(outcomes,[]);
+ await vault.refreshSettingsDraft(()=>true,async()=>{assert.fail('confirmed retry requires no prompt');});
+ assert.deepEqual(outcomes,['committed']);assert.equal(state.writes,2);assert.equal(vault.hasSettingsWriteRecovery,false);
 });

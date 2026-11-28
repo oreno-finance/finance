@@ -31,6 +31,19 @@ let selectedAccount:MsalAccount|null=null;
 let initializing:Promise<MsalInstance>|null=null;
 let activeId='';let busy=false;
 let onConnectionStateChange:(()=>void)|undefined;
+/** Offer the existing explicit lock recovery/refresh from a modal that blocks Settings. */
+export function offerSettingsDraftRecovery(anchor:HTMLElement,valid:()=>boolean):()=>void {
+  const dialog=anchor.closest('dialog');
+  const button=document.createElement('button');button.type='button';button.className='secondary-action';button.textContent='保存結果を確認';
+  const remove=()=>{button.remove();dialog?.removeEventListener('close',remove);};
+  anchor.after(button);dialog?.addEventListener('close',remove,{once:true});
+  button.addEventListener('click',()=>{
+    if(!valid()){remove();simpleActivity('照合対象の入力が変更されています。',true);return;}
+    const recovery=$<HTMLButtonElement>('cloud-lock-recover');
+    if(recovery.disabled){simpleActivity('通信・接続状態を確認してから再試行してください。',true);return;}
+    recovery.click();
+  });return remove;
+}
 export function cloudConnectionPending():boolean {return busy||authState==='checking';}
 type AuthState='checking'|'connected'|'temporary'|'reauth'|'not-connected'|'restore'|'mismatch';
 let authState:AuthState='not-connected';
@@ -258,9 +271,9 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     await handlers.runRecoveryAuthentication(async()=>{
       let result:MsalResult;
       try{result=await instance.acquireTokenPopup({scopes:SCOPES,account:current,prompt:'login'});}
-      catch{throw new Error('再認証を完了できませんでした。ポップアップを許可して再試行してください。取込待ちは保持しています。');}
+      catch{throw new Error('再認証を完了できませんでした。ポップアップを許可して再試行してください。編集中の内容は保持しています。');}
       if(!auth()||!valid()||!result.accessToken||result.account?.homeAccountId!==current.homeAccountId)
-        throw new Error('同じMicrosoftアカウントで再認証してください。取込待ちは保持しています。');
+        throw new Error('同じMicrosoftアカウントで再認証してください。編集中の内容は保持しています。');
       reauthenticationRequired=false;lastAuthIssue=null;authState='connected';updateUi();
       status('再認証しました。保存結果を確認して再開してください。','ok');
     });
@@ -298,11 +311,16 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     if(current){
       try{
         await graphClientWithoutRedirect();
-        if(handlers.recoveryPending?.()){status('通信を再確認しました。保存結果を確認して再開してください。','ok');return;}
-        await handlers.onRefresh();
-        status('OneDriveに接続済みです。','ok');
-        return;
       }catch(error){recordCloudConnectionFailure(error);if(!reauthenticationRequired)throw error;}
+      if(!reauthenticationRequired){
+        if(handlers.recoveryPending?.()){status('通信を再確認しました。保存結果を確認して再開してください。','ok');return;}
+        try{await handlers.onRefresh();status('OneDriveに接続済みです。','ok');return;}
+        catch(error){
+          // Local edit/operation restrictions are not authentication failures.
+          if(error instanceof GraphError||classifyMicrosoftAuthError(error)!=='unknown')recordCloudConnectionFailure(error);
+          if(!reauthenticationRequired)throw error;
+        }
+      }
     }
     if(await recoverAuthentication(instance,current))return;
     const auth=authContext(),valid=handlers.confirmationContext();
@@ -370,7 +388,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     const target=$('cloud-lock-check-result');target.textContent='保存ロックの復旧準備中…';
     const auth=authContext(),valid=handlers.confirmationContext();
     try{
-      const result=await handlers.onRecoverSaveLock(createdAt=>confirmAction({title:'中断した保存ロックを復旧しますか？',message:`作成日時：${createdAt?new Date(createdAt).toLocaleString('ja-JP'):'不明'}。他のすべてのFinanceタブを閉じ、実行中・未完了のアップロードや再暗号化がないことを確認してください。現在の保管庫を読み取り・復号確認し、同じ空の操作ロックだけを解除します。処理が停止したかを自動判定する機能ではありません。`,acceptLabel:'復旧する',destructive:true,requiredText:'解除'}));
+      const result=await handlers.onRecoverSaveLock(createdAt=>confirmAction({title:'中断した保存ロックを復旧しますか？',message:`作成日時：${createdAt?new Date(createdAt).toLocaleString('ja-JP'):'不明'}。他のすべてのFinanceタブを閉じ、実行中・未完了のアップロードや再暗号化がないことを確認してください。現在の保管庫を読み取り・復号確認し、同じ空の操作ロックだけを解除します。処理が停止したかを自動判定する機能ではありません。`,acceptLabel:'復旧する',destructive:true}));
       if(!auth()||!valid())return;
       target.textContent=result==='refreshed'?'保存ロックの復旧と最新データの取得が完了しました。':
         result==='refresh-failed'?'保存ロックはありません。最新データの取得に失敗しました。最新を取得から再試行してください。':

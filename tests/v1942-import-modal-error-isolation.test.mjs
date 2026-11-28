@@ -33,7 +33,8 @@ function dialogHarness() {
 test('opening add dialog clears old inline failure message but keeps the failure in review queue',()=>{
   const {env,el,updateImportUploadFeedback,openImportAddDialog}=dialogHarness();
   updateImportUploadFeedback();
-  assert.match(el('import-upload-feedback').textContent,/old-error/);
+  assert.doesNotMatch(el('import-upload-feedback').textContent,/old-error/);
+  assert.equal(env.failedImports.length,1);
   openImportAddDialog();
   assert.equal(el('import-add-dialog').open,true);
   assert.equal(el('import-upload-feedback').textContent,'');
@@ -92,7 +93,7 @@ test('mixed new batch remains open and displays only the new failure',async()=>{
 });
 
 test('clean modal does not become an error merely because the user previously had a parsing failure',()=>{
-  assert.match(ts,/const messages=\[\.\.\.currentUploadFailures,/);
+  assert.match(ts,/const messages=\[\.\.\.\(inDialog\?currentUploadFailures:\[\]\),/);
   assert.match(ts,/failedImports\.push\(reason\);currentUploadFailures\.push\(reason\)/);
   assert.match(ts,/accepted>0 && rejected===0 && failed===0 && currentUploadFailures\.length===0/);
   assert.doesNotMatch(ts,/messages=\[\.\.\.failedImports,/);
