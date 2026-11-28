@@ -11,7 +11,7 @@ import { prepareStatementRevision, isConfirmationOnlyRevision } from './importer
 import { planStatementImport, statementSignature } from './importers/import-policy.js';
 import { hasVault, unlockVault, readStatements, readOriginal, exportEncryptedBackup, deleteLegacyVault, lockVault } from './storage/encrypted-vault.js';
 import { verifyLegacyMigration, verifyDownloadedBackup } from './storage/legacy-cleanup.js';
-import { graphClientWithoutRedirect, initCloudSettings, cloudConnectPrompt, activeMicrosoftAccountId, cloudConnectionNotice, cloudConnectionPending, recordCloudConnectionFailure } from './cloud/cloud-settings.js';
+import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, cloudConnectionNotice, cloudConnectionPending, recordCloudConnectionFailure } from './cloud/cloud-settings.js';
 import { syncFinanceCloudGates } from './ui/cloud-gate.js';
 import { LiveVault, CloudWriteUncertainError, CloudEditCancelledError, BrowserKeyGenerationChangedError } from './cloud/live-vault.js';
 import { GraphError } from './cloud/onedrive-api.js';
@@ -144,11 +144,13 @@ function interruptionState() {
         busy.push('パスフレーズの変更');
     if (liveVault?.hasPendingYearBatch)
         unsaved.push('結果未確認の明細保存');
+    if (liveVault?.hasSettingsWriteRecovery)
+        unsaved.push('結果未確認の設定保存');
     if (cloudRefreshing)
         busy.push('OneDriveの更新');
     if (cloudStartupRunning && liveVault?.unlocked)
         busy.push('OneDriveの接続確認');
-    if (pending().length || failedImports.length || $('paste-input').value.trim())
+    if (pending().length || $('paste-input').value.trim())
         unsaved.push('カード明細');
     if (assetsUi?.isDirty())
         unsaved.push('口座設定');
@@ -171,8 +173,13 @@ function interruptionState() {
         unsaved.push('利用先ルール');
     return { busy, unsaved };
 }
-function assertRefreshSafe() {
+function refreshInterruptionState() {
     const state = interruptionState();
+    // Report drafts are session-local and refreshCloud never resets reportsUi.
+    const recoverable = liveVault?.recoverableSettingsDraft;
+    return { ...state, unsaved: state.unsaved.filter(reason => reason !== '月次レポートのメモ' && reason !== '結果未確認の設定保存' && reason !== recoverable) };
+}
+function assertRefreshSafe(state = interruptionState()) {
     if (state.busy.length)
         throw new Error(`${state.busy.join('・')}が完了してから更新してください。`);
     if (state.unsaved.length)
@@ -645,7 +652,8 @@ function updateImportUploadFeedback() {
     const parsing = filesBusy && importAbort !== null;
     $('import-file-progress').classList.toggle('hidden', !parsing);
     $('import-file-hint').classList.toggle('hidden', parsing);
-    const messages = [...currentUploadFailures, ...(importUploadFeedback ? [importUploadFeedback] : [])];
+    const inDialog = $('import-add-dialog').open;
+    const messages = [...(inDialog ? currentUploadFailures : []), ...(importUploadFeedback ? [importUploadFeedback] : [])];
     node.textContent = messages.join('\n');
     node.classList.toggle('hidden', messages.length === 0);
     $('import-clear-errors').classList.toggle('hidden', currentUploadFailures.length === 0);
@@ -665,6 +673,7 @@ function openImportAddDialog() {
     updateImportUploadFeedback();
     $('import-dialog-content').append($('import-upload-panel'));
     dialog.showModal();
+    updateImportUploadFeedback();
     $('dropzone').focus();
 }
 function closeImportAddDialog() {
@@ -710,7 +719,7 @@ function buildStatementList() {
     $('list-count').textContent = `${importQueue().length + failedImports.length}件`;
     list.replaceChildren();
     if (!importQueue().length && !failedImports.length) {
-        list.append(div('empty-list', '取込待ちの明細はありません。PDFまたはWeb明細を追加してください。'));
+        list.append(div('empty-list', '取込待ちの明細はありません。'));
         return;
     }
     for (const [index, message] of failedImports.entries()) {
@@ -1219,7 +1228,7 @@ function syncCloudGate() {
     $('cloud-pending-status').textContent = pending ? progress : '';
     const refresh = $('cloud-live-refresh');
     refresh.disabled = opening;
-    refresh.textContent = opening ? '保管庫を確認中…' : liveVault?.exists && !liveVault.unlocked && vaultDiscoveryCompleted ? '保管庫を解除' : '最新データ取得';
+    refresh.textContent = opening ? '保管庫を確認中…' : liveVault?.exists && !liveVault.unlocked && vaultDiscoveryCompleted ? '保管庫を解除' : liveVault?.hasSettingsWriteRecovery ? '保存結果を確認' : '最新データ取得';
     $('cloud-new-vault').disabled = opening;
     $('cloud-live-migrate').disabled = opening;
     syncFinanceCloudGates({
@@ -1405,6 +1414,25 @@ async function confirmCloudConflicts(title, rows) {
     const details = rows.map(item => `・${item.label} / ${collisionLabel[item.field] ?? item.field}\n  この端末：${item.local}\n  OneDrive：${item.remote}`).join('\n');
     return await requestConfirmation({ owner: securityConfirmationOwner, title: `${title}（${rows.length}件）`, message: details + '\n\nこの端末の変更を採用すると、表示された競合項目が上書きされます。', acceptLabel: 'この端末の変更を保存', cancelLabel: '保存しない', destructive: true }) && valid();
 }
+async function confirmSettingsRecovery(review) {
+    const valid = confirmationContext();
+    if (!liveVault?.unlocked)
+        return 'cancel';
+    const rows = review.domain === 'assets' ? (review.assets ?? []).map(item => ({ label: item.label, field: item.field, local: item.localValue, remote: item.remoteValue })) :
+        (review.rules ?? []).map(item => ({ label: item.ruleId.startsWith('category:') ? `カテゴリー ${item.ruleId.slice(9)}` : `利用先ルール ${item.ruleId.slice(0, 16)}`, field: item.field, local: collisionValue(item.local), remote: collisionValue(item.remote) }));
+    const details = rows.map(item => `・${item.label} / ${collisionLabel[item.field] ?? item.field}\n  この端末：${item.local}\n  OneDrive：${item.remote}`).join('\n');
+    const canRetry = review.canRetry && rows.length <= 50;
+    const message = (details && rows.length <= 50 ? details + '\n\n' : '') + (canRetry
+        ? '入力内容を採用すると、今回の変更対象だけを最新データに反映します。最新データを採用すると、今回の入力による保存を取りやめます。'
+        : '保存結果を安全に確定できないため、入力内容の再送はできません。最新データを採用して今回の入力による保存を取りやめるか、入力を保持して後から再確認してください。');
+    let remote = false;
+    const accepted = await requestConfirmation({ owner: securityConfirmationOwner, title: review.conflict ? '設定に同時編集があります' : '設定の保存結果を確認', message,
+        acceptLabel: canRetry ? '入力内容を保存' : '最新データを採用', cancelLabel: '後で確認', destructive: canRetry,
+        ...(canRetry ? { alternative: { label: '最新データを採用', select: () => { remote = true; } } } : {}) });
+    if (!valid())
+        return 'cancel';
+    return remote || accepted && !canRetry ? 'remote' : accepted ? 'local' : 'cancel';
+}
 let cloudConnectDismissed = false;
 function showCloudConnectDialog(mode) {
     if (!mode || cloudConnectDismissed)
@@ -1542,11 +1570,11 @@ async function startCloud() {
         }
     });
 }
-async function refreshCloud() {
+async function refreshCloud(interactive = true) {
     return traceFinanceOperation('refresh', async () => {
         if (cloudStartupRunning || currentModal !== null)
             throw new Error('保管庫を確認中です。完了後に操作してください。');
-        assertRefreshSafe();
+        assertRefreshSafe(refreshInterruptionState());
         if (!liveVault || !vaultDiscoveryCompleted)
             await startCloud();
         if (!liveVault || !vaultDiscoveryCompleted)
@@ -1558,11 +1586,16 @@ async function refreshCloud() {
                 throw new Error('既存保管庫のロック解除をキャンセルしました。');
             return;
         }
-        assertRefreshSafe();
+        assertRefreshSafe(refreshInterruptionState());
         cloudRefreshing = true;
         try {
             const current = liveVault;
-            const fresh = await current.refresh();
+            const fresh = current.hasSettingsWriteRecovery
+                ? await current.refreshSettingsDraft(() => {
+                    const state = refreshInterruptionState();
+                    return liveVault === current && current.unlocked && !state.unsaved.length && state.busy.every(reason => reason === 'OneDriveの更新');
+                }, interactive ? confirmSettingsRecovery : undefined)
+                : await current.refresh();
             // Never overwrite local state if a different vault has been connected.
             if (current !== liveVault || !current.unlocked)
                 throw new Error('更新中に保管庫が変更されました。');
@@ -1575,7 +1608,9 @@ async function refreshCloud() {
                 cardSettingsUi?.render();
             lastCloudCheckAt = Date.now();
             void assetsUi?.refreshPayroll(payrollHint);
-            updateCloudStatus('OneDriveから最新の明細を取得しました。');
+            updateCloudStatus(current.hasSettingsWriteRecovery ? '明細を更新しました。設定の保存結果は未確認です。' : 'OneDriveから最新の明細を取得しました。');
+            if (current.hasSettingsWriteRecovery && interactive)
+                operationResult('設定の保存結果は未確認です。入力を保持しています。', 'warn');
         }
         finally {
             cloudRefreshing = false;
@@ -2689,13 +2724,16 @@ async function saveCategoryDialog() {
     }
     if (!categoryBatchChanged(changes))
         return;
+    const vault = liveVault, draft = categoryDraft, valid = confirmationContext();
+    const fingerprint = () => JSON.stringify([categoryDraft, categoryBaseline, $('rules-category-name').value]);
+    const submitted = fingerprint();
     categorySaving = true;
     rulesBusy = true;
     renderCategoryDraft();
     $('rules-category-status').textContent = '';
     showActivity('カテゴリーを保存中…', 'working');
     try {
-        await liveVault.applyCategoryBatch(changes);
+        await vault.applyCategoryBatch(changes);
         categoryDraft = null;
         categoryBaseline = [];
         $('categories-dialog').close();
@@ -2705,6 +2743,15 @@ async function saveCategoryDialog() {
     catch (error) {
         const status = $('rules-category-status');
         const unknown = error instanceof CloudWriteUncertainError;
+        const draftValid = () => valid() && categoryDraft === draft && fingerprint() === submitted && !$('rules-category-name').value.trim();
+        let removeRecovery = () => { };
+        if (unknown && vault.registerSettingsDraftRecovery(error, 'rules', 'カテゴリー編集', draftValid, outcome => {
+            categoryDraft = null;
+            categoryBaseline = [];
+            $('categories-dialog').close();
+            operationResult(outcome === 'remote' ? '最新のカテゴリーを採用しました。' : 'カテゴリーの保存を確認しました。');
+        }, () => removeRecovery()))
+            removeRecovery = offerSettingsDraftRecovery(status, draftValid);
         status.textContent = `${unknown ? '保存結果未確認' : '保存失敗'}：${error instanceof Error ? error.message : '通信エラー'}。編集内容は残っています。`;
         status.classList.add('bad');
         operationResult(unknown ? 'カテゴリーが保存済みの可能性があります。最新データを取得して確認してください。' : 'カテゴリーの一括保存に失敗しました。編集内容は保持しています。', unknown ? 'warn' : 'bad');
@@ -2772,16 +2819,17 @@ function openRecentMerchants() {
     $('recent-merchants-dialog').showModal();
     $('recent-merchants-search').focus();
 }
-async function saveRule(rule) {
+async function saveRule(rule, submittedFromEditor = false) {
     if (rulesBusy || !liveVault?.unlocked)
         return;
+    const vault = liveVault, valid = confirmationContext(), submitted = ruleFormFingerprint(), editor = editingRuleId;
     rulesBusy = true;
     $('rule-save').disabled = true;
     $('rules-sync-status').className = 'rules-sync-status';
     $('rules-sync-status').textContent = '';
     showActivity('利用先ルールを保存中…', 'working');
     try {
-        await liveVault.upsertMerchantRule(rule);
+        await vault.upsertMerchantRule(rule);
         if (editingRuleId === rule.id)
             resetRuleEditor();
         $('rules-sync-status').textContent = '';
@@ -2790,6 +2838,13 @@ async function saveRule(rule) {
     }
     catch (error) {
         const unknown = error instanceof CloudWriteUncertainError;
+        const draftValid = () => valid() && editingRuleId === editor && ruleFormFingerprint() === submitted;
+        let removeRecovery = () => { };
+        if (unknown && submittedFromEditor && editor === rule.id && vault.registerSettingsDraftRecovery(error, 'rules', '利用先ルール', draftValid, outcome => {
+            resetRuleEditor();
+            operationResult(outcome === 'remote' ? '最新の利用先ルールを採用しました。' : '利用先ルールの保存を確認しました。');
+        }, () => removeRecovery()))
+            removeRecovery = offerSettingsDraftRecovery($('rules-sync-status'), draftValid);
         operationResult(`利用先ルールの${unknown ? '保存結果未確認' : '保存失敗'}：${error instanceof Error ? error.message : '不明なエラー'}。${unknown ? '最新データを取得して確認してください。' : '編集内容を保持しています。'}`, unknown ? 'warn' : 'bad');
     }
     finally {
@@ -2839,9 +2894,6 @@ async function deleteRule(rule) {
 }
 async function refreshVaultControls() {
     updateCloudStatus();
-    $('preview-empty').querySelector('p').textContent = liveVault?.unlocked
-        ? '上のエリアからCSV・PDFを選択してください。テキスト貼り付けは詳細設定から利用できます。'
-        : 'OneDriveに接続し、暗号化保管庫を解除すると保存済みの明細が表示されます。';
 }
 function modalClose(success) {
     const dlg = $('vault-dialog');
@@ -3608,7 +3660,6 @@ async function handleFiles(files) {
                 failedImports.push(reason);
                 currentUploadFailures.push(reason);
                 failed++;
-                toast(reason);
                 render();
             }
         }
@@ -3627,6 +3678,8 @@ async function handleFiles(files) {
         else if (accepted === 0 && rejected > 0 && failed === 0 && !importUploadFeedback)
             importUploadFeedback = '追加できる新しい明細はありませんでした。';
         updateImportUploadFeedback();
+        if (failed)
+            toast(`${failed}件の明細を解析できませんでした。`);
     }
 }
 const THEME_KEY = 'finance-theme';
@@ -3802,7 +3855,7 @@ function init() {
         if (!payrollOnly || ['home-view', 'assets-page', 'summary-view', 'analysis-view'].some(id => !$(id).classList.contains('hidden')))
             render();
         if (payrollOnly && !$('reports-view').classList.contains('hidden'))
-            reportsUi?.render();
+            reportsUi?.refreshSource();
     }, id => { showView('subscriptions'); if (id)
         subscriptionsUi?.openFixedCost(id); });
     const homeSource = () => {
@@ -3818,7 +3871,7 @@ function init() {
         panel.scrollIntoView({ block: 'start' });
     } };
     homeUi = initHome({ source: homeSource, openCardSettings, openFundingMovement: snapshot => { if (!$('home-view').classList.contains('hidden'))
-            homeNavigationPending = true; showView('assets'); assetsUi?.openFundingMovement(snapshot); }, navigate: (destination, recordId) => {
+            homeNavigationPending = true; showView('assets'); assetsUi?.openFundingMovement(snapshot); }, navigate: (destination, recordId, period) => {
             activeAnalysisDrilldown = null;
             analysisDrilldownSeed = null;
             drilldownRows.clear();
@@ -3840,6 +3893,8 @@ function init() {
                 showView('subscriptions');
                 return;
             }
+            if (destination === 'summary' && period)
+                summaryUi?.setPeriod(period);
             homeNavigationPending = true;
             showView(destination);
         }, saveMizuhoFunding: async (month, done, snapshot) => {
@@ -3998,9 +4053,9 @@ function init() {
         onConnectionStateChange: syncCloudGate,
         hasUnsavedChanges: () => { const state = interruptionState(); return !!(state.busy.length || state.unsaved.length); },
         canNavigate: () => confirmInterruption('認証画面へ移動'),
-        recoveryPending: () => !!liveVault?.hasPendingYearBatch,
+        recoveryPending: () => !!(liveVault?.hasPendingYearBatch || liveVault?.hasSettingsWriteRecovery),
         runRecoveryAuthentication: async (run) => {
-            if (!liveVault?.hasPendingYearBatch || interruptionState().busy.length || currentModal !== null || $('legacy-cleanup-dialog').open)
+            if (!(liveVault?.hasPendingYearBatch || liveVault?.hasSettingsWriteRecovery) || interruptionState().busy.length || currentModal !== null || $('legacy-cleanup-dialog').open)
                 throw new Error('実行中の操作が完了してから再認証してください。');
             cloudRefreshing = true;
             updateCloudStatus();
@@ -4025,7 +4080,7 @@ function init() {
             const result = await vault.recoverSaveLock(approve, () => valid() && !busy().length);
             if (!valid() || result === 'cancelled')
                 return result;
-            const state = interruptionState();
+            const state = refreshInterruptionState();
             if (state.busy.length || state.unsaved.length || currentModal !== null) {
                 updateCloudStatus();
                 render();
@@ -4033,7 +4088,7 @@ function init() {
             }
             try {
                 await refreshCloud();
-                return valid() ? 'refreshed' : result;
+                return valid() && !vault.hasSettingsWriteRecovery ? 'refreshed' : result;
             }
             catch {
                 if (valid()) {
@@ -4232,7 +4287,7 @@ function init() {
             editingRuleId = crypto.randomUUID();
             candidate.id = editingRuleId;
         }
-        void saveRule(candidate);
+        void saveRule(candidate, true);
     });
     $('rules-reload').addEventListener('click', () => {
         if (!liveVault?.unlocked || rulesBusy)
@@ -4323,12 +4378,15 @@ function init() {
         if (!pasteInput.value.trim()) {
             importUploadFeedback = '明細を貼り付けてください。';
             updateImportUploadFeedback();
-            toast(importUploadFeedback);
             return;
         }
         importUploadFeedback = '';
         currentUploadFailures.splice(0);
         updateImportUploadFeedback();
+        const recordPasteFailure = (error) => {
+            importUploadFeedback = error instanceof Error ? error.message : '解析できませんでした。';
+            updateImportUploadFeedback();
+        };
         try {
             const s = parseStatementText(pasteInput.value, 'paste', 'Web明細の貼り付け', clipboardHtml);
             const epoch = lockSequence;
@@ -4340,18 +4398,14 @@ function init() {
             }).catch(error => {
                 if (epoch !== lockSequence)
                     return;
-                importUploadFeedback = error instanceof Error ? error.message : '解析できませんでした。';
-                updateImportUploadFeedback();
-                toast(importUploadFeedback);
+                recordPasteFailure(error);
             });
             // Only the parsed draft lives in memory; raw HTML is discarded.
             pasteInput.value = '';
             clipboardHtml = '';
         }
         catch (error) {
-            importUploadFeedback = error instanceof Error ? error.message : '解析できませんでした。';
-            updateImportUploadFeedback();
-            toast(importUploadFeedback);
+            recordPasteFailure(error);
         }
     });
     $('manage-card').addEventListener('change', event => {
@@ -4577,10 +4631,10 @@ function init() {
     document.documentElement.dataset.financeReady = 'true';
     void startCloud();
     window.addEventListener('focus', () => {
-        if (!shouldRefreshOnFocus(Date.now(), lastCloudCheckAt, !!liveVault?.unlocked, document.hidden, interruptionState()))
+        if (!shouldRefreshOnFocus(Date.now(), lastCloudCheckAt, !!liveVault?.unlocked, document.hidden, refreshInterruptionState()))
             return;
         lastCloudCheckAt = Date.now(); // Throttle retries even when the network is down.
-        void refreshCloud().catch(error => updateCloudStatus(`更新確認失敗：${error instanceof Error ? error.message : '通信エラー'}`));
+        void refreshCloud(false).catch(error => updateCloudStatus(`更新確認失敗：${error instanceof Error ? error.message : '通信エラー'}`));
     });
     window.addEventListener('beforeunload', event => {
         const state = interruptionState();

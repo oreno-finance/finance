@@ -21,11 +21,11 @@ test('reconnect button remains available with a cached account and allows accoun
 });
 
 test('refresh never offers new vault creation when remote data is missing',()=>{
-  const refresh=main.split('async function refreshCloud()')[1]?.split('async function migrateLegacy()')[0]??'';
+  const refresh=main.split('async function refreshCloud(')[1]?.split('async function migrateLegacy()')[0]??'';
   assert.match(refresh,/if\(!liveVault\.exists\)throw new Error/);
   assert.match(refresh,/askVault\('unlock'\)/);
   assert.doesNotMatch(refresh,/askVault\('create'\)/);
-  const startup=main.split('async function startCloud()')[1]?.split('async function refreshCloud()')[0]??'';
+  const startup=main.split('async function startCloud()')[1]?.split('async function refreshCloud(')[0]??'';
   assert.doesNotMatch(startup,/askVault\('create'\)/);
 });
 

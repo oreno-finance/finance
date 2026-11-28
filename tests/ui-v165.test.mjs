@@ -35,7 +35,7 @@ test('initial route is always Home, and cloud failures do not override it',()=>{
   assert.doesNotMatch(main,/showView\(lastView\?\?/);
   assert.doesNotMatch(main,/if \(!readLastView/);
   assert.match(main,/function showView\(view: FinanceView\)[\s\S]*?saveLastView\(sessionStorageSafe\(\), view\);/);
-  assert.doesNotMatch(main.split('async function startCloud()')[1].split('async function refreshCloud()')[0],/showView\('settings'\)/);
+  assert.doesNotMatch(main.split('async function startCloud()')[1].split('async function refreshCloud(')[0],/showView\('settings'\)/);
   assert.match(main,/manage-back-summary[\s\S]*?scrollTop=summaryReturnContentY;[\s\S]*?scrollTo\(0,summaryReturnPageY\)/);
 });
 

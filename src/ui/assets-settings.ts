@@ -15,6 +15,7 @@ import { DEFAULT_MIZUHO_PLAN, BALANCE_WARNING_ACCOUNTS, validateBalanceWarningLi
 import { PayrollReadSession } from '../cloud/payroll-bridge.js';
 import { recurringSalaryRole, payrollRole, type PayrollIncomeEntry } from '../cloud/payroll-income.js';
 import { simpleActivity } from './activity-feedback.js';
+import {offerSettingsDraftRecovery} from '../cloud/cloud-settings.js';
 
 const $=<T extends HTMLElement>(id:string):T=>{
   const value=document.getElementById(id);
@@ -87,11 +88,11 @@ export function payrollPassphraseUpdate(entered:string,saved:string|null):string
 }
 export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=>CategoryDefinition[],onSaved:(message:string)=>void,onPayrollChange:(payrollOnly?:boolean)=>void=()=>{},openFixedCosts:(id?:string)=>void=()=>{}):AssetsUi {
   let busy=false,nisaDirty=false,birthDirty=false,editingId:string|null=null;
-  let recurringBaseline='';
+  let recurringBaseline='',recurringDraftId:string|null=null;
   let payrollSession:PayrollReadSession|null=null;
   let payrollIncome:PayrollIncomeEntry[]=[];
   let payrollSynced=false,payrollAccountDirty=false,payrollAccountBaseline='';
-  let payrollBusy:false|'automatic'|'manual'=false;
+  let payrollBusy:false|'automatic'|'manual'|'disconnect'=false;
   let payrollStale=false,payrollUseStale=false;
   let payrollSyncedAt=0,lastPayrollAttemptAt=0;
   let payrollOwner:LiveVault|null=null;
@@ -118,13 +119,14 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     payrollCredential=credential;
   }
   const amounts=new Map<AssetAccountId,HTMLInputElement>();
+  const balanceDrafts=new Map<AssetAccountId,BalanceSnapshot>();
   const latestTexts=new Map<AssetAccountId,HTMLElement>();
   const reconciliationViews=new Map<AssetAccountId,HTMLElement>();
   const histories=new Map<AssetAccountId,HTMLElement>();
   const accountDetails=new Map<AssetAccountId,HTMLElement>();
   let mizuhoPlanDirty=false,balanceWarningDirty=false;
   let onceEditingId:string|null=null,onceShowAll=false;
-  let onceBaseline='';
+  let onceBaseline='',onceDraftId:string|null=null;
   let fundingDraft:import('../cloud/assets.js').MizuhoBillSnapshot|null=null;
   const confirmationOwner={};let onceEpoch=0;
   const confirming=()=>confirmationPending(confirmationOwner);
@@ -135,6 +137,24 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   const requireVault=():LiveVault=>{
     const vault=getVault();if(!vault?.unlocked)throw new Error('OneDrive保管庫を解除してください。');return vault;
   };
+  function registerAssetRecovery(error:unknown,vault:LiveVault|null,node:HTMLElement,valid:()=>boolean,clear:()=>void):void {
+    if(!(error instanceof CloudWriteUncertainError)||!vault)return;
+    let remove=()=>{};
+    if(vault.registerSettingsDraftRecovery(error,'assets','口座設定',valid,outcome=>{
+      clear();status(node,'');render();simpleActivity(outcome==='remote'?'最新の設定を採用しました。':'保存内容を確認しました。',false);
+    },()=>remove()))remove=offerSettingsDraftRecovery(node,valid);
+  }
+  // Capture only the submitted form; a separate dirty form is not authorized for rebasing.
+  function captureSimpleDraft(formId:string,kind:'warning'|'mizuho'|'birth'|'nisa'|'payroll') {
+    const vault=getVault(),epoch=onceEpoch;
+    const snapshot=()=>recurringDraftSnapshot(Array.from($(formId).querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input,select,textarea')));
+    const submitted=snapshot();
+    const valid=()=>epoch===onceEpoch&&getVault()===vault&&!!vault?.unlocked&&snapshot()===submitted&&
+      !onceHasChanges()&&!recurringHasChanges()&&(kind==='nisa'||!nisaDirty)&&(kind==='birth'||!birthDirty)&&
+      (kind==='payroll'||!payrollAccountDirty)&&(kind==='mizuho'||!mizuhoPlanDirty)&&(kind==='warning'||!balanceWarningDirty)&&
+      [...amounts.values()].every(input=>!input.value.trim());
+    return {vault,valid};
+  }
   function toggleBusy(next:boolean):void {
     busy=next;
     for(const button of document.querySelectorAll('#assets-workspace button, #settings-nisa-panel button'))(button as HTMLButtonElement).disabled=busy;
@@ -150,7 +170,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   const recurringHasChanges=():boolean=>recurringSnapshot()!==recurringBaseline;
   function resetForm():void {
-    editingId=null;
+    editingId=null;recurringDraftId=null;
     $<HTMLFormElement>('assets-recurring-form').reset();
     $<HTMLInputElement>('assets-recurring-start').value=localDate();
     $<HTMLInputElement>('assets-recurring-end').value='';
@@ -185,7 +205,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     if(editingId&&requireVault().assetSettings().recurring.find(x=>x.id===editingId)?.kind==='expense')throw new Error('銀行引落は固定費管理で編集してください。');
     const amount=Number(value('assets-recurring-amount'));
     const entry:RecurringEntry={
-      id:editingId??crypto.randomUUID(),name:value('assets-recurring-name').trim(),amount,kind,
+      id:editingId??(recurringDraftId??=crypto.randomUUID()),name:value('assets-recurring-name').trim(),amount,kind,
       fromAccountId:kind==='income'?null:from,toAccountId:to,
       frequency,dayOfMonth:frequency==='weekly'?null:Number(value('assets-recurring-day')),
       monthOfYear:frequency==='yearly'?Number(value('assets-recurring-month')):null,
@@ -215,7 +235,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     return true;
   }
   function populateForm(item:RecurringEntry):void {
-    editingId=item.id;
+    editingId=item.id;recurringDraftId=null;
     $<HTMLInputElement>('assets-recurring-name').value=item.name;
     $<HTMLInputElement>('assets-recurring-amount').value=String(item.amount);
     $<HTMLSelectElement>('assets-recurring-kind').value=item.kind;
@@ -238,14 +258,25 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     const node=$('assets-balances-status');
     const amount=amounts.get(accountId)!;
     if(!amount.reportValidity())return;
-    const entered=amount.value;
+    const entered=amount.value,vault=getVault(),epoch=onceEpoch;
+    if(!vault?.unlocked)return;
+    // Only reconcile this balance editor if the other asset inputs are clean.
+    const draftValid=()=>epoch===onceEpoch&&getVault()===vault&&vault.unlocked&&amount.value===entered&&
+      !onceHasChanges()&&!recurringHasChanges()&&!nisaDirty&&!birthDirty&&!payrollAccountDirty&&!mizuhoPlanDirty&&!balanceWarningDirty&&
+      [...amounts.values()].every(input=>input===amount||!input.value.trim());
     try {
-      const snapshot=validateSnapshot({id:crypto.randomUUID(),accountId,balance:Number(entered),observedAt:new Date().toISOString()});
+      const prior=balanceDrafts.get(accountId);
+      const snapshot=validateSnapshot({id:prior?.id??crypto.randomUUID(),accountId,balance:Number(entered),observedAt:prior?.observedAt??new Date().toISOString()});
+      balanceDrafts.set(accountId,snapshot);
       toggleBusy(true);status(node,`${accountName(accountId)}の残高を保存中…`);
-      await requireVault().addBalanceSnapshots([snapshot]);
+      await vault.addBalanceSnapshots([snapshot]);
+      balanceDrafts.delete(accountId);
       if(amount.value===entered)amount.value='';
       onSaved(`${accountName(accountId)}の残高を保存しました。`);render();
-    }catch(error){status(node,mutationError(error),true);}
+    }catch(error){
+      registerAssetRecovery(error,vault,node,draftValid,()=>{balanceDrafts.delete(accountId);amount.value='';});
+      status(node,mutationError(error),true);
+    }
     finally{toggleBusy(false);}
   }
   async function deleteSnapshot(item:BalanceSnapshot):Promise<void> {
@@ -323,7 +354,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     $<HTMLInputElement>('assets-once-amount').placeholder='10000';
     $<HTMLInputElement>('assets-once-date').removeAttribute('min');
     $<HTMLInputElement>('assets-once-date').removeAttribute('max');
-    onceEditingId=null;
+    onceEditingId=null;onceDraftId=null;
     $<HTMLFormElement>('assets-once-form').reset();
     populateOnceCategories();
     $<HTMLInputElement>('assets-once-date').value=localDate();
@@ -394,7 +425,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   function readOnce():OneTimeEntry {
     const kind=onceKind(),from=value('assets-once-from') as AssetAccountId,to=value('assets-once-to') as AssetAccountId;
-    return validateOneTime({id:onceEditingId??crypto.randomUUID(),date:value('assets-once-date'),
+    return validateOneTime({id:onceEditingId??(onceDraftId??=crypto.randomUUID()),date:value('assets-once-date'),
       name:value('assets-once-name'),amount:Number(value('assets-once-amount')),kind,status:onceStatus(),
       categoryId:kind==='expense'?value('assets-once-category')||null:null,
       fromAccountId:kind==='income'?null:from,toAccountId:kind==='transfer'||kind==='income'?to:null,
@@ -423,7 +454,8 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   async function saveOnce():Promise<void> {
     if(busy||confirming()||!onceDialog.open)return;
-    const node=$('assets-once-error');
+    const node=$('assets-once-error'),vault=getVault(),epoch=onceEpoch,submitted=onceSnapshot();
+    if(!vault?.unlocked)return;
     try {
       const entry=readOnce();
       if(fundingDraft){
@@ -439,7 +471,12 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       onceDialog.close();resetOnceForm();
       onSaved('入出金をOneDriveに保存しました。');
       render();onPayrollChange();
-    }catch(error){status(node,mutationError(error),true);}
+    }catch(error){
+      const valid=()=>epoch===onceEpoch&&getVault()===vault&&vault.unlocked&&onceDialog.open&&onceSnapshot()===submitted&&
+        !recurringHasChanges()&&!nisaDirty&&!birthDirty&&!payrollAccountDirty&&!mizuhoPlanDirty&&!balanceWarningDirty&&[...amounts.values()].every(input=>!input.value.trim());
+      registerAssetRecovery(error,vault,node,valid,()=>{onceDialog.close();resetOnceForm();});
+      status(node,mutationError(error),true);
+    }
     finally{toggleBusy(false);}
   }
   async function deleteOnce(entry:OneTimeEntry):Promise<void> {
@@ -572,6 +609,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   async function saveBalanceWarnings():Promise<void> {
     if(busy||confirming())return;
+    const recovery=captureSimpleDraft('balance-warning-form','warning');
     const node=$('balance-warning-status');
     try{
       const limits=validateBalanceWarningLimits(Object.fromEntries(BALANCE_WARNING_ACCOUNTS.map(id=>[id,Number(value(`balance-warning-${id}`))])));
@@ -579,7 +617,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       await requireVault().setBalanceWarningLimits(limits);
       balanceWarningDirty=false;
       onSaved('残高警告の設定を保存しました。');render();
-    }catch(error){status(node,mutationError(error),true);}
+    }catch(error){registerAssetRecovery(error,recovery.vault,node,recovery.valid,()=>{balanceWarningDirty=false;});status(node,mutationError(error),true);}
     finally{toggleBusy(false);}
   }
   function renderMizuhoPlan():void {
@@ -599,12 +637,13 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   async function saveMizuhoPlan():Promise<void> {
     if(busy)return;
     const plan={enabled:$<HTMLInputElement>('mizuho-plan-enabled').checked,leadDays:Number(value('mizuho-plan-lead')),extraForSmallBills:$<HTMLInputElement>('mizuho-plan-extra').checked};
+    const recovery=captureSimpleDraft('mizuho-plan-form','mizuho');
     const node=$('mizuho-plan-status');toggleBusy(true);status(node,'保存中…');
     try{
       await requireVault().setMizuhoTransferPlan(plan);
       mizuhoPlanDirty=false;
       onSaved('みずほへの送金予測を保存しました。');render();
-    }catch(err){status(node,mutationError(err),true);}
+    }catch(err){registerAssetRecovery(err,recovery.vault,node,recovery.valid,()=>{mizuhoPlanDirty=false;});status(node,mutationError(err),true);}
     finally{toggleBusy(false);}
   }
   function renderBirthMonth():void {
@@ -618,6 +657,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     if(busy)return;
     const input=$<HTMLInputElement>('assets-birth-month');
     const month=input.value;
+    const recovery=captureSimpleDraft('assets-birth-form','birth');
     const node=$('assets-birth-status');
     if(!/^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(month)||month>localDate().slice(0,7)){
       status(node,'生年月を確認してください。',true);return;
@@ -627,7 +667,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       await requireVault().setBirthMonth(month);
       birthDirty=false;
       onSaved('生年月を保存しました。');render();
-    }catch(error){status(node,mutationError(error),true);}
+    }catch(error){registerAssetRecovery(error,recovery.vault,node,recovery.valid,()=>{birthDirty=false;});status(node,mutationError(error),true);}
     finally{toggleBusy(false);}
   }
   function renderNisaLink():void {
@@ -647,6 +687,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   async function updateNisaLink(clear=false):Promise<void> {
     if(busy)return;
+    const recovery=captureSimpleDraft('assets-nisa-link-form','nisa');
     const node=$('assets-nisa-status');
     try{
       const cardId=value('assets-nisa-card'),merchant=value('assets-nisa-merchant').trim();
@@ -659,7 +700,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       await requireVault().setNisaCardRule(link);
       nisaDirty=false;
       onSaved(clear?'NISAカード連携を解除しました。':'NISAカード連携を保存しました。');render();
-    }catch(error){status(node,mutationError(error),true);}
+    }catch(error){registerAssetRecovery(error,recovery.vault,node,recovery.valid,()=>{nisaDirty=false;});status(node,mutationError(error),true);}
     finally{toggleBusy(false);}
   }
   function renderRecurring():void {
@@ -748,7 +789,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     payrollBusy=automatic?'automatic':'manual';lastPayrollAttemptAt=Date.now();
     let notify=!payrollSynced;
     try {
-      renderPayroll();
+      renderPayroll();onPayrollChange(true);
       const saved=await vault.readPayrollCredential(automatic?hint:undefined);guard();
       const changed=payrollCredential!==undefined&&payrollCredential!==saved;
       observeVerifiedPayroll(saved);
@@ -797,7 +838,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     }finally{
       if(epoch===payrollEpoch){
         payrollBusy=false;$<HTMLButtonElement>('assets-payroll-sync').disabled=!getVault()?.unlocked;$<HTMLButtonElement>('assets-payroll-forget').disabled=!getVault()?.unlocked;
-        if(current()){if(notify)renderAccounts();renderPayroll();if(notify)onPayrollChange(true);}
+        if(current()){if(notify)renderAccounts();renderPayroll();onPayrollChange(true);}
       }
     }
       });
@@ -817,7 +858,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     if(!await requestConfirmation({owner:confirmationOwner,title:'Payroll連携を解除しますか？',message:'保存済みのパスフレーズと、このタブの給与情報を破棄します。給与の原本は変更しません。',acceptLabel:'連携を解除する',destructive:true}))return;
     const current=()=>{try{lockGuard();return getVault()===vault&&payrollEpoch===epoch;}catch{return false;}};
     if(!current()||busy||payrollBusy||vault.assetSettings().payrollAutoPassphrase!==credential)return;
-    payrollBusy='manual';let changed=false;
+    payrollBusy='disconnect';let changed=false;
     $<HTMLButtonElement>('assets-payroll-forget').disabled=true;
     try {
       await vault.setPayrollAutoPassphrase(null,credential);
@@ -835,6 +876,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     if(!getVault()?.unlocked){status($('assets-payroll-status'),'Financeの保管庫を解除してください。',true);return;}
     const id=value('assets-payroll-deposit');
     if(!['','rakuten-bank','cash-savings'].includes(id))throw new Error('給与の振込先が不正です。');
+    const recovery=captureSimpleDraft('assets-payroll-deposit-form','payroll');
     const node=$('assets-payroll-status');
     toggleBusy(true);status(node,'給与の入金先設定をOneDriveに保存しています…');
     try {
@@ -843,7 +885,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       await vault.setPayrollDepositAccount(id===''?null:id as 'rakuten-bank'|'cash-savings');
       payrollAccountDirty=false;
       onSaved('給与の入金先を保存しました。');render();
-    }catch(error){status(node,mutationError(error),true);}
+    }catch(error){registerAssetRecovery(error,recovery.vault,node,recovery.valid,()=>{payrollAccountDirty=false;});status(node,mutationError(error),true);}
     finally{toggleBusy(false);}
   }
   function render():void {
@@ -937,14 +979,19 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   $<HTMLFormElement>('assets-recurring-form').addEventListener('submit',event=>{
     event.preventDefault();if(busy||confirming())return;
     void (async()=>{
-      const node=$('assets-recurring-status');
+      const node=$('assets-recurring-status'),vault=getVault(),epoch=onceEpoch,submitted=recurringSnapshot(),editor=editingId;
+      if(!vault?.unlocked)return;
       try{
         const entry=readEntry();
         toggleBusy(true);status(node,'OneDriveに暗号化保存しています…');
         await requireVault().upsertRecurring(entry);
         resetForm();
         onSaved('定期入出金をOneDriveに保存しました。');render();
-      }catch(error){status(node,mutationError(error),true);}
+      }catch(error){
+        registerAssetRecovery(error,vault,node,()=>epoch===onceEpoch&&getVault()===vault&&vault.unlocked&&editingId===editor&&recurringSnapshot()===submitted&&
+          !onceHasChanges()&&!nisaDirty&&!birthDirty&&!payrollAccountDirty&&!mizuhoPlanDirty&&!balanceWarningDirty&&[...amounts.values()].every(input=>!input.value.trim()),resetForm);
+        status(node,mutationError(error),true);
+      }
       finally{toggleBusy(false);}
     })();
   });
@@ -970,10 +1017,11 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   },refreshPayroll,payrollSnapshot:()=>{
     const vault=getVault();if(vault?.unlocked)observeLocalPayroll(vault);
     const ready=!!vault?.unlocked&&payrollOwner===vault&&(payrollSynced||(payrollStale&&payrollUseStale&&payrollOwner===vault));
-    return ready?{ready:true,syncedAt:payrollSyncedAt,entries:structuredClone(payrollIncome)}:{ready:false,...(payrollBusy?{loading:true}:{}),syncedAt:null,entries:[]};
+    const loading=payrollBusy==='automatic'||payrollBusy==='manual';
+    return {...(loading?{loading:true}:{}),...(ready?{ready:true,syncedAt:payrollSyncedAt,entries:structuredClone(payrollIncome)}:{ready:false,syncedAt:null,entries:[]})};
   },reset:()=>{
     onceEpoch++;cancelConfirmation(confirmationOwner);if(onceDialog.open)onceDialog.close();unlockOncePage();
-    resetForm();resetOnceForm();onceShowAll=false;nisaDirty=false;birthDirty=false;payrollAccountDirty=false;mizuhoPlanDirty=false;balanceWarningDirty=false;
+    balanceDrafts.clear();resetForm();resetOnceForm();onceShowAll=false;nisaDirty=false;birthDirty=false;payrollAccountDirty=false;mizuhoPlanDirty=false;balanceWarningDirty=false;
     for(const id of BALANCE_WARNING_ACCOUNTS)$<HTMLInputElement>(`balance-warning-${id}`).value='';
     status($('balance-warning-status'),'');
     payrollEpoch++;payrollBusy=false;clearPayroll();payrollCredential=undefined;observedLocalCredential=undefined;lastPayrollAttemptAt=0;
@@ -1000,5 +1048,5 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     status($('assets-birth-status'),'');
     status($('assets-balances-status'),'');
     status($('assets-recurring-status'),'');status($('assets-once-status'),'');render();onPayrollChange();
-  },isBusy:()=>busy||payrollBusy==='manual'||confirming(),isDirty:()=>onceHasChanges()||recurringHasChanges()||nisaDirty||birthDirty||payrollAccountDirty||mizuhoPlanDirty||balanceWarningDirty||[...amounts.values()].some(input=>input.value.trim()!=='')};
+  },isBusy:()=>busy||payrollBusy==='manual'||payrollBusy==='disconnect'||confirming(),isDirty:()=>onceHasChanges()||recurringHasChanges()||nisaDirty||birthDirty||payrollAccountDirty||mizuhoPlanDirty||balanceWarningDirty||[...amounts.values()].some(input=>input.value.trim()!=='')};
 }

@@ -7,6 +7,7 @@ import { DEFAULT_POINT_RATES, editPointRate } from '../summary/point-benefits.js
 import { validateCardPreferences } from '../cloud/assets.js';
 import { CloudWriteUncertainError } from '../cloud/live-vault.js';
 import { showActivity, simpleActivity } from './activity-feedback.js';
+import { offerSettingsDraftRecovery } from '../cloud/cloud-settings.js';
 const CSV_CARDS = new Set(['smbc-nl', 'amazon', 'goldpoint']);
 function make(tag, cls = '', text) {
     const node = document.createElement(tag);
@@ -247,6 +248,7 @@ export function initCardSettings(getVault, onSaved) {
                 simpleActivity('保管庫を解除してください。', true);
                 return;
             }
+            const submitted = fingerprint();
             try {
                 const settings = vault.assetSettings(), prior = settings.cardPreferences ?? {};
                 if (JSON.stringify([prior, settings.cardDebitAccounts ?? {}, settings.cardDebitAccountHistory ?? {}]) !== configurationBaseline)
@@ -310,6 +312,15 @@ export function initCardSettings(getVault, onSaved) {
             catch (error) {
                 if (revision !== epoch || getVault() !== vault || !vault.unlocked)
                     return;
+                const valid = () => revision === epoch && getVault() === vault && vault.unlocked && dirty && fingerprint() === submitted;
+                let removeRecovery = () => { };
+                if (error instanceof CloudWriteUncertainError && vault.registerSettingsDraftRecovery(error, 'assets', 'カード設定', valid, outcome => {
+                    dirty = false;
+                    status.textContent = '';
+                    render();
+                    showActivity(outcome === 'remote' ? '最新のカード設定を採用しました。' : 'カード設定の保存を確認しました。', 'good');
+                }, () => removeRecovery()))
+                    removeRecovery = offerSettingsDraftRecovery(status, valid);
                 status.textContent = '';
                 simpleActivity(error instanceof CloudWriteUncertainError ? '保存結果を確認できません。最新データを取得してください。' : error instanceof Error ? error.message : '保存できませんでした。', true);
             }

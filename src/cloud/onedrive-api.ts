@@ -24,6 +24,18 @@ export class UploadChunkTimeoutError extends Error {
   constructor(){super('OneDriveへのアップロードが時間内に完了しませんでした。再試行してください。');this.name='UploadChunkTimeoutError';}
 }
 
+/** Upload-session allocation sends no financial data. A timed-out allocation
+ * can leave an unused session, but cannot commit the intended file. */
+export class UploadSessionTimeoutError extends Error {
+  constructor(){super('OneDriveのアップロード準備が時間内に完了しませんでした。再試行してください。');this.name='UploadSessionTimeoutError';}
+}
+class GraphReadTimeoutError extends Error {
+  constructor(timeoutMs:number){super(`OneDriveの読み取りが${Math.ceil(timeoutMs/1000)}秒以内に完了しませんでした。`);this.name='GraphReadTimeoutError';}
+}
+export class GraphWriteTimeoutError extends Error {
+  constructor(){super('OneDriveの書き込み応答を30秒以内に確認できませんでした。');this.name='GraphWriteTimeoutError';}
+}
+
 /** This is an empty coordination folder, never a data file. Folder creation
  * uses conflictBehavior=fail, not an upload session or a read-then-write lock.
  * No lease expiry: a suspended tab must never regain permission after expiry. */
@@ -225,15 +237,16 @@ export class OneDriveTestClient {
     private readonly http: typeof fetch = (input, init) => globalThis.fetch(input, init),
     private readonly onUnauthorized?:()=>void,
   ) {}
-  /** A single read deadline covers headers and the entire response body.
-   * Writes are never aborted here because their committed state may be uncertain. */
+  /** One deadline covers headers and the bounded response body. An aborted
+   * write can still commit on the server; graph() preserves that uncertainty. */
   private async withReadDeadline<T>(url:string,init:RequestInit,consume:(response:Response)=>Promise<T>,timeoutMs=30000):Promise<T> {
     const controller=new AbortController();
+    const deadlineError=()=> (init.method??'GET').toUpperCase()==='GET'?new GraphReadTimeoutError(timeoutMs):new GraphWriteTimeoutError();
     let timeout:ReturnType<typeof setTimeout>|undefined;
     const expired=new Promise<never>((_,reject)=>{
       timeout=setTimeout(()=>{
         controller.abort();
-        reject(new Error(`OneDriveの読み取りが${Math.ceil(timeoutMs/1000)}秒以内に完了しませんでした。`));
+        reject(deadlineError());
       },timeoutMs);
     });
     try {
@@ -242,7 +255,7 @@ export class OneDriveTestClient {
         expired,
       ]);
     }catch(error) {
-      if(controller.signal.aborted)throw new Error(`OneDriveの読み取りが${Math.ceil(timeoutMs/1000)}秒以内に完了しませんでした。`);
+      if(controller.signal.aborted)throw deadlineError();
       throw error;
     }finally {
       if(timeout!==undefined)clearTimeout(timeout);
@@ -278,7 +291,6 @@ export class OneDriveTestClient {
     return bytes;
   }
   private async httpWithReadTimeout(url:string,init:RequestInit):Promise<Response> {
-    if((init.method??'GET').toUpperCase()!=='GET')return this.http(url,init);
     // Graph metadata is JSON and must fit within 8 MiB; downloading originals
     // uses the separate size-bounded streaming path below.
     return this.withReadDeadline(url,init,async response=>{
@@ -443,7 +455,7 @@ export class OneDriveTestClient {
       method:'POST',
       headers:{'Content-Type':'application/json',...(etag?{'If-Match':etag}:{})},
       body:JSON.stringify({item:{'@microsoft.graph.conflictBehavior':etag?'replace':'fail'}}),
-    },false,false,true);
+    },false,false,true).catch(error=>{if(error instanceof GraphWriteTimeoutError)throw new UploadSessionTimeoutError();throw error;});
     const session=await response.json() as {uploadUrl?:string};
     if(!session.uploadUrl||new URL(session.uploadUrl).protocol!=='https:')throw new Error('安全なアップロードセッションを取得できません。');
     const uploadUrl=session.uploadUrl;

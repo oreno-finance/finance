@@ -324,11 +324,17 @@ window.financeImportTest={
                     page.route('**/*',lambda route:route.abort());page.set_content(html)
                     page.evaluate("""async raw=>{
                       await import('finance-fixture/main.js');financeImportTest.prepare([]);
+                      await financeImportTest.readFiles([{name:'bad1.txt',size:1},{name:'bad2.txt',size:1}]);
+                      window.inlineFailure={feedback:document.getElementById('import-upload-feedback').textContent,list:document.getElementById('statement-list').textContent,toast:document.querySelector('#toast .activity-message').textContent};
+                      (await import('finance-fixture/ui/activity-feedback.js')).clearActivity();
                       await financeImportTest.add(raw);
                       financeImportTest.openUploader();
                       let release;const file={name:'fixture.csv',size:8,arrayBuffer:()=>new Promise(resolve=>{release=()=>resolve(new TextEncoder().encode('invalid!').buffer);})};
                       window.pendingImport=financeImportTest.readFiles([file]);window.releaseImport=()=>release();
                     }""",raw)
+                    inline=page.evaluate('inlineFailure')
+                    self.assertEqual(inline['feedback'],'');self.assertIn('bad1.txt',inline['list']);self.assertIn('bad2.txt',inline['list'])
+                    self.assertEqual(inline['toast'],'2件の明細を解析できませんでした。')
                     self.assertTrue(page.locator('#import-add-dialog').is_visible())
                     self.assertTrue(page.locator('#import-file-progress').is_visible())
                     self.assertTrue(page.locator('#file-input').is_disabled())
@@ -1457,6 +1463,18 @@ window.financeImportTest={
                     self.assertEqual(page.evaluate('window.confirmTest.results.filter(Boolean).length'),1)
                     page.evaluate('window.confirmTest.open()');page.evaluate('window.confirmTest.parent.close()');dialog.wait_for(state='detached')
                     self.assertFalse(page.evaluate('window.confirmTest.results.at(-1)'))
+                    page.evaluate('''async()=>{
+                      const mod=await import('finance-fixture/ui/modal.js');
+                      const t=window.confirmTest; t.choices=[];
+                      t.openRecovery=()=>{let remote=false;void mod.requestConfirmation({owner:t.owner,title:'保存結果の確認',message:'対象の変更を確認してください。',acceptLabel:'入力内容を保存',cancelLabel:'後で確認',alternative:{label:'最新データを採用',select:()=>{remote=true;}}}).then(ok=>t.choices.push(ok?'local':remote?'remote':'cancel'));};
+                    }''')
+                    for label,expected in (('後で確認','cancel'),('最新データを採用','remote'),('入力内容を保存','local')):
+                        page.evaluate('window.confirmTest.openRecovery()');dialog.wait_for()
+                        self.assertTrue(dialog.get_by_role('button',name='後で確認').evaluate('x=>document.activeElement===x'))
+                        dialog.get_by_role('button',name=label).click();dialog.wait_for(state='detached')
+                        self.assertEqual(page.evaluate('window.confirmTest.choices.at(-1)'),expected)
+                    page.evaluate('window.confirmTest.openRecovery()');page.keyboard.press('Escape');dialog.wait_for(state='detached')
+                    self.assertEqual(page.evaluate('window.confirmTest.choices.at(-1)'),'cancel')
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -1496,10 +1514,12 @@ window.financeImportTest={
                     open_recovery()
                     recover_text=dialog.get_by_role('textbox',name='確認用の文字列')
                     recover_accept=dialog.get_by_role('button',name='復旧する')
-                    self.assertTrue(recover_accept.is_disabled());recover_text.fill('解除 ');self.assertTrue(recover_accept.is_disabled())
-                    recover_text.fill('解除');page.keyboard.press('Escape');dialog.wait_for(state='detached')
+                    self.assertEqual(recover_text.count(),0)
+                    self.assertTrue(recover_accept.is_enabled())
+                    page.keyboard.press('Escape');dialog.wait_for(state='detached')
                     self.assertEqual(page.evaluate('securityTest.recoveries'),0)
-                    open_recovery();recover_text.fill('解除');recover_accept.click();dialog.wait_for(state='detached')
+                    open_recovery();self.assertEqual(recover_text.count(),0)
+                    recover_accept.click();dialog.wait_for(state='detached')
                     self.assertEqual(page.evaluate('securityTest.recoveries'),1)
                     self.assertIn('保存ロックを解除しました',page.locator('#cloud-lock-check-result').inner_text())
                     def scan():
@@ -2044,15 +2064,15 @@ window.financeImportTest={
                       let writes=0,archive=null,settings=0,noteWrites=0,readGate=null,noteGate=null;
                       const vault={unlocked:true,loadArchivedReports:async period=>{if(readGate)await new Promise((resolve,reject)=>{readGate.resolve=resolve;readGate.reject=reject;});return [archive?[current]:[],period===current?archive:null];},
                         saveArchivedReport:async(snapshot,note)=>{writes++;archive={format:'finance-monthly-report-v1',period:current,current:{id:'saved',savedAt:new Date().toISOString(),note,snapshot,sourceHash:'a'.repeat(64)},history:[]};return archive;},
-                        saveArchivedReportNote:async(period,note,revision)=>{noteWrites++;if(noteGate)await new Promise(resolve=>noteGate.resolve=resolve);archive={...archive,current:{...archive.current,note}};return archive;}};
+                        saveArchivedReportNote:async(period,note,revision)=>{if(revision!==archive.current.id)throw new Error('stale revision');noteWrites++;if(noteGate)await new Promise(resolve=>noteGate.resolve=resolve);archive={...archive,current:{...archive.current,note}};return archive;}};
                       const show=id=>{for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!==id);document.getElementById(id).classList.remove('hidden');};
                       const summary=initMonthlySummary({source:()=>source,openRecord(){},openDrilldown(){},openCardSettings(){settings++;}});
-                      const home=initHome({source:()=>source,navigate(){},openCardSettings(){settings++;}});
+                      const home=initHome({source:()=>source,navigate(destination,_id,period){if(destination==='summary'){summary.setPeriod(period);show('summary-view');}},openCardSettings(){settings++;}});
                       const analysis=initAnalysis({source:()=>source,openMonth(){},openDrilldown(){},openSettings(){}});
                       const reports=initMonthlyReports({source:()=>source,vault:()=>vault,openMonth(){}});
                       const bill={id:'bill-a',statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:previous,paymentDate:day,statedTotal:13000,confirmation:'confirmed',warnings:[],rows:Array.from({length:13},(_,i)=>({id:'row-'+i,usedOn:previous+'-02',merchant:'SHOP '+i,amount:1000}))}};
                       window.polish2={source,assets,summary,home,analysis,reports,current,day,show,writes:()=>writes,settings:()=>settings,
-                        noteWrites:()=>noteWrites,holdNote(){noteGate={};},finishNote(){const gate=noteGate;noteGate=null;gate.resolve();},holdRead(){readGate={};},failRead(){const gate=readGate;readGate=null;gate.reject(new Error('synthetic read failure'));},finishRead(){const gate=readGate;readGate=null;gate.resolve();},
+                        noteWrites:()=>noteWrites,remoteRevision(id,note){archive={...archive,current:{...archive.current,id,note:note??archive.current.note}};},holdNote(){noteGate={};},finishNote(){const gate=noteGate;noteGate=null;gate.resolve();},holdRead(){readGate={};},failRead(){const gate=readGate;readGate=null;gate.reject(new Error('synthetic read failure'));},finishRead(){const gate=readGate;readGate=null;gate.resolve();},
                         noUse(){assets.cardNoUseMonths=[current];summary.render();},
                         registered(){assets.cardNoUseMonths=[];source.records=[bill];assets.oneTime=[{id:'transfer-a',name:'テスト振替',kind:'transfer',amount:2500,date:day,fromAccountId:'rakuten-bank',toAccountId:'mizuho-bank',status:'done',categoryId:null}];summary.render();},
                         historical(){const snap=reportSnapshot(current,source);archive.history=[{id:'old',savedAt:'2026-01-01T00:00:00Z',note:'旧版のメモ',snapshot:snap,sourceHash:'b'.repeat(64)}];reports.render();}};
@@ -2085,6 +2105,11 @@ window.financeImportTest={
                     self.assertEqual(home.locator('.home-debit').filter(has_text='テスト振替').count(),1)
                     self.assertEqual(home.locator('.home-debit').filter(has_text='テスト振替').locator('b').inner_text(),'2,500円')
                     self.assertEqual(home.locator('.home-metric > span').all_text_contents(),['収入','支出','収支'])
+                    for label in ('収入','支出','収支'):
+                        page.evaluate("polish2.summary.setPeriod('2025-01');polish2.show('home-view');polish2.home.render()")
+                        home.locator('.home-metric').filter(has=page.get_by_text(label,exact=True)).click()
+                        self.assertEqual(page.locator('#monthly-period').input_value(),page.evaluate('polish2.current'))
+                    page.evaluate("polish2.show('home-view');polish2.home.render()")
                     self.assertIn('前月比：比較不可',home.locator('.home-metric').last.inner_text())
                     page.evaluate('''()=>{const {source,current,home}=window.polish2;const previous=new Date(Number(current.slice(0,4)),Number(current.slice(5))-2,1).toLocaleDateString('sv-SE').slice(0,7);source.assets.cardNoUseMonths=[previous];source.payroll.entries.push({...source.payroll.entries[0],id:'salary-prev',paidOn:previous+'-01',payPeriod:previous,netPay:25000});home.render()}''')
                     self.assertIn('前月比：+12,000円',home.locator('.home-metric').last.inner_text())
@@ -2103,6 +2128,11 @@ window.financeImportTest={
                         self.assertTrue(home.locator('.home-account').evaluate_all('xs=>xs.every(e=>e.scrollWidth<=e.clientWidth+1)'))
                     page.evaluate("window.polish2.show('analysis-view');window.polish2.analysis.render()")
                     analysis=page.locator('#analysis-content')
+                    page.evaluate('polish2.source.payroll.loading=true;polish2.analysis.render();polish2.summary.render()')
+                    self.assertEqual(analysis.inner_text().count('給与を読み込み中…'),1)
+                    self.assertEqual(summary.text_content().count('給与を読み込み中…'),1)
+                    page.evaluate('delete polish2.source.payroll.loading;polish2.analysis.render();polish2.summary.render()')
+                    self.assertNotIn('給与を読み込み中…',analysis.inner_text())
                     analysis.get_by_role('button',name='利用先',exact=True).click()
                     self.assertIn('上位12件 / 全13件',analysis.inner_text())
                     self.assertTrue(analysis.locator('.points-benefits').evaluate('(n)=>n===n.parentElement.lastElementChild'))
@@ -2112,6 +2142,13 @@ window.financeImportTest={
                     self.assertEqual(page.evaluate('window.polish2.writes()'),0)
                     self.assertTrue(reports.locator('.reports-metrics').first.evaluate("(n)=>!!(n.compareDocumentPosition(document.querySelector('#reports-memo'))&Node.DOCUMENT_POSITION_FOLLOWING)"))
                     reports.locator('#reports-memo').fill('テストメモ')
+                    # A stale enabled button must not write a snapshot after Payroll starts.
+                    page.evaluate('polish2.source.payroll.loading=true')
+                    reports.get_by_role('button',name='レポートを作成').click()
+                    self.assertEqual(page.evaluate('polish2.writes()'),0)
+                    self.assertTrue(reports.get_by_role('button',name='レポートを作成').is_disabled())
+                    self.assertEqual(reports.locator('#reports-memo').input_value(),'テストメモ')
+                    page.evaluate('delete polish2.source.payroll.loading;polish2.reports.render()')
                     reports.get_by_role('button',name='レポートを作成').click()
                     reports.get_by_text('保存済み',exact=False).first.wait_for()
                     page.wait_for_function('window.polish2.writes()===1 && !!document.querySelector("#reports-memo")')
@@ -2147,6 +2184,12 @@ window.financeImportTest={
                     memo=reports.locator('#reports-memo');note=reports.get_by_role('button',name='メモのみ保存')
                     self.assertTrue(note.is_visible());self.assertTrue(note.is_disabled())
                     memo.fill('追記');self.assertTrue(note.is_enabled())
+                    memo.focus();page.evaluate("window.archivedMemo=document.querySelector('#reports-memo');archivedMemo.setSelectionRange(1,2)")
+                    # Existing income can still be ready while a new Payroll read is pending.
+                    page.evaluate('polish2.source.payroll.loading=true;polish2.reports.refreshSource()')
+                    self.assertTrue(page.evaluate("archivedMemo===document.querySelector('#reports-memo') && document.activeElement===archivedMemo && archivedMemo.selectionStart===1 && archivedMemo.selectionEnd===2"))
+                    self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_disabled())
+                    self.assertTrue(note.is_enabled());self.assertTrue(memo.is_enabled())
                     original=reports.locator('.reports-metrics').inner_text()
                     page.evaluate('polish2.holdNote()');note.click()
                     self.assertTrue(note.is_disabled());self.assertEqual(reports.locator('.reports-metrics').inner_text(),original)
@@ -2154,14 +2197,31 @@ window.financeImportTest={
                     self.assertTrue(reports.get_by_role('button',name='前月').is_disabled())
                     page.evaluate('polish2.finishNote()');expect(memo).to_be_enabled();self.assertEqual(page.evaluate('polish2.noteWrites()'),1)
                     self.assertEqual(page.evaluate('polish2.writes()'),1);self.assertEqual(reports.locator('.reports-metrics').inner_text(),original)
+                    self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_disabled())
+                    page.evaluate('delete polish2.source.payroll.loading;polish2.reports.render()')
+                    self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_enabled())
                     # Same-month failure retains the old display and the draft; retry remains available.
                     memo.fill('未保存の追記');page.evaluate('polish2.holdRead()');reports.get_by_role('button',name='最新を取得').click()
                     self.assertEqual(reports.locator('.reports-metrics').inner_text(),original);self.assertEqual(memo.input_value(),'未保存の追記')
                     page.evaluate('polish2.failRead()');expect(reports.locator('.reports-feedback-error')).to_be_visible()
                     self.assertEqual(memo.input_value(),'未保存の追記');self.assertTrue(note.is_disabled())
                     reports.get_by_role('button',name='最新を取得').click();expect(note).to_be_enabled()
+                    # A report-only revision does not invalidate a memo draft.
+                    page.evaluate("polish2.remoteRevision('report-only',null)")
+                    reports.get_by_role('button',name='最新を取得').click();expect(note).to_be_enabled()
+                    self.assertEqual(memo.input_value(),'未保存の追記')
+                    # A genuine remote note conflict preserves both texts and requires a choice.
+                    page.evaluate("polish2.remoteRevision('remote-note','別端末のメモ')")
+                    reports.get_by_role('button',name='最新を取得').click()
+                    expect(reports.get_by_role('button',name='編集中のメモを採用')).to_be_visible()
+                    self.assertIn('別端末のメモ',reports.inner_text());self.assertEqual(memo.input_value(),'未保存の追記')
+                    self.assertTrue(note.is_disabled())
+                    reports.get_by_role('button',name='編集中のメモを採用').click();expect(note).to_be_enabled()
+                    note.click();expect(memo).to_be_enabled();self.assertEqual(page.evaluate('polish2.noteWrites()'),2)
+                    self.assertFalse(page.evaluate('polish2.reports.isDirty()'))
                     page.evaluate('polish2.holdRead()');reports.get_by_role('button',name='前月').click()
                     self.assertEqual(reports.locator('.reports-metrics').count(),0);self.assertTrue(reports.get_by_role('button',name='翌月').is_enabled())
+                    self.assertNotIn('読み込み中…',reports.inner_text())
                     page.evaluate('polish2.finishRead()');expect(memo).to_be_visible()
                     self.assertFalse(errors,errors)
                 finally:context.close()
@@ -2807,29 +2867,50 @@ window.financeImportTest={
                       const connects=[];
                       const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
-                        async readPayrollCredential(){return remote;},payrollReadClient(){return {};}};
+                        async readPayrollCredential(){return remote;},payrollReadClient(){return {};},loadArchivedReports:async()=>[[],null]};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
-                      PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{connects.push(credential);const session={refresh:()=>new Promise(resolve=>pending=()=>{pending=null;resolve([result]);})};const items=await session.refresh();guard();return {session,items};};
+                      PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{connects.push(credential);const session={refresh:()=>new Promise((resolve,reject)=>pending=(fail=false)=>{pending=null;if(fail)reject(new Error('synthetic sync failure'));else resolve([result]);})};const items=await session.refresh();guard();return {session,items};};
                       const {initHome}=await import('finance-fixture/ui/home.js');
-                      let home;const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{changes++;home?.render();});ui.render();
-                      home=initHome({source:()=>({records:[],rules:[],categories:[],assets:data,payroll:ui.payrollSnapshot()}),navigate(){}});home.render();
+                      const {initMonthlyReports}=await import('finance-fixture/ui/monthly-reports.js');
+                      let home,reports;const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{changes++;home?.render();reports?.refreshSource();});ui.render();
+                      const source=()=>({records:[],rules:[],categories:[],assets:data,payroll:ui.payrollSnapshot()});
+                      home=initHome({source,navigate(){}});home.render();
+                      reports=initMonthlyReports({source,vault:()=>vault});reports.render();
+                      document.getElementById('reports-view').classList.remove('hidden');
                       let task;
-                      window.payrollRace={start(){task=ui.refreshPayroll();},finish(){pending();},waiting:()=>!!pending,settled:()=>task,
+                      window.payrollRace={start(){task=ui.refreshPayroll();},finish(){pending();},fail(){pending(true);},manual(){document.getElementById('assets-payroll-connect').dispatchEvent(new Event('submit',{cancelable:true}));},waiting:()=>!!pending,settled:()=>task,
                         remote(value){remote=value;},local(value){data.payrollAutoPassphrase=value;ui.render();},
                         lock(){revision++;vault.unlocked=false;ui.reset();vault.unlocked=true;ui.render();},
                         snapshot:()=>ui.payrollSnapshot(),busy:()=>ui.isBusy(),render:()=>home.render(),connects,changes:()=>changes};
                     }''')
+                    from playwright.sync_api import expect
+                    submit=page.locator('#reports-content button.save-action')
+                    expect(submit).to_be_enabled()
                     page.evaluate('payrollRace.start()');page.wait_for_function('payrollRace.waiting()')
+                    expect(submit).to_be_disabled()
                     self.assertFalse(page.evaluate('payrollRace.busy()'))
                     self.assertTrue(page.evaluate('payrollRace.snapshot().loading'))
                     page.evaluate('payrollRace.render()')
                     self.assertIn('給与を読み込み中',page.locator('#home-content').inner_text())
                     self.assertFalse(page.locator('#assets-payroll-connect input').is_enabled())
+                    memo=page.locator('#reports-memo')
+                    memo.fill('編集中のメモ');memo.focus()
+                    page.evaluate("window.originalMemo=document.querySelector('#reports-memo');originalMemo.setSelectionRange(2,4)")
                     page.evaluate('payrollRace.finish()');page.evaluate('payrollRace.settled()')
+                    self.assertTrue(page.evaluate("originalMemo===document.querySelector('#reports-memo') && document.activeElement===originalMemo && originalMemo.selectionStart===2 && originalMemo.selectionEnd===4"))
+                    self.assertEqual(memo.input_value(),'編集中のメモ')
                     self.assertTrue(page.evaluate('payrollRace.snapshot().ready'))
                     self.assertEqual(page.locator('#assets-payroll-count').text_content(),'1件')
                     self.assertTrue(page.locator('#assets-payroll-connect input').is_enabled())
                     self.assertNotIn('給与を読み込み中',page.locator('#home-content').inner_text())
+                    expect(submit).to_be_enabled()
+                    # A re-sync with previous income must gate snapshot writes until it settles.
+                    page.evaluate('payrollRace.manual()');page.wait_for_function('payrollRace.waiting()')
+                    self.assertTrue(page.evaluate('payrollRace.snapshot().ready && payrollRace.snapshot().loading'))
+                    expect(submit).to_be_disabled()
+                    page.evaluate('payrollRace.fail()');page.wait_for_function('!payrollRace.snapshot().loading')
+                    self.assertFalse(page.evaluate('payrollRace.snapshot().ready'))
+                    expect(submit).to_be_enabled()
                     # A latest local settings refresh must clear old income and its success message.
                     page.evaluate('payrollRace.local(null);payrollRace.remote(null)')
                     self.assertFalse(page.evaluate('payrollRace.snapshot().ready'))

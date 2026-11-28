@@ -15,7 +15,7 @@ import type { HomeDestination } from '../home/action-items.js';
 export interface HomeUi {render():void; renderFundingHistory():void; reset():void;isBusy():boolean}
 export interface HomeDeps {
   source():MonthlySource|null;
-  navigate(destination:HomeDestination,recordId?:string):void;
+  navigate(destination:HomeDestination,recordId?:string,period?:string):void;
   openCardSettings?():void;
   openFundingMovement?(snapshot:MizuhoBillSnapshot):void;
   saveMizuhoFunding?(month:string,done:boolean,snapshot?:MizuhoBillSnapshot):Promise<void>;
@@ -55,7 +55,7 @@ export function initHome(deps:HomeDeps):HomeUi {
   let showAllActions=false,showAllMovements=false;
   let fundingBusy=false;
   const confirmationOwner={};let epoch=0;
-  const go=(destination:HomeDestination,recordId?:string)=>deps.navigate(destination,recordId);
+  const go=(destination:HomeDestination,recordId?:string,period?:string)=>deps.navigate(destination,recordId,period);
   function fundingPanel(status:MizuhoFundingStatus):HTMLElement {
     const section=element('div','home-funding'+(status.overdue&&status.billConfirmed?' home-funding-overdue':''));
     const head=element('div','home-funding-heading');
@@ -143,12 +143,12 @@ export function initHome(deps:HomeDeps):HomeUi {
     const metrics=element('div','home-metrics');
     const dataNotice=model.coverage==='missing'?'カード明細未取得':model.coverage==='partial'?(report.cardLines.length?'一部カードのみ確認済み':'一部未取得・銀行支出は反映'):model.coverage==='needs-review'?'明細要確認':
       model.coverage==='provisional'?'暫定明細を含む':'';
-    const incomeMetric=metric('収入',yen(report.income),source.payroll.loading?'給与を読み込み中…':[report.recurringIncome>0?'入金予定含む':'',report.incomeEstimates.length?'給与見込みを含む':''].filter(Boolean).join(' · '),()=>go('summary'));
+    const incomeMetric=metric('収入',yen(report.income),source.payroll.loading?'給与を読み込み中…':[report.recurringIncome>0?'入金予定含む':'',report.incomeEstimates.length?'給与見込みを含む':''].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period));
     incomeMetric.append(incomeMetricBreakdown(report));
     metrics.append(
       incomeMetric,
-      metric('支出',report.cardOutflow===null?DATA_STATUS.unavailable:yen(model.outflow),[dataNotice,report.cardOutflow===null&&model.outflow!==null?`判明分 ${yen(model.outflow)}`:'',report.nisaOutflow>0?`NISA積立 ${yen(report.nisaOutflow)} を含む`:''].filter(Boolean).join(' · '),()=>go('summary')),
-      metric('収支',report.monthlyBalance===null?DATA_STATUS.unavailable:yen(report.monthlyBalance),[`前月比：${model.balanceDelta===null?'比較不可':formatSignedYen(model.balanceDelta)}`,source.payroll.loading?'給与を読み込み中…':report.cardOutflow===null?'カード明細未取得':report.income===null?'収入未取得':dataNotice].filter(Boolean).join(' · '),()=>go('summary'),
+      metric('支出',report.cardOutflow===null?DATA_STATUS.unavailable:yen(model.outflow),[dataNotice,report.cardOutflow===null&&model.outflow!==null?`判明分 ${yen(model.outflow)}`:'',report.nisaOutflow>0?`NISA積立 ${yen(report.nisaOutflow)} を含む`:''].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period)),
+      metric('収支',report.monthlyBalance===null?DATA_STATUS.unavailable:yen(report.monthlyBalance),[`前月比：${model.balanceDelta===null?'比較不可':formatSignedYen(model.balanceDelta)}`,source.payroll.loading?'給与を読み込み中…':report.cardOutflow===null?'カード明細未取得':report.income===null?'収入未取得':dataNotice].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period),
         report.monthlyBalance===null?'':report.monthlyBalance<0?'cashflow-negative':'cashflow-positive')
     );
     root!.append(metrics);
@@ -253,7 +253,7 @@ export function initHome(deps:HomeDeps):HomeUi {
     catch(error){
       const failed=element('section','panel home-locked');
       failed.append(element('h2','','ホームを表示できません'),element('p','home-muted',error instanceof Error?error.message:'データを確認してください。'),
-        link('月別サマリー',()=>go('summary'),'save-action home-primary'));
+        link('月別サマリー',()=>go('summary',undefined,today),'save-action home-primary'));
       root!.append(failed);
     }
     });

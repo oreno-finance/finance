@@ -9,6 +9,7 @@ import { detectCardSubscriptions, fixedCostEvidence, fixedRuleRegisteredKeys, pe
 import { contractMerchantKeys, contractPaymentHistory, nextContractPayment, paymentTermsOn, validatePaymentTerms } from '../fixed-costs/payment-history.js';
 import { fixedCostState, monthlyEquivalent, priceOnDay } from '../fixed-costs/contracts.js';
 import { showActivity } from './activity-feedback.js';
+import { offerSettingsDraftRecovery } from '../cloud/cloud-settings.js';
 const nextPayment = (item, day, source) => {
     const contract = item.contract ?? item.bank;
     const next = contract ? nextContractPayment(contract, day) : null;
@@ -46,6 +47,7 @@ export function initSubscriptions(deps) {
     let tab = 'registered', busy = false, notice = '';
     let editing = null;
     let baseline = '', initialAmount = '', initialTerms = null;
+    let newContractId = null;
     let futurePaymentDate = null, futurePriceDate = null;
     const confirmationOwner = {};
     let epoch = 0;
@@ -381,6 +383,7 @@ export function initSubscriptions(deps) {
         if (busy || confirming() || !source || editorOpen())
             return;
         epoch++;
+        newContractId = null;
         editing = item;
         error.textContent = '';
         const existing = origin(), today = localDate();
@@ -522,7 +525,7 @@ export function initSubscriptions(deps) {
             error.textContent = '保管庫の解除が必要です。';
             return;
         }
-        const revision = epoch;
+        const revision = epoch, submitted = formSnapshot();
         try {
             const amount = Number(get('amount')), name = get('name').trim(), startOn = get('startOn');
             const frequency = get('frequency'), method = get('method');
@@ -587,14 +590,14 @@ export function initSubscriptions(deps) {
                 const shared = { name, categoryId, amount, priceKind, note, ...schedule, startOn, endOn: null,
                     pricing: [{ effectiveOn: startOn, amount }], pauses: [] };
                 if (method === 'bank') {
-                    const entry = { ...shared, id: crypto.randomUUID(), kind: 'expense', fromAccountId: get('accountId'), toAccountId: null, enabled: true };
+                    const entry = { ...shared, id: (newContractId ??= crypto.randomUUID()), kind: 'expense', fromAccountId: get('accountId'), toAccountId: null, enabled: true };
                     await vault.upsertRecurring(entry);
                 }
                 else if (method === 'card' || method === 'cash') {
                     const original = editing?.decision ? legacyContract(editing) : null;
                     const candidate = editing?.candidate;
                     const merchantKey = method === 'card' ? ((original && candidate ? candidate.key : original?.merchantKey) ?? (get('merchant').trim() ? cardRecurringKey(get('cardId'), get('merchant').trim()) : null)) : null;
-                    const contract = { ...shared, id: original?.id ?? crypto.randomUUID(), payment: method, cardId: method === 'card' ? get('cardId') : null,
+                    const contract = { ...shared, id: (newContractId ??= original?.id ?? crypto.randomUUID()), payment: method, cardId: method === 'card' ? get('cardId') : null,
                         merchantKey, updatedAt: new Date().toISOString() };
                     const decision = contract.payment === 'card' && contract.merchantKey && candidate ? subscriptionDecision(candidate, contract.cardId === candidate.cardId ? 'registered' : 'ignored') : undefined;
                     await vault.upsertFixedCost(contract, decision);
@@ -620,7 +623,16 @@ export function initSubscriptions(deps) {
             form.inert = false;
             updateConditional();
             const msg = e instanceof Error ? e.message : '保存できませんでした。';
-            error.textContent = e instanceof CloudWriteUncertainError ? '保存結果未確認です。最新データを取得してから再編集してください。' : msg;
+            const valid = () => revision === epoch && dialog.open && deps.vault() === vault && vault.unlocked && formSnapshot() === submitted;
+            let removeRecovery = () => { };
+            if (e instanceof CloudWriteUncertainError && vault.registerSettingsDraftRecovery(e, 'assets', '固定費の編集', valid, outcome => {
+                void closeDialog(true);
+                notice = '';
+                render();
+                showActivity(outcome === 'remote' ? '最新の固定費を採用しました。' : '固定費の保存を確認しました。', 'good');
+            }, () => removeRecovery()))
+                removeRecovery = offerSettingsDraftRecovery(error, valid);
+            error.textContent = e instanceof CloudWriteUncertainError ? '保存結果未確認です。入力を保持したまま保存結果を確認してください。' : msg;
             showActivity(error.textContent, 'bad');
         }
     }
@@ -818,7 +830,7 @@ export function initSubscriptions(deps) {
         for (const button of root.querySelectorAll('.fixed-cost-registration-actions button,.fixed-cost-item-actions button'))
             button.disabled = busy;
     }
-    function reset() { epoch++; cancelConfirmation(confirmationOwner); tab = 'registered'; busy = false; form.inert = false; notice = ''; if (dialog.open)
+    function reset() { epoch++; newContractId = null; cancelConfirmation(confirmationOwner); tab = 'registered'; busy = false; form.inert = false; notice = ''; if (dialog.open)
         dialog.close(); editing = null; initialTerms = null; initialAmount = ''; futurePaymentDate = null; futurePriceDate = null; baseline = ''; save.disabled = false; form.reset(); input('category').replaceChildren(); input('cardId').replaceChildren(); input('paymentDate').removeAttribute('min'); input('statusDate').removeAttribute('min'); context.textContent = ''; equivalent.textContent = ''; error.textContent = ''; histories.replaceChildren(); root.replaceChildren(); }
     const openFixedCost = (id) => { const source = deps.source(); const item = source ? itemsFromSource(source).find(x => x.id === id) : undefined; if (item)
         openDetails(item); };

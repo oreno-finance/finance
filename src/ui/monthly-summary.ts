@@ -240,7 +240,7 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     const delta=report.monthlyBalance===null||prev.monthlyBalance===null?null:report.monthlyBalance-prev.monthlyBalance;
     metric(grid,'収支',report.monthlyBalance===null?DATA_STATUS.unavailable:yen(report.monthlyBalance),
       `前月比：${delta===null?'比較不可':formatSignedYen(delta)}`,report.monthlyBalance===null?'':report.monthlyBalance<0?'cashflow-negative':'cashflow-positive');
-    const alert=element('div','monthly-alert');const status=source.payroll.loading?'給与を読み込み中…':statusText(report);if(status)alert.append(element('p','',status));
+    const alert=element('div','monthly-alert');const status=source.payroll.loading?'':statusText(report);if(status)alert.append(element('p','',status));
     if(report.cardOutflow===null)alert.append(element('p','',
       report.cardLines.length?'一部カードの明細が未取得のため、支出総額は算出できません。':'カード明細未取得。登録済みの銀行・現金支出は内訳で確認できます。'));
     if(report.pastUnconfirmedOneTime){
@@ -374,8 +374,8 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
       const body=element('div','monthly-section-body');box.append(body);grid2.append(box);return body;
     };
     const incomes=addPair('収入内訳');
-    if(!report.payrollReady)empty(incomes,source.payroll.loading?'給与を読み込み中…':'Payroll未同期。設定から連携状態を確認してください。');
-    else if(!report.incomeLines.length && !report.incomeEstimates.length)empty(incomes,'給与実績なし');
+    if(!report.payrollReady){if(!source.payroll.loading)empty(incomes,'Payroll未同期。設定から連携状態を確認してください。');}
+    else if(!source.payroll.loading&&!report.incomeLines.length&&!report.incomeEstimates.length)empty(incomes,'給与実績なし');
     else for(const row of [...report.incomeLines].sort((a,b)=>a.date.localeCompare(b.date))){
       line(incomes,`${payrollRoleLabel(row.job)} · ${kindName(row.kind)} · ${formatDate(row.date)}`,yen(row.amount));
     }

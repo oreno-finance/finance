@@ -105,7 +105,19 @@ export function requestConfirmation(options) {
         const parentClosed = () => finish(false);
         active = { owner: options.owner, finish };
         options.parent?.addEventListener('close', parentClosed, { once: true });
-        actions.append(cancel, accept);
+        actions.append(cancel);
+        if (options.alternative) {
+            const alternative = document.createElement('button');
+            alternative.type = 'button';
+            alternative.className = 'secondary-action';
+            alternative.textContent = options.alternative.label;
+            alternative.addEventListener('click', () => { if (!settled && dialog.open && (!options.parent || options.parent.open)) {
+                options.alternative.select();
+                finish(false);
+            } });
+            actions.append(alternative);
+        }
+        actions.append(accept);
         dialog.prepend(modalHeader(title, () => finish(false)), message);
         dialog.append(actions);
         cancel.addEventListener('click', () => finish(false));

@@ -31,7 +31,7 @@ test('connect invitation follows account status, not a generic network error',()
   assert.match(cloud,/if\(!account\(\)\)return 'connect'/);
   assert.match(main,/showCloudConnectDialog\(cloudConnectPrompt\(\)\)/);
   assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')>main.indexOf('async function startCloud()'));
-  assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')<main.indexOf('async function refreshCloud()'));
+  assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')<main.indexOf('async function refreshCloud('));
   assert.match(main,/if\(!mode\|\|cloudConnectDismissed\)return/);
   assert.match(main,/\$<HTMLButtonElement>\('cloud-login'\)\.click\(\)/);
 });
