@@ -855,28 +855,13 @@ export function mergeAssets(base, local, remote, now = new Date().toISOString(),
         ...(base.cardNoUseMonths !== undefined || local.cardNoUseMonths !== undefined || remote.cardNoUseMonths !== undefined ? { cardNoUseMonths: cardNoUseMonths.sort() } : {}), ...(base.oneTime !== undefined || local.oneTime !== undefined || remote.oneTime !== undefined ? { oneTime: oneTimes.entries } : {}),
         ...(base.deletedOneTime !== undefined || local.deletedOneTime !== undefined || remote.deletedOneTime !== undefined ? { deletedOneTime: oneTimes.deleted } : {}) });
 }
-export function describeAssetsEditCollisions(base, local, remote, collisions) {
-    const format = (field, value) => {
-        if (field === 'payrollAutoPassphrase')
-            return '（セキュリティ保護のため非表示）';
-        if (value === undefined || value === null || value === '')
-            return '未設定';
-        if (value === true)
-            return '有効';
-        if (value === false)
-            return '無効';
-        if (typeof value === 'number')
-            return Number.isFinite(value) ? `${value.toLocaleString('ja-JP')}${['amount', 'balance'].includes(field) ? '円' : ''}` : '不明';
-        if (typeof value === 'string')
-            return value.slice(0, 65);
-        if (typeof value === 'object')
-            return JSON.stringify(value).slice(0, 90);
-        return String(value).slice(0, 65);
-    };
+export function describeAssetsEditCollisions(base, local, remote, collisions, categoryName) {
+    const cardName = (id) => local.cardPreferences?.[id]?.name ?? remote.cardPreferences?.[id]?.name ?? base.cardPreferences?.[id]?.name ?? CARDS.find(c => c.id === id)?.name;
+    const format = (field, value) => formatSettingsConflictValue(field, value, categoryName, cardName, id => [...local.recurring, ...remote.recurring, ...base.recurring].find(x => x.id === id)?.name);
     const find = (doc, id) => [...doc.snapshots, ...doc.recurring, ...(doc.oneTime ?? []), ...(doc.fixedCosts ?? [])].find(entry => entry.id === id);
     return collisions.map(item => {
         const present = find(local, item.itemId) ?? find(remote, item.itemId) ?? find(base, item.itemId);
-        let label = item.itemId;
+        let label = '資産設定';
         if (present) {
             if ('accountId' in present)
                 label = `${ASSET_ACCOUNTS.find(a => a.id === present.accountId)?.name ?? present.accountId}・${present.observedAt.slice(0, 10)}の残高`;
@@ -892,11 +877,11 @@ export function describeAssetsEditCollisions(base, local, remote, collisions) {
         else if (item.itemId === 'mizuho-funding')
             label = `みずほ銀行への${item.field}分送金確認`;
         else if (item.itemId === 'card-preferences')
-            label = `カード設定（${CARDS.find(c => c.id === item.field)?.name ?? item.field}）`;
+            label = `カード設定（${cardName(item.field) ?? 'カード'}）`;
         else if (item.itemId === 'card-recurring-decisions')
-            label = 'カード定期支出';
+            label = `カード定期支出「${local.cardRecurringDecisions?.[item.field]?.label ?? remote.cardRecurringDecisions?.[item.field]?.label ?? base.cardRecurringDecisions?.[item.field]?.label ?? '登録候補'}」`;
         else if (item.itemId === 'card-debit-accounts')
-            label = `カード引落口座（${CARDS.find(c => c.id === item.field)?.name ?? item.field}）`;
+            label = `カード引落口座（${cardName(item.field) ?? 'カード'}）`;
         else if (item.itemId === 'nisa-card-rule')
             label = 'NISAのカード積立';
         else if (item.itemId === 'payroll-deposit-account')
@@ -926,8 +911,8 @@ export function describeAssetsEditCollisions(base, local, remote, collisions) {
             right = remote.cardRecurringDecisions?.[item.field];
         }
         else if (item.itemId === 'card-debit-accounts') {
-            left = local.cardDebitAccounts?.[item.field];
-            right = remote.cardDebitAccounts?.[item.field];
+            left = cardRoute(local, item.field);
+            right = cardRoute(remote, item.field);
         }
         else if (item.itemId === 'balance-warning-limits') {
             const id = item.field;
@@ -938,11 +923,74 @@ export function describeAssetsEditCollisions(base, local, remote, collisions) {
             left = local.mizuhoFundingChecks?.[item.field];
             right = remote.mizuhoFundingChecks?.[item.field];
         }
+        else if (item.itemId === 'nisa-card-rule') {
+            left = nisaSettings(local);
+            right = nisaSettings(remote);
+        }
+        else if (item.itemId === 'payroll-deposit-account') {
+            left = payrollRoute(local);
+            right = payrollRoute(remote);
+        }
         else {
             const name = item.field;
             left = local[name];
             right = remote[name];
         }
-        return { itemId: item.itemId, field: item.field, label, localValue: format(item.field, left), remoteValue: format(item.field, right) };
+        return { itemId: item.itemId, field: item.field, label, localValue: format(item.itemId === 'balance-warning-limits' ? 'amount' : item.field, left), remoteValue: format(item.itemId === 'balance-warning-limits' ? 'amount' : item.field, right) };
     });
+}
+/** Shared human-facing settings comparison. Raw IDs are never useful as labels. */
+export const settingsConflictLabels = {
+    name: '名称', displayName: '表示名', pattern: '一致文字列', patterns: '一致候補', mode: '一致方法', priority: '優先順位', color: '色',
+    amount: '金額', balance: '残高', date: '日付', observedAt: '確認日時', accountId: '口座', cardId: 'カード', payment: '支払方法', pricing: '料金履歴', pauses: '休止期間',
+    pointRatePercent: '還元率', ratePercent: '還元率', pointRateHistory: '還元率履歴', effectiveOn: '適用日', startOn: '開始日', endOn: '終了日', enabled: '有効・無効',
+    paymentHistory: '支払条件履歴', history: '変更履歴', issuer: '発行会社', review: '明細確定案内', fromAccountId: '振替元', toAccountId: '振替先',
+    kind: '種類', frequency: '周期', dayOfMonth: '支払日', monthOfYear: '支払月', weekday: '曜日', monthOffset: '対象月の差', day: '日', categoryId: 'カテゴリー',
+    priceKind: '料金種別', note: 'メモ', status: '状態', state: '状態', merchant: '利用先', merchantKey: '利用先', merchantContains: '利用先の一致文字列',
+    previous: '以前の設定', through: '最終適用日', fixedCost: '固定費', key: '利用先', label: '表示名', updatedAt: '更新日時', delete: '削除と編集',
+    nisaCardRule: 'NISAのカード積立', nisaCardRuleHistory: '積立設定の履歴', bankFunding: '銀行積立との関係', recurringId: '対応する定期入出金',
+    payrollDepositAccount: '給与入金先', payrollAutoPassphrase: '給与自動取得の認証', birthMonth: '生年月', mizuhoTransferPlan: 'みずほ送金予測',
+    leadDays: '送金の前倒し日数', extraForSmallBills: '少額請求時の予備費', done: '確認済み', billAmount: '請求額', transferAmount: '送金額', paymentDate: '引落日', cardFunding: 'カード支払用送金',
+};
+export function formatSettingsConflictValue(field, value, categoryName, cardName, recordName) {
+    if (/passphrase|password|secret|token/i.test(field))
+        return '（セキュリティ保護のため非表示）';
+    if (value === undefined || value === null || value === '')
+        return '未設定';
+    if (typeof value === 'boolean')
+        return value ? '有効' : '無効';
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value))
+            return '不明';
+        if (field === 'weekday')
+            return ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'][value] ?? '不明';
+        if (field === 'dayOfMonth' && value === 0)
+            return '末日';
+        if (field === 'monthOffset')
+            return value === -1 ? '前月' : value === 0 ? '当月' : value === 1 ? '翌月' : String(value);
+        return `${value.toLocaleString('ja-JP')}${['amount', 'balance', 'billAmount', 'transferAmount'].includes(field) ? '円' : ['ratePercent', 'pointRatePercent'].includes(field) ? '%' : field === 'leadDays' ? '日' : ''}`;
+    }
+    if (typeof value === 'string') {
+        const card = (id) => cardName?.(id) ?? CARDS.find(c => c.id === id)?.name ?? 'カード';
+        if (field === 'cardId')
+            return card(value);
+        if (field === 'categoryId')
+            return categoryName?.(value) ?? '削除済みカテゴリー';
+        if (field === 'recurringId')
+            return recordName?.(value) ?? '登録済みの定期入出金';
+        if ((field === 'merchantKey' || field === 'key') && value.includes('|')) {
+            const [id, ...merchant] = value.split('|');
+            return `${card(id)}：${merchant.join('|')}`;
+        }
+        if (['accountId', 'fromAccountId', 'toAccountId', 'payrollDepositAccount'].includes(field))
+            return ASSET_ACCOUNTS.find(a => a.id === value)?.name ?? '口座';
+        const names = { color: { blue: '青', indigo: '藍', violet: '紫', pink: '桃', red: '赤', orange: '橙', amber: '琥珀', yellow: '黄', green: '緑', teal: '青緑', slate: '灰', brown: '茶' }, issuer: { rakuten: '楽天', smbc: '三井住友カード', jcb: 'JCB', view: 'ビューカード', goldpoint: 'ゴールドポイントカード' }, frequency: { monthly: '毎月', yearly: '毎年', weekly: '毎週' }, payment: { bank: '銀行引落', card: 'カード払い', cash: '現金' }, kind: { expense: '支出', income: '収入', transfer: '振替', withdrawal: '現金引出', independent: '別々の積立', same: '同じ積立' }, state: { active: '利用中', paused: '一時停止', ended: '終了', registered: '登録済み', ignored: '対象外' }, status: { done: '実行済み', planned: '予定' }, priceKind: { fixed: '固定額', variable: '変動額' }, mode: { exact: '完全一致', prefix: '前方一致', contains: '部分一致' } };
+        return names[field]?.[value] ?? value;
+    }
+    const fmt = (key, v) => formatSettingsConflictValue(key, v, categoryName, cardName, recordName);
+    if (Array.isArray(value))
+        return value.length ? value.map(v => fmt(field, v)).join('、') : 'なし';
+    if (typeof value === 'object')
+        return Object.entries(value).filter(([key]) => !['id', 'legacyId', 'billId'].includes(key)).map(([key, v]) => `${settingsConflictLabels[key] ?? key}：${fmt(key, v)}`).join(' / ') || '設定あり';
+    return String(value);
 }

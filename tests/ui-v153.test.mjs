@@ -20,7 +20,7 @@ test('bank account balances remain in accounts, while card debit mappings belong
   assert.doesNotMatch(html,/id="assets-card-debits-form"/);
   const cardSettings=read('src/ui/card-settings.ts');
   assert.match(cardSettings,/field\('引落口座',debit\)/);
-  assert.match(cardSettings,/setCardConfiguration\(next,nextDebit\)/);
+  assert.match(cardSettings,/setCardConfiguration\(next,nextDebit,recoveryBase\)/);
   assert.doesNotMatch(assets,/async function saveCardDebitAccounts/);
   assert.doesNotMatch(summary,/monthly-bank-mapping/);
   assert.doesNotMatch(main,/saveCardAccounts:async accounts/);

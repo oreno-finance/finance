@@ -41,7 +41,7 @@ test('active UI uses shared arrows, settings inputs and one atomic save; outdate
  assert.doesNotMatch(sidebar,/\.sidebar \.sidebar-group>summary::before/);
  assert.match(settings,/card-setting-flat-section/);
  assert.doesNotMatch(card,/createElement\('details'\)/);
- assert.match(card,/setCardConfiguration\(next,nextDebit\)/);
+ assert.match(card,/setCardConfiguration\(next,nextDebit,recoveryBase\)/);
  assert.doesNotMatch(html,/id="assets-card-debits-form"/);
  assert.match(reports,/reports-purpose/);
  assert.match(reports,/el\('details','reports-detail'\)/);

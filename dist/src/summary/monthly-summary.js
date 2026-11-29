@@ -5,7 +5,7 @@ import { recurringForCalculation, fixedCostsForCalculation } from '../fixed-cost
 /** Finance monthly report. Real debits follow paymentDate, never transaction usedOn.
  * A verified no-charge PDF has no debit; its explicit billing month is the evidence period.
  * This module is pure and has no persistence or bank-balance side effects. */
-import { getCard, isZeroUsage, statementPeriod } from '../models/types.js';
+import { CARDS, getCard, isZeroUsage, statementPeriod } from '../models/types.js';
 import { recordIssues, statementConflicts } from '../importers/batch-policy.js';
 import { displayMerchant, matchingRule } from '../cloud/merchant-rules.js';
 import { payrollDepositAccountOnDay, recurringOneTimeMatch, nisaRuleOnDay } from '../cloud/assets.js';
@@ -108,7 +108,7 @@ export function monthlyReport(period, source, prepared) {
         if (month !== period)
             continue;
         const amt = s.rows.reduce((acc, row) => add(acc, row.amount), 0);
-        const line = { id: record.id, cardId: s.cardId, name: cardTitle(record, source), billingMonth: s.billingMonth, paymentDate: s.paymentDate, amount: amt, confirmation: s.confirmation };
+        const line = { id: record.id, cardId: s.cardId, name: cardTitle(record, source), billingMonth: s.billingMonth, paymentDate: s.paymentDate, amount: amt, confirmation: s.confirmation, ...(s.sourceKind === 'manual' ? { manualZero: true } : {}) };
         if (s.confirmation === 'provisional')
             provisional.push(line);
         if (!isZeroUsage(s))
@@ -291,7 +291,8 @@ export function monthlyReport(period, source, prepared) {
     const incomeBase = payrollIncome === null && manualMain ? 0 : payrollIncome;
     const income = incomeBase === null ? null : add(add(incomeBase, recurringIncome), oneTimeIncome);
     const cardNoUseConfirmed = cardLines.length === 0 && source.assets.cardNoUseMonths?.includes(period) === true && excludedCount === 0;
-    const cardOutflow = included > 0 ? sum : cardNoUseConfirmed ? 0 : null;
+    const allCardsZero = excludedCount === 0 && CARDS.every(card => cardLines.some(line => line.cardId === card.id && line.amount === 0 && line.paymentDate === null));
+    const cardOutflow = included > 0 ? sum : cardNoUseConfirmed || allCardsZero ? 0 : null;
     const livingOutflow = cardOutflow === null ? null : add(cardOutflow, -nisa);
     // Unknown card spending is not zero. Only explicit no-use or a registered
     // statement supplies a card total; internal transfers remain neutral.

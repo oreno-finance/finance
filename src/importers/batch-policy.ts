@@ -1,6 +1,6 @@
 import { statementMonthKey, planStatementImport, statementSignature } from './import-policy.js';
 import type { CloudRecord } from '../cloud/merge.js';
-import { CARDS, isZeroUsage, type ParsedStatement } from '../models/types.js';
+import { CARDS, isZeroUsage, statementPeriod, type ParsedStatement } from '../models/types.js';
 
 function realDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -13,7 +13,7 @@ export function importErrors(statement: ParsedStatement, hasPdf: boolean): strin
   if (!CARDS.some(c => c.id === statement.cardId && c.provider === statement.provider)) issues.push('カード種別が不明です');
   if (!statement.billingMonth || !/^\d{4}-(0[1-9]|1[0-2])$/.test(statement.billingMonth)) issues.push('請求月が不正です');
   const zero=isZeroUsage(statement);
-  if(statement.zeroUsage!==undefined&&!zero)issues.push('利用なし明細の形式が不正です');
+  if((statement.zeroUsage!==undefined||statement.sourceKind==='manual')&&!zero)issues.push('利用なし明細の形式が不正です');
   if (!zero&&(!statement.paymentDate || !realDate(statement.paymentDate))) issues.push('支払日が不明または不正です');
   if (statement.statedTotal === null || !Number.isSafeInteger(statement.statedTotal)) issues.push('請求総額が不正です');
   if (!zero&&!statement.rows.length) issues.push('取引がありません');
@@ -27,7 +27,7 @@ export function importErrors(statement: ParsedStatement, hasPdf: boolean): strin
 /** Ambiguous PDF/paste card identity is a normal user choice, not an error.
  * CSV imports have issuer metadata and must never silently become a pending choice. */
 export function cardSelectionPending(statement: ParsedStatement): boolean {
-  return statement.cardId === null && (
+  return statement.sourceKind!=='manual' && statement.cardId === null && (
     statement.provider === 'rakuten' ||
     (statement.provider === 'smbc' && statement.sourceKind !== 'csv')
   );
@@ -42,16 +42,21 @@ export function importDisplayErrors(statement: ParsedStatement, hasPdf: boolean)
     : errors;
 }
 
-export function duplicateMonths(statements: ParsedStatement[]): Set<number> {
+export function duplicateMonths(statements: readonly ParsedStatement[]): Set<number> {
   const seen = new Map<string, number>();
+  const paymentGroups=new Map<string,{manual:boolean;indices:number[]}>();
+  const hasManual=statements.some(s=>s.sourceKind==='manual');
   const conflicts = new Set<number>();
   for (const [index, statement] of statements.entries()) {
+    const period=hasManual?(statementPeriod(statement)??statement.billingMonth):null;
+    if(statement.cardId&&period){const key=`${statement.cardId}|${period}`,group=paymentGroups.get(key)??{manual:false,indices:[]};group.manual ||= statement.sourceKind==='manual';group.indices.push(index);paymentGroups.set(key,group);}
     const key = statementMonthKey(statement);
     if (!key) continue;
     const first = seen.get(key);
     if (first === undefined) seen.set(key, index);
     else { conflicts.add(first); conflicts.add(index); }
   }
+  for(const group of paymentGroups.values())if(group.manual&&group.indices.length>1)for(const index of group.indices)conflicts.add(index);
   return conflicts;
 }
 
@@ -88,20 +93,24 @@ export function redundantImportDrafts(
  * duplicate are ineligible; no ordering is used to select a winner. */
 export function statementConflicts(records:readonly CloudRecord[]) {
   const ids=new Map<string,number>(),months=new Map<string,number>();
+  const valid=records.filter(r=>!!r?.statement);
+  const overlap=valid.some(r=>r.statement.sourceKind==='manual')?duplicateMonths(valid.map(r=>r.statement)):new Set<number>();
+  const overlappingIds=new Set([...overlap].map(i=>valid[i]!.id));
   for(const record of records){
     if(!record?.statement)continue;
     ids.set(record.id,(ids.get(record.id)??0)+1);
     const key=statementMonthKey(record.statement);
     if(key)months.set(key,(months.get(key)??0)+1);
   }
-  return {ids:new Set([...ids].filter(([,n])=>n>1).map(([id])=>id)),months:new Set([...months].filter(([,n])=>n>1).map(([id])=>id))};
+  return {overlappingIds,ids:new Set([...ids].filter(([,n])=>n>1).map(([id])=>id)),months:new Set([...months].filter(([,n])=>n>1).map(([id])=>id))};
 }
 export function recordIssues(record:CloudRecord,conflicts:ReturnType<typeof statementConflicts>):string[] {
   const s=record.statement, key=statementMonthKey(s);
   return [
     ...(conflicts.ids.has(record.id)?['保存済み明細IDが重複しています']:[]),
     ...('storageYear' in record?['年度間明細の保存位置に競合があります']:[]),
-    ...(key&&conflicts.months.has(key)?['同じカード・請求月の明細が複数あります']:[]),
+    ...(key&&conflicts.months.has(key)||conflicts.overlappingIds?.has(record.id)?['同じカード・請求月の明細が複数あります']:[]),
+    ...(s.sourceKind==='manual'&&(record.originalId||record.originalMonth||record.originalSha256)?['手動登録にPDF原本は指定できません']:[]),
     ...(record.originalMonth!=null&&!/^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(record.originalMonth)?['PDF原本保存月が不正です']:[]),
     ...importErrors(s,s.sourceKind!=='pdf'||!!record.originalId),
   ];

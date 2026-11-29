@@ -199,18 +199,22 @@ class FinanceBrowserTests(unittest.TestCase):
                 assert source.rstrip().endswith('init();')
                 source=source.rstrip()[:-len('init();')]+"""
 window.financeImportTest={
-  prepare(records){
+  prepare(records,allowNew=false){
     liveVault={unlocked:true,records:()=>structuredClone(records),readonlyRecords:()=>structuredClone(records),assetSettings:()=>({}),cardPreferenceName:()=>undefined,merchantRules:()=>[],fixedCostMigrations:()=>[],merchantCategories:()=>[],takeMutationWarning:()=>null,
-      async saveBatch(items){for(const item of items){const old=records.find(r=>r.id===item.id);if(!old)throw Error('missing fixture record');if(item.source)throw Error('manual confirmation must preserve original');old.statement=structuredClone(item.statement);}return items.map(item=>item.id);}};
+      async saveBatch(items){for(const item of items){const old=records.find(r=>r.id===item.id);if(item.source)throw Error('manual confirmation must preserve original');if(!old){if(!allowNew||item.statement.sourceKind!=='manual')throw Error('missing fixture record');records.push({id:item.id,statement:structuredClone(item.statement)});}else old.statement=structuredClone(item.statement);}return items.map(item=>item.id);}};
     for(const record of records){const s=structuredClone(record.statement);statements.push(s);savedIds.set(s,record.id);originalSaved.add(s);savedFingerprints.set(s,statementWorkingFingerprint(s));importedSignatures.set(s,statementSignature(s));}
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='import-view');
-    bindImportCardChoices();render();
+    bindImportCardChoices();if(allowNew){bindManualZeroDialog();$('batch-import').addEventListener('click',()=>void saveAllPending());if(!crypto.randomUUID)crypto.randomUUID=()=> 'synthetic-'+Math.random().toString(36).slice(2);}
+    render();
   },
   manage(id){
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
     manageYear='all';manageMonth='all';activeIndex=statements.findIndex(s=>savedIds.get(s)===id);
     document.getElementById('manage-confirm-statement').onclick=()=>{void confirmManagedStatement();};render();
   },
+  all(){return liveVault.readonlyRecords();},
+  addStatement(s){return acceptStatement(s);},
+  managePeriod(p){manageYear=p.slice(0,4);manageMonth=p.slice(5);renderManager();},
   drilldown(source,request){
     analysisSourceProvider=()=>source;activeAnalysisDrilldown=request;analysisDrilldownSeed=null;
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
@@ -310,6 +314,158 @@ window.financeImportTest={
                     page.locator('#statement-list .statement-remove').click()
                     self.assertEqual(state(),[])
                     self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_manual_zero_registration_and_actual_replacement(self):
+        html=self.offline_document(import_workspace=True)
+        for width,mobile in ((1100,False),(390,True),(320,True)):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=mobile,has_touch=mobile)
+                try:
+                    page=context.new_page();errors=[];page.set_default_timeout(5000)
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate("async()=>{await import('finance-fixture/main.js');financeImportTest.prepare([],true);}")
+                    state=lambda:page.evaluate('financeImportTest.state()')
+                    records=lambda:page.evaluate('financeImportTest.all()')
+                    def open_zero(card,period):
+                        page.locator('#import-manual-zero-open').click()
+                        page.locator('#manual-zero-card').select_option(card)
+                        page.locator('#manual-zero-year').select_option(period[:4])
+                        page.locator('#manual-zero-period').select_option(period)
+                    def add_zero():
+                        page.locator('#manual-zero-form button[type=submit]').click()
+                        page.locator('#manual-zero-dialog').wait_for(state='hidden')
+                    # Geometry and palette must match the existing form components.
+                    def check_zero_layout():
+                        self.assertTrue(page.locator('#manual-zero-dialog').is_visible())
+                        bounds=page.locator('#manual-zero-dialog').bounding_box()
+                        self.assertGreaterEqual(bounds['x'],0)
+                        self.assertLessEqual(bounds['x']+bounds['width'],width+1)
+                        for selector in ('#manual-zero-card','#manual-zero-year','#manual-zero-period'):
+                            geometry=page.locator(selector).evaluate('''e=>{
+                              const s=getComputedStyle(e),r=e.getBoundingClientRect();
+                              const expected=getComputedStyle(document.querySelector('#manual-zero-dialog'));
+                              return {height:r.height,left:r.left,right:r.right,radius:parseFloat(s.borderTopLeftRadius),
+                                border:parseFloat(s.borderTopWidth),background:s.backgroundColor,color:s.color,
+                                expectedBackground:expected.backgroundColor,expectedColor:expected.color};
+                            }''')
+                            self.assertGreaterEqual(geometry['height'],44 if mobile else 42)
+                            self.assertGreaterEqual(geometry['radius'],8)
+                            self.assertGreaterEqual(geometry['border'],1)
+                            self.assertGreaterEqual(geometry['left'],bounds['x'])
+                            self.assertLessEqual(geometry['right'],bounds['x']+bounds['width']+1)
+                            self.assertEqual(geometry['background'],geometry['expectedBackground'])
+                            self.assertEqual(geometry['color'],geometry['expectedColor'])
+                    open_zero('amazon','2024-04')
+                    check_zero_layout()
+                    page.evaluate("document.documentElement.dataset.theme='dark'")
+                    check_zero_layout()
+                    page.evaluate("delete document.documentElement.dataset.theme")
+                    page.locator('#manual-zero-cancel').click()
+                    self.assertEqual(state(),[])
+                    open_zero('amazon','2024-04');add_zero()
+                    self.assertEqual(state()[0]['card'],'amazon')
+                    self.assertFalse(state()[0]['source'])
+                    for selector in ('#import-manual-zero-open','#import-add-open'):
+                        bounds=page.locator(selector).bounding_box()
+                        self.assertIsNotNone(bounds)
+                        self.assertGreaterEqual(bounds['x'],0)
+                        self.assertLessEqual(bounds['x']+bounds['width'],width+1)
+                    open_zero('bic-suica','2024-04');add_zero()
+                    self.assertEqual(len(state()),2)
+                    page.locator('#import-manual-zero-open').click()
+                    page.locator('#manual-zero-card').select_option('amazon')
+                    page.locator('#manual-zero-year').select_option('2024')
+                    self.assertEqual(page.locator('#manual-zero-period option[value="2024-04"]').count(),0)
+                    self.assertTrue(page.locator('#manual-zero-form button[type=submit]').is_disabled())
+                    # Even an option injected after the list was built cannot bypass the guard.
+                    page.locator('#manual-zero-period').evaluate("e=>{e.add(new Option('4月','2024-04'));e.value='2024-04';e.dispatchEvent(new Event('change'));}")
+                    page.locator('#manual-zero-form button[type=submit]').click()
+                    self.assertIn('既にあります',page.locator('#manual-zero-error').inner_text())
+                    self.assertEqual(page.locator('#manual-zero-period option[value="2024-04"]').count(),0)
+                    page.locator('#manual-zero-cancel').click()
+                    self.assertEqual(len(state()),2)
+                    page.locator('#batch-import').click()
+                    page.wait_for_function('financeImportTest.all().length===2 && financeImportTest.state().length===0',timeout=5000)
+                    amazon=next(r for r in records() if r['statement']['cardId']=='amazon')
+                    self.assertEqual(amazon['statement']['rows'],[])
+                    self.assertEqual(amazon['statement']['statedTotal'],0)
+                    self.assertIsNone(amazon['statement']['paymentDate'])
+                    self.assertNotIn('originalId',amazon)
+                    page.evaluate('id=>financeImportTest.manage(id)',amazon['id'])
+                    self.assertTrue(page.locator('#manage-add-row').is_disabled())
+                    self.assertFalse(page.locator('#manage-original-download').is_visible())
+                    page.evaluate("()=>financeImportTest.managePeriod('2024-04')")
+                    page.locator('#manage-manual-zero-open').click()
+                    self.assertEqual(page.locator('#manual-zero-year').input_value(),'2024')
+                    page.locator('#manual-zero-card').select_option('rakuten-etc')
+                    check_zero_layout()
+                    self.assertEqual(page.locator('#manual-zero-period').input_value(),'2024-04')
+                    add_zero()
+                    page.wait_for_function("!document.getElementById('import-view').classList.contains('hidden')",timeout=5000)
+                    page.locator('#batch-import').click()
+                    page.wait_for_function('financeImportTest.all().length===3 && financeImportTest.state().length===0',timeout=5000)
+                    actual={'provider':'smbc','cardId':'amazon','sourceKind':'paste','sourceName':'synthetic','billingMonth':'2024-03','paymentDate':'2024-04-10','statedTotal':980,'confirmation':'confirmed','warnings':[],'rows':[{'id':'actual-row','usedOn':'2024-03-01','merchant':'TEST SHOP','amount':980}]}
+                    page.evaluate('s=>{void financeImportTest.addStatement(s)}',actual)
+                    page.locator('#import-revision-dialog').wait_for()
+                    page.locator('#import-revision-accept').click()
+                    page.wait_for_function('financeImportTest.state().length===1',timeout=5000)
+                    self.assertEqual(state()[0]['id'],amazon['id'])
+                    page.locator('#batch-import').click()
+                    page.wait_for_function("id=>financeImportTest.stored(id).statement.statedTotal===980 && financeImportTest.state().length===0",arg=amazon['id'],timeout=5000)
+                    self.assertEqual(len(records()),3)
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_manual_zero_only_offers_unregistered_payment_months(self):
+        html=self.offline_document(import_workspace=True)
+        for width,mobile in ((1100,False),(390,True),(320,True)):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=mobile,has_touch=mobile)
+                try:
+                    page=context.new_page();errors=[];page.set_default_timeout(5000)
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const {createManualZeroStatement}=await import('finance-fixture/models/types.js');
+                      const bill=(id,card,billing,payment,confirmation)=>({id,statement:{provider:'smbc',cardId:card,sourceKind:'paste',sourceName:'synthetic',billingMonth:billing,paymentDate:payment+'-10',statedTotal:980,confirmation,warnings:[],rows:[{id:'row-'+id,usedOn:billing+'-01',merchant:'TEST SHOP',amount:980}]}});
+                      financeImportTest.prepare([
+                        bill('confirmed','amazon','2024-03','2024-04','confirmed'),
+                        bill('provisional','amazon','2024-04','2024-05','provisional'),
+                        bill('unknown','amazon','2024-05','2024-06','unknown'),
+                        {id:'manual',statement:createManualZeroStatement('amazon','2024-07')},
+                        {id:'pdf-zero',statement:{...createManualZeroStatement('rakuten-etc','2024-04'),sourceKind:'pdf',sourceName:'synthetic.pdf'}},
+                        ...Array.from({length:12},(_,i)=>({id:'full-'+i,statement:createManualZeroStatement('amazon','2023-'+String(i+1).padStart(2,'0'))}))
+                      ],true);
+                      await financeImportTest.addStatement(bill('queued','amazon','2024-07','2024-08','confirmed').statement);
+                    }""")
+                    year=page.locator('#manual-zero-year');month=page.locator('#manual-zero-period');card=page.locator('#manual-zero-card');submit=page.locator('#manual-zero-form button[type=submit]')
+                    options=lambda:month.locator('option').evaluate_all("os=>os.map(o=>o.value).filter(Boolean)")
+                    page.locator('#import-manual-zero-open').click()
+                    self.assertTrue(month.is_disabled());self.assertTrue(submit.is_disabled())
+                    card.select_option('amazon');year.select_option('2024')
+                    self.assertEqual(set(options()),{f'2024-{m:02d}' for m in (1,2,3,9,10,11,12)})
+                    month.select_option('2024-03');self.assertFalse(submit.is_disabled())
+                    card.select_option('bic-suica')
+                    self.assertEqual(len(options()),12);self.assertEqual(month.input_value(),'2024-03')
+                    month.select_option('2024-04');card.select_option('rakuten-etc')
+                    self.assertNotIn('2024-04',options());self.assertEqual(month.input_value(),'');self.assertTrue(submit.is_disabled())
+                    card.select_option('amazon');year.select_option('2023')
+                    self.assertEqual(options(),[]);self.assertTrue(month.is_disabled());self.assertTrue(submit.is_disabled())
+                    card.select_option('bic-suica');self.assertEqual(len(options()),12);self.assertFalse(month.is_disabled())
+                    current=page.evaluate("new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7)")
+                    year.select_option(current[:4]);self.assertEqual(len(options()),int(current[5:]));self.assertTrue(all(p<=current for p in options()))
+                    page.locator('#manual-zero-cancel').click()
+                    page.locator('#statement-list .statement-remove').click()
+                    page.locator('#import-manual-zero-open').click();card.select_option('amazon');year.select_option('2024')
+                    self.assertIn('2024-08',options());page.locator('#manual-zero-cancel').click()
+                    page.evaluate("()=>{financeImportTest.manage('confirmed');financeImportTest.managePeriod('2024-04');}")
+                    page.locator('#manage-manual-zero-open').click();card.select_option('amazon')
+                    self.assertEqual(year.input_value(),'2024');self.assertNotIn('2024-04',options());self.assertEqual(month.input_value(),'');self.assertTrue(submit.is_disabled())
+                    card.select_option('bic-suica');self.assertEqual(month.input_value(),'2024-04');self.assertFalse(submit.is_disabled())
+                    page.locator('#manual-zero-cancel').click();self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_local_file_progress_in_shared_uploader(self):
@@ -1200,21 +1356,21 @@ window.financeImportTest={
                     self.assertFalse(completed.is_visible())
                     page.evaluate('window.ordinary.showHome()')
                     self.assertTrue(page.locator('#home-content .home-funding-prior .home-funding-save').is_visible())
-                    # No-use approval belongs to the originally displayed month, never another month.
-                    page.evaluate('window.ordinary.showSummary()');noUse=page.get_by_role('button',name='この月はカード利用なしと確認')
+                    # New global no-use creation is retired; existing acknowledgements can still be cancelled safely.
+                    page.evaluate('window.ordinary.showSummary()')
+                    self.assertEqual(page.get_by_role('button',name='この月はカード利用なしと確認').count(),0)
+                    page.evaluate('ordinary.data.cardNoUseMonths=[ordinary.current];ordinary.showSummary()')
+                    noUse=page.get_by_role('button',name='「カード利用なし」を取り消す')
                     noUse.click();page.evaluate('window.ordinary.summary.setPeriod(window.ordinary.previous)')
-                    confirm.get_by_role('button',name='確認を記録').click();self.assertEqual(page.evaluate('window.ordinary.writes.length'),4)
+                    confirm.get_by_role('button',name='取り消す').click();self.assertEqual(page.evaluate('window.ordinary.writes.length'),4)
                     page.evaluate('window.ordinary.showSummary()');noUse.click();page.evaluate('window.ordinary.summary.reset()')
                     confirm.wait_for(state='detached');self.assertEqual(page.evaluate('window.ordinary.writes.length'),4)
-                    page.evaluate('window.ordinary.showSummary()');noUse.click();confirm.get_by_role('button',name='確認を記録').click()
-                    page.wait_for_function('window.ordinary.writes.length===5')
-                    page.get_by_role('button',name='「カード利用なし」を取り消す').click();confirm.get_by_role('button',name='取り消す').click()
-                    page.wait_for_function('window.ordinary.writes.length===6')
-                    self.assertEqual(page.evaluate('window.ordinary.writes.slice(-2)'),[['no-use',page.evaluate('window.ordinary.current'),True],['no-use',page.evaluate('window.ordinary.current'),False]])
-                    page.evaluate('ordinary.stale=true');noUse.click();confirm.get_by_role('button',name='確認を記録').click()
+                    page.evaluate('window.ordinary.showSummary()');page.evaluate('ordinary.stale=true');noUse.click();confirm.get_by_role('button',name='取り消す').click()
                     latest=page.get_by_role('button',name='最新データを取得',exact=True);latest.wait_for();latest.click();latest.wait_for(state='detached')
-                    self.assertEqual(page.evaluate('ordinary.refreshes'),1);self.assertEqual(page.evaluate('ordinary.writes.length'),6)
-                    noUse.click();confirm.get_by_role('button',name='確認を記録').click();page.wait_for_function('ordinary.writes.length===7')
+                    self.assertEqual(page.evaluate('ordinary.refreshes'),1);self.assertEqual(page.evaluate('ordinary.writes.length'),4)
+                    noUse.click();confirm.get_by_role('button',name='取り消す').click();page.wait_for_function('window.ordinary.writes.length===5')
+                    self.assertEqual(page.evaluate('window.ordinary.writes.at(-1)'),['no-use',page.evaluate('window.ordinary.current'),False])
+                    self.assertEqual(noUse.count(),0)
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -1365,6 +1521,7 @@ window.financeImportTest={
                       const $=id=>document.getElementById(id),ordinaryConfirmationOwner={},liveVault={unlocked:true};
                       let filesBusy=false,revisionBusy=false,batchBusy=false,categorySaving=false,lockSequence=0;
                       let clipboardHtml='',importUploadFeedback='',currentUploadFailures=[];
+                      const failedImports=['old-error.csv: 解析失敗'];
                       let categoryDraft=[{id:'demo',name:'変更後'}],categoryBaseline=[];
                       const categoryPlan=()=>({}),categoryBatchChanged=()=>true,cardDisplayName=()=> 'テストカード';
                     '''+handlers+'''
@@ -1386,11 +1543,15 @@ window.financeImportTest={
                     confirm=page.locator('.finance-confirm-dialog')
                     page.evaluate('window.ordinaryDialogs.openImport()')
                     add=page.locator('#import-add-dialog');page.locator('#paste-pane').evaluate('x=>x.open=true')
+                    # Old queue failures keep the list's clear action available, but do not leak into a new modal.
+                    self.assertFalse(page.locator('#import-clear-errors').evaluate("el=>el.classList.contains('hidden')"))
+                    self.assertNotIn('old-error.csv',page.locator('#import-upload-feedback').inner_text())
                     pasted=page.locator('#paste-input');pasted.fill('未解析のテスト明細')
                     add.get_by_role('button',name='閉じる').click();confirm.get_by_role('button',name='編集を続ける').click()
                     self.assertEqual(pasted.input_value(),'未解析のテスト明細')
                     page.keyboard.press('Escape');confirm.get_by_role('button',name='破棄する').click()
                     add.wait_for(state='hidden');self.assertEqual(pasted.input_value(),'')
+                    self.assertFalse(page.locator('#import-clear-errors').evaluate("el=>el.classList.contains('hidden')"))
                     page.evaluate('window.ordinaryDialogs.openCategory()');category=page.locator('#categories-dialog')
                     category.get_by_role('button',name='閉じる').click();confirm.get_by_role('button',name='編集を続ける').click()
                     self.assertTrue(category.is_visible());self.assertEqual(page.evaluate('window.ordinaryDialogs.category()[0].name'),'変更後')
@@ -2069,7 +2230,7 @@ window.financeImportTest={
                       const summary=initMonthlySummary({source:()=>source,openRecord(){},openDrilldown(){},openCardSettings(){settings++;}});
                       const home=initHome({source:()=>source,navigate(destination,_id,period){if(destination==='summary'){summary.setPeriod(period);show('summary-view');}},openCardSettings(){settings++;}});
                       const analysis=initAnalysis({source:()=>source,openMonth(){},openDrilldown(){},openSettings(){}});
-                      const reports=initMonthlyReports({source:()=>source,vault:()=>vault,openMonth(){}});
+                      const reports=initMonthlyReports({source:()=>{if(source.fixtureUnavailable)throw new Error("fixture source unavailable");return source;},vault:()=>vault,openMonth(){}});
                       const bill={id:'bill-a',statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:previous,paymentDate:day,statedTotal:13000,confirmation:'confirmed',warnings:[],rows:Array.from({length:13},(_,i)=>({id:'row-'+i,usedOn:previous+'-02',merchant:'SHOP '+i,amount:1000}))}};
                       window.polish2={source,assets,summary,home,analysis,reports,current,day,show,writes:()=>writes,settings:()=>settings,
                         noteWrites:()=>noteWrites,remoteRevision(id,note){archive={...archive,current:{...archive.current,id,note:note??archive.current.note}};},holdNote(){noteGate={};},finishNote(){const gate=noteGate;noteGate=null;gate.resolve();},holdRead(){readGate={};},failRead(){const gate=readGate;readGate=null;gate.reject(new Error('synthetic read failure'));},finishRead(){const gate=readGate;readGate=null;gate.resolve();},
@@ -2199,6 +2360,15 @@ window.financeImportTest={
                     self.assertEqual(page.evaluate('polish2.writes()'),1);self.assertEqual(reports.locator('.reports-metrics').inner_text(),original)
                     self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_disabled())
                     page.evaluate('delete polish2.source.payroll.loading;polish2.reports.render()')
+                    self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_enabled())
+                    page.evaluate('polish2.source.fixtureUnavailable=true;polish2.reports.refreshSource()')
+                    self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_disabled())
+                    self.assertIn('集計データを取得できません',reports.inner_text())
+                    memo.fill('未保存の追記');self.assertTrue(note.is_enabled())
+                    page.evaluate('delete polish2.source.fixtureUnavailable;polish2.source.settingsUnconfirmed=true;polish2.reports.refreshSource()')
+                    self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_disabled())
+                    self.assertIn('設定の保存結果未確認',reports.inner_text())
+                    page.evaluate('delete polish2.source.settingsUnconfirmed;polish2.reports.refreshSource()')
                     self.assertTrue(reports.get_by_role('button',name='レポートを更新').is_enabled())
                     # Same-month failure retains the old display and the draft; retry remains available.
                     memo.fill('未保存の追記');page.evaluate('polish2.holdRead()');reports.get_by_role('button',name='最新を取得').click()
@@ -2480,18 +2650,20 @@ window.financeImportTest={
                       const {emptyAssets,validateAssets}=await import('finance-fixture/cloud/assets.js');
                       const {applyContractEdit}=await import('finance-fixture/fixed-costs/contract-edit.js');
                       const {initSubscriptions}=await import('finance-fixture/ui/subscriptions.js');
+                      const {CloudWriteUncertainError}=await import('finance-fixture/cloud/live-vault.js');
                       const now=new Date(),today=now.toLocaleDateString('sv-SE'),start=`${now.getFullYear()+1}-01-01`;
                       let data=emptyAssets();data.recurring=[{id:'future-contract-demo',kind:'expense',name:'開始前テスト',amount:1000,fromAccountId:'rakuten-bank',toAccountId:null,frequency:'monthly',dayOfMonth:5,monthOfYear:null,weekday:null,startOn:start,endOn:null,categoryId:null,enabled:true}];
-                      const writes=[];
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],async editContract(expected,edit){
+                      const writes=[];let lost=false,recovery;
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],registerSettingsDraftRecovery(e,d,l,valid,committed,settled){recovery={valid,committed,settled};return true;},async editContract(expected,edit){
+                        if(JSON.stringify(expected)!==JSON.stringify([...data.recurring,...(data.fixedCosts??[])].find(x=>x.id===expected.id)))throw Error('stale contract');
                         const entry=applyContractEdit(expected,edit,today);const next=structuredClone(data);
                         next.recurring=next.recurring.filter(x=>x.id!==entry.id);next.fixedCosts=(next.fixedCosts??[]).filter(x=>x.id!==entry.id);
                         if('kind' in entry)next.recurring.push(entry);else next.fixedCosts.push(entry);
-                        if(edit.payment)next.format='finance-assets-v2';data=validateAssets(next);writes.push({edit:structuredClone(edit),entry:structuredClone(entry)});
+                        if(edit.payment)next.format='finance-assets-v2';data=validateAssets(next);writes.push({edit:structuredClone(edit),entry:structuredClone(entry)});if(lost){lost=false;throw new CloudWriteUncertainError('synthetic lost response',null);}
                       }};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"],#assets-page'))node.classList.toggle('hidden',node.id!=='subscriptions-view');
                       const source=()=>({assets:vault.assetSettings(),records:[],rules:[],categories:[],payroll:{ready:false,entries:[],syncedAt:null}});
-                      const ui=initSubscriptions({source,vault:()=>vault,onSaved:()=>{},openAccountSettings:()=>{}});ui.render();window.initialCost={ui,writes,start};
+                      const ui=initSubscriptions({source,vault:()=>vault,onSaved:()=>{},openAccountSettings:()=>{}});ui.render();window.initialCost={ui,writes,start,lose:()=>{lost=true;},recover:()=>{if(recovery.valid())recovery.committed();else recovery.settled('committed',{document:structuredClone(data),owner:vault,ref:null,guard:()=>{}});}};
                     }''')
                     cost=page.locator('.fixed-cost-item').filter(has_text='開始前テスト');cost.get_by_role('button',name='詳細・編集').click()
                     form=page.locator('.fixed-cost-form');date=form.locator('[name="paymentDate"]');start=page.evaluate('initialCost.start')
@@ -2502,7 +2674,15 @@ window.financeImportTest={
                     saved=page.evaluate('initialCost.writes[0].entry');self.assertEqual(saved['id'],'future-contract-demo');self.assertEqual(saved['payment'],'card');self.assertEqual(saved['amount'],2300);self.assertNotIn('paymentHistory',saved)
                     cost.get_by_role('button',name='詳細・編集').click();form.locator('[name="method"]').select_option('bank');form.locator('[name="accountId"]').select_option('mizuho-bank')
                     self.assertEqual(date.input_value(),start);form.get_by_role('button',name='保存',exact=True).click();page.wait_for_function('initialCost.writes.length===2')
-                    saved=page.evaluate('initialCost.writes[1].entry');self.assertEqual(saved['kind'],'expense');self.assertEqual(saved['fromAccountId'],'mizuho-bank');self.assertEqual(saved['id'],'future-contract-demo');self.assertNotIn('paymentHistory',saved);self.assertEqual(errors,[])
+                    saved=page.evaluate('initialCost.writes[1].entry');self.assertEqual(saved['kind'],'expense');self.assertEqual(saved['fromAccountId'],'mizuho-bank');self.assertEqual(saved['id'],'future-contract-demo');self.assertNotIn('paymentHistory',saved)
+                    # A committed-but-unacknowledged price edit must not keep the old contract baseline.
+                    cost.get_by_role('button',name='詳細・編集').click();form.locator('[name="amount"]').fill('2500')
+                    page.evaluate('initialCost.lose()');form.get_by_role('button',name='保存',exact=True).click()
+                    page.get_by_role('button',name='保存結果を確認',exact=True).wait_for()
+                    form.locator('[name="amount"]').fill('2600');page.evaluate('initialCost.recover()')
+                    self.assertEqual(form.locator('[name="amount"]').input_value(),'2600')
+                    form.get_by_role('button',name='保存',exact=True).click();page.wait_for_function('initialCost.writes.length===4')
+                    saved=page.evaluate('initialCost.writes[3].entry');self.assertEqual(saved['id'],'future-contract-demo');self.assertEqual(saved['amount'],2600);self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_future_point_rate_revision_and_cancellation(self):
@@ -2517,12 +2697,13 @@ window.financeImportTest={
                     page.evaluate('''async()=>{
                       const {emptyAssets,validateCardPreferences}=await import('finance-fixture/cloud/assets.js');
                       const {initCardSettings}=await import('finance-fixture/ui/card-settings.js');
+                      const {CloudWriteUncertainError}=await import('finance-fixture/cloud/live-vault.js');
                       const now=new Date(),future=`${now.getFullYear()+2}-01-01`,earlier=`${now.getFullYear()+1}-01-01`;
                       const data=emptyAssets();data.cardPreferences={'rakuten-mizuho':{pointRatePercent:1,pointRateHistory:[{effectiveOn:'1900-01-01',ratePercent:2},{effectiveOn:future,ratePercent:1}]}};
-                      const writes=[];const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],async setCardConfiguration(prefs,debits){data.cardPreferences=validateCardPreferences(prefs);data.cardDebitAccounts=debits;writes.push(structuredClone(data.cardPreferences));}};
+                      const writes=[];let lost=false,recovery;const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],registerSettingsDraftRecovery(e,d,l,valid,committed,settled){recovery={valid,committed,settled};return true;},async setCardConfiguration(prefs,debits,base){if(base&&JSON.stringify(base.document.cardPreferences)!==JSON.stringify(data.cardPreferences))throw Error('stale rate base');data.cardPreferences=validateCardPreferences(prefs);data.cardDebitAccounts=debits;writes.push(structuredClone(data.cardPreferences));if(lost){lost=false;throw new CloudWriteUncertainError('synthetic lost response',null);}}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"],#assets-page'))node.classList.toggle('hidden',node.id!=='settings-view');
                       document.getElementById('settings-card-disclosure').open=true;
-                      const ui=initCardSettings(()=>vault,()=>{});window.pointSchedule={writes,future,earlier,ui};
+                      const ui=initCardSettings(()=>vault,()=>{});window.pointSchedule={writes,future,earlier,ui,lose:()=>{lost=true;},recover:()=>{if(recovery.valid())recovery.committed();else recovery.settled('committed',{document:structuredClone(data),owner:vault,ref:null,guard:()=>{}});}};
                     }''')
                     page.locator('input[name="card-setting-selected"][value="rakuten-mizuho"]').check()
                     panel=page.locator('.card-setting-item:visible');date=panel.locator('.card-setting-rate-edit input[type=date]');operation=panel.get_by_label('変更予定の操作')
@@ -2536,7 +2717,14 @@ window.financeImportTest={
                     page.locator('#settings-card-save').click();page.wait_for_function('pointSchedule.writes.length===2')
                     saved=page.evaluate("pointSchedule.writes[1]['rakuten-mizuho']")
                     self.assertEqual(saved['pointRatePercent'],2);self.assertEqual(len(saved['pointRateHistory']),1)
-                    self.assertEqual(panel.get_by_label('変更予定の操作').count(),0);self.assertEqual(errors,[])
+                    self.assertEqual(panel.get_by_label('変更予定の操作').count(),0)
+                    rate=panel.locator('.card-setting-rate-edit input[type=number]')
+                    date.fill(page.evaluate('pointSchedule.future'));rate.fill('1.5');page.evaluate('pointSchedule.lose()')
+                    page.locator('#settings-card-save').click();page.get_by_role('button',name='保存結果を確認',exact=True).wait_for()
+                    rate.fill('1.7');page.evaluate('pointSchedule.recover()')
+                    self.assertEqual(rate.input_value(),'1.7');self.assertEqual(operation.input_value(),'replace')
+                    page.locator('#settings-card-save').click();page.wait_for_function('pointSchedule.writes.length===4')
+                    saved=page.evaluate("pointSchedule.writes[3]['rakuten-mizuho']");self.assertEqual(saved['pointRatePercent'],1.7);self.assertEqual(len(saved['pointRateHistory']),2);self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_manual_salary_summary_and_actual_replacement(self):

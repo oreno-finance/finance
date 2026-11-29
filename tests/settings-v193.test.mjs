@@ -51,7 +51,7 @@ test('card settings use one flat panel with CSV payment, bank account, point rat
   assert.match(cards,/ホームの明細確定案内/);
   assert.doesNotMatch(cards,/この日付はホームの通知用/);
   assert.match(cards,/if\(prior\[card\.id\]\?\.issuer\)/);
-  assert.match(cards,/setCardConfiguration\(next,nextDebit\)/);
+  assert.match(cards,/setCardConfiguration\(next,nextDebit,recoveryBase\)/);
   assert.doesNotMatch(cards,/document\.createElement\('details'\)/);
   assert.doesNotMatch(cards,/カード会社（目安）/);
   assert.match(css,/card-setting-item\[hidden\]\{display:none!important\}/);

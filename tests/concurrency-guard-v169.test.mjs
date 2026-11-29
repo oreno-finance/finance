@@ -365,3 +365,17 @@ test('H201: changing the local draft while approval is pending requires a new re
  await approval.waiting;items[0].statement.sourceName='changed draft';const before=structuredClone(state);
  approval.release(true);await rejected;assert.deepEqual(state,before);assert.equal(b.hasPendingYearBatch,false);
 });
+
+test('settings conflict descriptions show dated account routes and category names, not internal identifiers',()=>{
+ const base=emptyAssets(),local=structuredClone(base),remote=structuredClone(base);
+ const id='custom-category-fixture';
+ local.nisaCardRule={cardId:'smbc-nl',merchantContains:'FUND',enabled:true};
+ remote.nisaCardRule={cardId:'amazon',merchantContains:'FUND',enabled:true};
+ local.cardDebitAccounts={'smbc-nl':'rakuten-bank'};remote.cardDebitAccounts={'smbc-nl':'mizuho-bank'};
+ local.cardDebitAccountHistory={'smbc-nl':[{effectiveOn:'2027-01-01',accountId:'rakuten-bank'}]};
+ remote.cardDebitAccountHistory={'smbc-nl':[{effectiveOn:'2027-02-01',accountId:'mizuho-bank'}]};
+ const rows=describeAssetsEditCollisions(base,local,remote,detectAssetsEditCollisions(base,local,remote),x=>x===id?'食料品':undefined);
+ const visible=rows.map(x=>[x.label,x.localValue,x.remoteValue]).flat().join(' ');
+ assert.match(visible,/三井住友カード/);assert.match(visible,/Amazonカード/);assert.match(visible,/2027-01-01/);assert.match(visible,/2027-02-01/);
+ assert.match(visible,/楽天銀行/);assert.match(visible,/みずほ銀行/);assert.doesNotMatch(visible,/smbc-nl|rakuten-bank|mizuho-bank|nisaCardRule|effectiveOn/);
+});

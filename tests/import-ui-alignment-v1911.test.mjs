@@ -21,7 +21,7 @@ test('import merchant cells keep badges on the same one-line row',()=>{
 
 test('Rakuten card choice uses selected full-card design with no redundant card heading',()=>{
   assert.match(html,/class="card-setting-choice"[^>]*><input type="radio" name="import-rakuten-card"/);
-  assert.match(main,/\$\('card-display'\)\.classList\.toggle\('hidden',s\.provider==='rakuten'\|\|s\.provider==='smbc'&&s\.sourceKind!=='csv'\)/);
+  assert.match(main,/\$\('card-display'\)\.classList\.toggle\('hidden',s\.sourceKind!=='manual'&&\(s\.provider==='rakuten'\|\|s\.provider==='smbc'&&s\.sourceKind!=='csv'\)\)/);
   assert.match(css,/import-rakuten-choice label\.card-setting-choice:has\(input:checked\)/);
 });
 

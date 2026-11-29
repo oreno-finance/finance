@@ -161,7 +161,7 @@ test('GitHub Pages ships an isolated MSAL v5 bridge, no login redirects on passi
   assert.doesNotMatch(cloud,/getAllAccounts\(\)\[0\]/);
   assert.match(cloud,/await graphClientWithoutRedirect\(\)/);
   const switchHandler=cloud.split("$('cloud-switch-account').addEventListener('click'")[1]?.split("$('cloud-logout').addEventListener('click'")[0]??'';
-  assert.match(switchHandler,/handlers\.onLock\(\)/);
+  assert.match(switchHandler,/handlers\.onLock\('Microsoftアカウントを切替',auth\)/);
   assert.match(switchHandler,/prompt:'select_account'/);
   assert.match(html,/id="cloud-auth-state"/);
   assert.match(html,/id="cloud-switch-account"/);

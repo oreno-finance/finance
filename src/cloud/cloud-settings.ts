@@ -31,18 +31,13 @@ let selectedAccount:MsalAccount|null=null;
 let initializing:Promise<MsalInstance>|null=null;
 let activeId='';let busy=false;
 let onConnectionStateChange:(()=>void)|undefined;
-/** Offer the existing explicit lock recovery/refresh from a modal that blocks Settings. */
-export function offerSettingsDraftRecovery(anchor:HTMLElement,valid:()=>boolean):()=>void {
-  const dialog=anchor.closest('dialog');
-  const button=document.createElement('button');button.type='button';button.className='secondary-action';button.textContent='保存結果を確認';
-  const remove=()=>{button.remove();dialog?.removeEventListener('close',remove);};
-  anchor.after(button);dialog?.addEventListener('close',remove,{once:true});
-  button.addEventListener('click',()=>{
-    if(!valid()){remove();simpleActivity('照合対象の入力が変更されています。',true);return;}
-    const recovery=$<HTMLButtonElement>('cloud-lock-recover');
-    if(recovery.disabled){simpleActivity('通信・接続状態を確認してから再試行してください。',true);return;}
-    recovery.click();
-  });return remove;
+let settingsRecoveryAction:(()=>Promise<void>)|undefined;
+/** Reconcile the sent operation, independently of the current input. */
+export function offerSettingsDraftRecovery(anchor:HTMLElement):()=>void {
+  const button=document.createElement('button');button.type='button';button.className='secondary-action';button.dataset.settingsRecovery='';
+  button.textContent=reauthenticationRequired?'再認証して保存結果を確認':'保存結果を確認';
+  const remove=()=>button.remove();anchor.after(button);
+  button.addEventListener('click',()=>{void settingsRecoveryAction?.();});return remove;
 }
 export function cloudConnectionPending():boolean {return busy||authState==='checking';}
 type AuthState='checking'|'connected'|'temporary'|'reauth'|'not-connected'|'restore'|'mismatch';
@@ -143,6 +138,7 @@ function updateUi():void {
   $('cloud-account').hidden=!$('cloud-account').textContent;
   const state=$('cloud-auth-state');state.textContent=authState==='connected'?'接続済み':authState==='checking'?'確認中':authState==='not-connected'?'未接続':authStateText();
   state.dataset.state=authState;
+  for(const button of document.querySelectorAll<HTMLButtonElement>('[data-settings-recovery]')){button.disabled=busy||!connected;button.textContent=reauthenticationRequired?'再認証して保存結果を確認':'保存結果を確認';}
   onConnectionStateChange?.();
 }
 async function ensureMsal():Promise<MsalInstance> {
@@ -248,7 +244,7 @@ export function cloudConnectPrompt():CloudConnectPrompt {
   if(!account())return 'connect';
   return null;
 }
-export interface CloudHandlers {onConnectionStateChange?():void;hasUnsavedChanges():boolean;canNavigate?():boolean|Promise<boolean>;recoveryPending?():boolean;runRecoveryAuthentication?(run:()=>Promise<void>):Promise<void>;confirmationContext():()=>boolean;onRecoverSaveLock(approve:(createdAt:string|null)=>Promise<boolean>):Promise<'absent'|'cancelled'|'released'|'refreshed'|'refresh-failed'>;onRefresh():Promise<void>;onMigration():Promise<void>;onLock():boolean|Promise<boolean>;onChangePassphrase(current:string,next:string,onProgress:(message:string)=>void):Promise<void>;onCleanupPreview():Promise<{generationCount:number;legacyFolderCount:number;unreferencedOriginalCount:number;legacyV1Count:number;snapshots:Array<{id:string;name:string;createdDateTime:string}>}>;onCleanupDelete(which:{oldGenerations:boolean;unreferencedOriginals:boolean;unversionedFolders:boolean;legacyV1:boolean;snapshotIds:string[]},onProgress:(message:string)=>void):Promise<number>}
+export interface CloudHandlers {onConnectionStateChange?():void;hasUnsavedChanges():boolean;canNavigate?():boolean|Promise<boolean>;recoveryPending?():boolean;runRecoveryAuthentication?(run:()=>Promise<void>):Promise<void>;confirmationContext():()=>boolean;onRecoverSaveLock(approve:(createdAt:string|null)=>Promise<boolean>,purpose?:'settings'):Promise<'absent'|'cancelled'|'released'|'refreshed'|'refresh-failed'>;onRefresh():Promise<boolean|void>;onMigration():Promise<void>;onLock(label?:string,auth?:()=>boolean):boolean|Promise<boolean>;onChangePassphrase(current:string,next:string,onProgress:(message:string)=>void):Promise<void>;onCleanupPreview():Promise<{generationCount:number;legacyFolderCount:number;unreferencedOriginalCount:number;legacyV1Count:number;snapshots:Array<{id:string;name:string;createdDateTime:string}>}>;onCleanupDelete(which:{oldGenerations:boolean;unreferencedOriginals:boolean;unversionedFolders:boolean;legacyV1:boolean;snapshotIds:string[]},onProgress:(message:string)=>void):Promise<number>}
 export function initCloudSettings(handlers:CloudHandlers):void {
   onConnectionStateChange=handlers.onConnectionStateChange;
   let id='';try{id=localStorage.getItem(CLIENT_KEY)??'';}catch{ /* private browsing */ }
@@ -314,7 +310,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       }catch(error){recordCloudConnectionFailure(error);if(!reauthenticationRequired)throw error;}
       if(!reauthenticationRequired){
         if(handlers.recoveryPending?.()){status('通信を再確認しました。保存結果を確認して再開してください。','ok');return;}
-        try{await handlers.onRefresh();status('OneDriveに接続済みです。','ok');return;}
+        try{if(!await handlers.onRefresh())status('OneDriveに接続済みです。','ok');return;}
         catch(error){
           // Local edit/operation restrictions are not authentication failures.
           if(error instanceof GraphError||classifyMicrosoftAuthError(error)!=='unknown')recordCloudConnectionFailure(error);
@@ -348,16 +344,14 @@ export function initCloudSettings(handlers:CloudHandlers):void {
   $('cloud-switch-account').addEventListener('click',()=>{void action(async()=>{
     const instance=await ensureMsal();
     const auth=authContext();
-    if(!await confirmAction({title:'Microsoftアカウントを切り替えますか？',message:'現在の保管庫をロックします。',acceptLabel:'切り替える'})||!auth())return;
-    if(!await handlers.onLock()||!auth())return;
+    if(!await handlers.onLock('Microsoftアカウントを切替',auth)||!auth())return;
     // Only an explicit account switch asks Microsoft to show the selector.
     await instance.loginRedirect({scopes:SCOPES,prompt:'select_account'});
   });});
   $('cloud-logout').addEventListener('click',()=>{void action(async()=>{
     const user=account();if(!msal||!user)return;
     const instance=msal,auth=authContext();
-    if(!await confirmAction({title:'Microsoftアカウントからサインアウトしますか？',message:'現在の保管庫をロックします。未保存の変更は失われます。',acceptLabel:'サインアウト',destructive:true})||!auth())return;
-    if(!await handlers.onLock()||!auth())return;
+    if(!await handlers.onLock('サインアウト',auth)||!auth())return;
     await instance.logoutRedirect({account:user,postLogoutRedirectUri:appUri()});
   });});
   $('cloud-folder-check').addEventListener('click',()=>{void action(async()=>{
@@ -384,11 +378,23 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       target.textContent=result.state==='absent'?'保存ロックは見つかりませんでした（確認時点）。':`保存ロックが存在します。作成日時：${result.createdAt?new Date(result.createdAt).toLocaleString('ja-JP'):'不明'}。稼働中か残留かは判定できません。全端末の処理を確認してください。`;
     }catch{if(auth()&&valid())target.textContent='保存ロックを確認できませんでした。通信・認証・形式を確認してください。';}
   });});
+  const approveRecovery=(createdAt:string|null)=>confirmAction({title:'中断した保存ロックを復旧しますか？',message:`作成日時：${createdAt?new Date(createdAt).toLocaleString('ja-JP'):'不明'}。他のすべてのFinanceタブを閉じ、実行中・未完了のアップロードや再暗号化がないことを確認してください。現在の保管庫を読み取り・復号確認し、同じ空の操作ロックだけを解除します。処理が停止したかを自動判定する機能ではありません。`,acceptLabel:'復旧する',destructive:true});
+  settingsRecoveryAction=()=>action(async()=>{
+    if(!handlers.recoveryPending?.())return;
+    if(reauthenticationRequired){await recoverAuthentication(await ensureMsal(),account());return;}
+    try{
+      const result=await handlers.onRecoverSaveLock(approveRecovery,'settings');
+      if(result==='cancelled')status('保存結果の確認を取り消しました。入力は保持しています。','neutral');
+    }catch(error){
+      if(error instanceof GraphError||classifyMicrosoftAuthError(error)!=='unknown')recordCloudConnectionFailure(error);
+      throw error;
+    }
+  });
   $('cloud-lock-recover').addEventListener('click',()=>{void action(async()=>{
     const target=$('cloud-lock-check-result');target.textContent='保存ロックの復旧準備中…';
     const auth=authContext(),valid=handlers.confirmationContext();
     try{
-      const result=await handlers.onRecoverSaveLock(createdAt=>confirmAction({title:'中断した保存ロックを復旧しますか？',message:`作成日時：${createdAt?new Date(createdAt).toLocaleString('ja-JP'):'不明'}。他のすべてのFinanceタブを閉じ、実行中・未完了のアップロードや再暗号化がないことを確認してください。現在の保管庫を読み取り・復号確認し、同じ空の操作ロックだけを解除します。処理が停止したかを自動判定する機能ではありません。`,acceptLabel:'復旧する',destructive:true}));
+      const result=await handlers.onRecoverSaveLock(approveRecovery);
       if(!auth()||!valid())return;
       target.textContent=result==='refreshed'?'保存ロックの復旧と最新データの取得が完了しました。':
         result==='refresh-failed'?'保存ロックはありません。最新データの取得に失敗しました。最新を取得から再試行してください。':
@@ -515,7 +521,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       button.disabled=false;
     }
   });});
-  $('cloud-live-refresh').addEventListener('click',()=>{void action(async()=>{await handlers.onRefresh();status('OneDriveから最新データを読み込みました。','ok');});});
+  $('cloud-live-refresh').addEventListener('click',()=>{void action(async()=>{if(!await handlers.onRefresh())status('OneDriveから最新データを読み込みました。','ok');});});
   $('cloud-live-migrate').addEventListener('click',()=>{void action(handlers.onMigration);});
   $('cloud-live-lock').addEventListener('click',()=>{void action(async()=>{await handlers.onLock();});});
   updateUi();

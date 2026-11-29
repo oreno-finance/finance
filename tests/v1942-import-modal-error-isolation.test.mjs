@@ -39,7 +39,7 @@ test('opening add dialog clears old inline failure message but keeps the failure
   assert.equal(el('import-add-dialog').open,true);
   assert.equal(el('import-upload-feedback').textContent,'');
   assert.equal(el('import-upload-feedback').classList.contains('hidden'),true);
-  assert.equal(el('import-clear-errors').classList.contains('hidden'),true);
+  assert.equal(el('import-clear-errors').classList.contains('hidden'),false);
   assert.equal(el('import-upload-panel').parentId,'import-dialog-content');
   assert.deepEqual(Array.from(env.failedImports),['old-error.csv: 解析失敗']);
   assert.equal(env.importUploadFeedback,'');

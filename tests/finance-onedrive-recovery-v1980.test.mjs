@@ -10,7 +10,7 @@ const IDs=['home-view','import-view','manage-view','rules-view','assets-page','f
 
 function fakeCloudDom(){
   const objects=new Map();
-  return {getElementById(id){
+  return {querySelectorAll(){return [];},getElementById(id){
     if(!objects.has(id))objects.set(id,{value:id==='cloud-client-id'?'12345678-1234-1234-1234-123456789abc':'',
       dataset:{},textContent:'',classList:{toggle(){}},toggleAttribute(){},className:'',setAttribute(){}});
     return objects.get(id);

@@ -193,7 +193,7 @@ test('復旧UIは明示的なボタン承認を要求し、下書きや再開計
  const recover=source.slice(source.indexOf('async recoverSaveLock('),source.indexOf('  /** Old releases'));
  assert.match(recover,/this\.readCurrent/);assert.doesNotMatch(recover,/this\.refresh\(|pendingYearBatch\s*=/);
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
- const handler=main.slice(main.indexOf('onRecoverSaveLock:async approve=>'),main.indexOf('onChangePassphrase: async'));
+ const handler=main.slice(main.indexOf('onRecoverSaveLock:async (approve,purpose)=>'),main.indexOf('onChangePassphrase: async'));
  assert.match(handler,/!valid\(\)\|\|result==='cancelled'/);assert.match(handler,/state\.busy\.length\|\|state\.unsaved\.length/);
  assert.match(handler,/await refreshCloud\(\)/);assert.match(handler,/refresh-failed/);
 });

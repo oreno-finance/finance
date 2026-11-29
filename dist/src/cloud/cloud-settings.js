@@ -21,29 +21,17 @@ let initializing = null;
 let activeId = '';
 let busy = false;
 let onConnectionStateChange;
-/** Offer the existing explicit lock recovery/refresh from a modal that blocks Settings. */
-export function offerSettingsDraftRecovery(anchor, valid) {
-    const dialog = anchor.closest('dialog');
+let settingsRecoveryAction;
+/** Reconcile the sent operation, independently of the current input. */
+export function offerSettingsDraftRecovery(anchor) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'secondary-action';
-    button.textContent = '保存結果を確認';
-    const remove = () => { button.remove(); dialog?.removeEventListener('close', remove); };
+    button.dataset.settingsRecovery = '';
+    button.textContent = reauthenticationRequired ? '再認証して保存結果を確認' : '保存結果を確認';
+    const remove = () => button.remove();
     anchor.after(button);
-    dialog?.addEventListener('close', remove, { once: true });
-    button.addEventListener('click', () => {
-        if (!valid()) {
-            remove();
-            simpleActivity('照合対象の入力が変更されています。', true);
-            return;
-        }
-        const recovery = $('cloud-lock-recover');
-        if (recovery.disabled) {
-            simpleActivity('通信・接続状態を確認してから再試行してください。', true);
-            return;
-        }
-        recovery.click();
-    });
+    button.addEventListener('click', () => { void settingsRecoveryAction?.(); });
     return remove;
 }
 export function cloudConnectionPending() { return busy || authState === 'checking'; }
@@ -163,6 +151,10 @@ function updateUi() {
     const state = $('cloud-auth-state');
     state.textContent = authState === 'connected' ? '接続済み' : authState === 'checking' ? '確認中' : authState === 'not-connected' ? '未接続' : authStateText();
     state.dataset.state = authState;
+    for (const button of document.querySelectorAll('[data-settings-recovery]')) {
+        button.disabled = busy || !connected;
+        button.textContent = reauthenticationRequired ? '再認証して保存結果を確認' : '保存結果を確認';
+    }
     onConnectionStateChange?.();
 }
 async function ensureMsal() {
@@ -417,8 +409,8 @@ export function initCloudSettings(handlers) {
                         return;
                     }
                     try {
-                        await handlers.onRefresh();
-                        status('OneDriveに接続済みです。', 'ok');
+                        if (!await handlers.onRefresh())
+                            status('OneDriveに接続済みです。', 'ok');
                         return;
                     }
                     catch (error) {
@@ -474,9 +466,7 @@ export function initCloudSettings(handlers) {
         void action(async () => {
             const instance = await ensureMsal();
             const auth = authContext();
-            if (!await confirmAction({ title: 'Microsoftアカウントを切り替えますか？', message: '現在の保管庫をロックします。', acceptLabel: '切り替える' }) || !auth())
-                return;
-            if (!await handlers.onLock() || !auth())
+            if (!await handlers.onLock('Microsoftアカウントを切替', auth) || !auth())
                 return;
             // Only an explicit account switch asks Microsoft to show the selector.
             await instance.loginRedirect({ scopes: SCOPES, prompt: 'select_account' });
@@ -488,9 +478,7 @@ export function initCloudSettings(handlers) {
             if (!msal || !user)
                 return;
             const instance = msal, auth = authContext();
-            if (!await confirmAction({ title: 'Microsoftアカウントからサインアウトしますか？', message: '現在の保管庫をロックします。未保存の変更は失われます。', acceptLabel: 'サインアウト', destructive: true }) || !auth())
-                return;
-            if (!await handlers.onLock() || !auth())
+            if (!await handlers.onLock('サインアウト', auth) || !auth())
                 return;
             await instance.logoutRedirect({ account: user, postLogoutRedirectUri: appUri() });
         });
@@ -532,13 +520,32 @@ export function initCloudSettings(handlers) {
             }
         });
     });
+    const approveRecovery = (createdAt) => confirmAction({ title: '中断した保存ロックを復旧しますか？', message: `作成日時：${createdAt ? new Date(createdAt).toLocaleString('ja-JP') : '不明'}。他のすべてのFinanceタブを閉じ、実行中・未完了のアップロードや再暗号化がないことを確認してください。現在の保管庫を読み取り・復号確認し、同じ空の操作ロックだけを解除します。処理が停止したかを自動判定する機能ではありません。`, acceptLabel: '復旧する', destructive: true });
+    settingsRecoveryAction = () => action(async () => {
+        if (!handlers.recoveryPending?.())
+            return;
+        if (reauthenticationRequired) {
+            await recoverAuthentication(await ensureMsal(), account());
+            return;
+        }
+        try {
+            const result = await handlers.onRecoverSaveLock(approveRecovery, 'settings');
+            if (result === 'cancelled')
+                status('保存結果の確認を取り消しました。入力は保持しています。', 'neutral');
+        }
+        catch (error) {
+            if (error instanceof GraphError || classifyMicrosoftAuthError(error) !== 'unknown')
+                recordCloudConnectionFailure(error);
+            throw error;
+        }
+    });
     $('cloud-lock-recover').addEventListener('click', () => {
         void action(async () => {
             const target = $('cloud-lock-check-result');
             target.textContent = '保存ロックの復旧準備中…';
             const auth = authContext(), valid = handlers.confirmationContext();
             try {
-                const result = await handlers.onRecoverSaveLock(createdAt => confirmAction({ title: '中断した保存ロックを復旧しますか？', message: `作成日時：${createdAt ? new Date(createdAt).toLocaleString('ja-JP') : '不明'}。他のすべてのFinanceタブを閉じ、実行中・未完了のアップロードや再暗号化がないことを確認してください。現在の保管庫を読み取り・復号確認し、同じ空の操作ロックだけを解除します。処理が停止したかを自動判定する機能ではありません。`, acceptLabel: '復旧する', destructive: true }));
+                const result = await handlers.onRecoverSaveLock(approveRecovery);
                 if (!auth() || !valid())
                     return;
                 target.textContent = result === 'refreshed' ? '保存ロックの復旧と最新データの取得が完了しました。' :
@@ -729,7 +736,8 @@ export function initCloudSettings(handlers) {
             }
         });
     });
-    $('cloud-live-refresh').addEventListener('click', () => { void action(async () => { await handlers.onRefresh(); status('OneDriveから最新データを読み込みました。', 'ok'); }); });
+    $('cloud-live-refresh').addEventListener('click', () => { void action(async () => { if (!await handlers.onRefresh())
+        status('OneDriveから最新データを読み込みました。', 'ok'); }); });
     $('cloud-live-migrate').addEventListener('click', () => { void action(handlers.onMigration); });
     $('cloud-live-lock').addEventListener('click', () => { void action(async () => { await handlers.onLock(); }); });
     updateUi();

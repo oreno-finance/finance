@@ -1,3 +1,4 @@
+import { statementPeriod } from '../models/types.js';
 import { squish } from './utils.js';
 /** A content-based identity for an imported version, independent of file name or pasted HTML format. */
 export function statementSignature(s) {
@@ -20,7 +21,18 @@ export function statementSignature(s) {
 }
 /** A known card and billing month identify a bill across import and storage. */
 export function statementMonthKey(s) {
-    return s.cardId && s.billingMonth ? `${s.cardId}|${s.billingMonth}` : null;
+    return s.cardId && s.billingMonth ? `${s.sourceKind === 'manual' ? 'manual|' : ''}${s.cardId}|${s.billingMonth}` : null;
+}
+/** A manual zero describes a payment month, not an issuer billing cycle. */
+export function statementMonthsConflict(a, b) {
+    if (!a.cardId || a.cardId !== b.cardId)
+        return false;
+    if (a.sourceKind === 'manual' || b.sourceKind === 'manual') {
+        const ap = statementPeriod(a) ?? a.billingMonth, bp = statementPeriod(b) ?? b.billingMonth;
+        return !!ap && ap === bp;
+    }
+    const key = statementMonthKey(a);
+    return !!key && key === statementMonthKey(b);
 }
 export function isConfirmationRegression(previous, incoming) {
     return previous?.confirmation === 'confirmed' && incoming.confirmation !== 'confirmed';
@@ -33,7 +45,7 @@ export function planStatementImport(statements, incoming, getSignature = stateme
     let revisionIndex = -1;
     if (key) {
         for (const [index, existing] of statements.entries()) {
-            if (statementMonthKey(existing) !== key)
+            if (!statementMonthsConflict(existing, incoming))
                 continue;
             if (revisionIndex !== -1)
                 return { kind: 'blocked', index: revisionIndex };
@@ -41,7 +53,7 @@ export function planStatementImport(statements, incoming, getSignature = stateme
         }
         if (revisionIndex === -1)
             return { kind: 'add' };
-        if (isConfirmationRegression(statements[revisionIndex], incoming))
+        if (incoming.sourceKind === 'manual' && statements[revisionIndex].sourceKind !== 'manual' || isConfirmationRegression(statements[revisionIndex], incoming))
             return { kind: 'blocked', index: revisionIndex };
     }
     const sameIdentity = (existing) => existing.provider === incoming.provider && existing.cardId === incoming.cardId &&
@@ -55,6 +67,8 @@ export function planStatementImport(statements, incoming, getSignature = stateme
         : statements.findIndex(exact);
     if (exactIndex !== -1) {
         // Preserve the existing CSV source-promotion workflow.
+        if (revisionIndex !== -1 && statements[exactIndex].sourceKind === 'manual' && incoming.sourceKind !== 'manual')
+            return { kind: 'revision', index: exactIndex };
         if (revisionIndex !== -1 && incoming.sourceKind === 'csv' && statements[exactIndex].sourceKind !== 'csv')
             return { kind: 'revision', index: exactIndex };
         return { kind: 'duplicate', index: exactIndex };

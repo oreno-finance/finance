@@ -5,11 +5,11 @@ import {requestConfirmation,cancelConfirmation,confirmationPending} from './moda
 import {CARDS} from '../models/types.js';
 import {DEFAULT_POINT_RATES,editPointRate,type PointRateEditMode} from '../summary/point-benefits.js';
 import {validateCardPreferences,type CardPreference,type AssetAccountId} from '../cloud/assets.js';
-import {CloudWriteUncertainError,type LiveVault} from '../cloud/live-vault.js';
+import {CloudWriteUncertainError,type LiveVault,type AssetEditBase} from '../cloud/live-vault.js';
 import { showActivity, simpleActivity } from './activity-feedback.js';
 import {offerSettingsDraftRecovery} from '../cloud/cloud-settings.js';
 
-export interface CardSettingsUi {render():void;reset():void;isDirty():boolean;isBusy():boolean}
+export interface CardSettingsUi {render():void;reset():void;isDirty():boolean;isBusy():boolean;preserveRecoveryDrafts():void}
 const CSV_CARDS=new Set(['smbc-nl','amazon','goldpoint']);
 function make<K extends keyof HTMLElementTagNameMap>(tag:K,cls='',text?:string):HTMLElementTagNameMap[K]{
   const node=document.createElement(tag);node.className=cls;if(text!==undefined)node.textContent=text;return node;
@@ -32,10 +32,12 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
   const status=document.getElementById('settings-card-status')!;
   if(!form||!list||!save||!status)throw new Error('カード設定画面を表示できません。');
   let owner:LiveVault|null=null,busy=false,dirty=false,selectedCardId=CARDS[0]!.id;
-  let configurationBaseline='',epoch=0;
+  let configurationBaseline='',epoch=0,recoveryBase:AssetEditBase|undefined;
   const confirmationOwner={};
   const discard=make('button','secondary-action','編集内容を破棄');discard.type='button';discard.hidden=true;save.after(discard);
-  const fingerprint=()=>JSON.stringify([...rows.values()].map(row=>Array.from(row.panel.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select'),field=>field.value)));
+  const fields=(row:Controls)=>({name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
+  const values=()=>Object.fromEntries([...rows].map(([id,row])=>[id,Object.fromEntries(Object.entries(fields(row)).flatMap(([key,control])=>control?[[key,control.value]]:[]))]));
+  const fingerprint=()=>JSON.stringify(values());
   discard.addEventListener('click',async()=>{
     const vault=getVault(),revision=epoch,draft=fingerprint();
     if(!vault?.unlocked||busy||!dirty||confirmationPending())return;
@@ -44,12 +46,12 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
     dirty=false;status.textContent='';render();
   });
   const rows=new Map<string,Controls>();
-  function render():void {
+  function render(base?:AssetEditBase):void {
     const vault=getVault();if(owner===vault&&dirty)return;
-    owner=vault;dirty=false;discard.hidden=true;
-    const prefs=vault?.unlocked?vault.assetSettings().cardPreferences??{}:{};
-    const debitAccounts=vault?.unlocked?vault.assetSettings().cardDebitAccounts??{}:{};
-    configurationBaseline=JSON.stringify([prefs,debitAccounts,vault?.unlocked?vault.assetSettings().cardDebitAccountHistory??{}:{}]);
+    owner=vault;dirty=false;recoveryBase=base;discard.hidden=true;
+    const settings=vault?.unlocked?(base?.document??vault.assetSettings()):undefined;
+    const prefs=settings?.cardPreferences??{},debitAccounts=settings?.cardDebitAccounts??{};
+    configurationBaseline=JSON.stringify([prefs,debitAccounts,settings?.cardDebitAccountHistory??{}]);
     list.replaceChildren();rows.clear();
     const picker=make('div','settings-card-picker');picker.setAttribute('role','radiogroup');picker.setAttribute('aria-label','設定するカード');
     const panels=make('div','settings-card-panels');const tabs=new Map<string,HTMLInputElement>();
@@ -155,9 +157,9 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
     event.preventDefault();if(busy||confirmationPending())return;
     void(async()=>{
       const vault=getVault(),revision=epoch;if(!vault?.unlocked){simpleActivity('保管庫を解除してください。',true);return;}
-      const submitted=fingerprint();
+      const submittedValues=values(),submitted=JSON.stringify(submittedValues);
       try{
-        const settings=vault.assetSettings(),prior=settings.cardPreferences??{};
+        const settings=recoveryBase?.document??vault.assetSettings(),prior=settings.cardPreferences??{};
         if(JSON.stringify([prior,settings.cardDebitAccounts??{},settings.cardDebitAccountHistory??{}])!==configurationBaseline)throw new Error('カード設定が更新されました。最新情報を確認して編集し直してください。');
         const next:Record<string,CardPreference>={};
         const nextDebit:Record<string,AssetAccountId>={};
@@ -191,18 +193,29 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
         }
         validateCardPreferences(next);
         busy=true;save.disabled=true;status.textContent='';showActivity('カード設定を保存中…','working');
-        await vault.setCardConfiguration(next,nextDebit);
+        await vault.setCardConfiguration(next,nextDebit,recoveryBase);
         if(revision!==epoch||getVault()!==vault||!vault.unlocked)return;
         dirty=false;status.textContent='';showActivity('カード設定を保存しました。','good');render();onSaved();
       }catch(error){if(revision!==epoch||getVault()!==vault||!vault.unlocked)return;
         const valid=()=>revision===epoch&&getVault()===vault&&vault.unlocked&&dirty&&fingerprint()===submitted;
         let removeRecovery=()=>{};
-        if(error instanceof CloudWriteUncertainError&&vault.registerSettingsDraftRecovery(error,'assets','カード設定',valid,outcome=>{
-          dirty=false;status.textContent='';render();showActivity(outcome==='remote'?'最新のカード設定を採用しました。':'カード設定の保存を確認しました。','good');
-        },()=>removeRecovery()))removeRecovery=offerSettingsDraftRecovery(status,valid);
+        if(error instanceof CloudWriteUncertainError&&vault.registerSettingsDraftRecovery(error,'assets','カード設定',valid,()=>{
+          dirty=false;status.textContent='';render();
+        },(_outcome,confirmedBase)=>{removeRecovery();if(confirmedBase&&revision===epoch&&getVault()===vault&&dirty){
+          const latestInput=values();dirty=false;render(confirmedBase as AssetEditBase);
+          // Rebuild the history controls from the acknowledged submission, then restore only later edits.
+          for(const [id,row] of rows){
+            const before=submittedValues[id]??{},after=latestInput[id]??{},controls=fields(row);
+            for(const key of ['mode','rateMode'] as const){const control=controls[key];if(control&&after[key]!==before[key]&&after[key]!==undefined&&Array.from(control.options).some(o=>o.value===after[key])){control.value=after[key];control.dispatchEvent(new Event('change'));}}
+            for(const [key,control] of Object.entries(controls)){if(!control||key==='mode'||key==='rateMode'||after[key]===before[key]||after[key]===undefined)continue;control.value=after[key];}
+            // Editing the newly confirmed future rate defaults to revising it, not appending it twice.
+            if(row.rateMode&&after.rateMode===before.rateMode&&after.rate!==before.rate&&after.effectiveOn===before.effectiveOn&&row.expectedFuture)row.effectiveOn.value=row.expectedFuture;
+          }
+          dirty=true;discard.hidden=false;status.textContent='';
+        }}))removeRecovery=offerSettingsDraftRecovery(status);
         status.textContent='';simpleActivity(error instanceof CloudWriteUncertainError?'保存結果を確認できません。最新データを取得してください。':error instanceof Error?error.message:'保存できませんでした。',true);}
       finally{busy=false;save.disabled=!getVault()?.unlocked;}
     })();
   });
-  render();return{render,reset:()=>{epoch++;cancelConfirmation(confirmationOwner);dirty=false;status.textContent='';render();},isDirty:()=>dirty,isBusy:()=>busy||confirmationPending(confirmationOwner)};
+  render();return{render,preserveRecoveryDrafts:()=>{const vault=getVault();if(dirty&&vault?.unlocked&&!recoveryBase)recoveryBase=vault.captureAssetEditBase();},reset:()=>{epoch++;cancelConfirmation(confirmationOwner);dirty=false;status.textContent='';render();},isDirty:()=>dirty,isBusy:()=>busy||confirmationPending(confirmationOwner)};
 }
