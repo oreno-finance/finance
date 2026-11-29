@@ -199,6 +199,8 @@ class FinanceBrowserTests(unittest.TestCase):
                 assert source.rstrip().endswith('init();')
                 source=source.rstrip()[:-len('init();')]+"""
 window.financeImportTest={
+  initReleaseHistory(){initReleaseHistoryNavigation();setMobileMenuOpen(false);},
+  openReleaseMenu(){setMobileMenuOpen(true);},
   prepare(records,allowNew=false){
     liveVault={unlocked:true,records:()=>structuredClone(records),readonlyRecords:()=>structuredClone(records),assetSettings:()=>({}),cardPreferenceName:()=>undefined,merchantRules:()=>[],fixedCostMigrations:()=>[],merchantCategories:()=>[],takeMutationWarning:()=>null,
       async saveBatch(items){for(const item of items){const old=records.find(r=>r.id===item.id);if(item.source)throw Error('manual confirmation must preserve original');if(!old){if(!allowNew||item.statement.sourceKind!=='manual')throw Error('missing fixture record');records.push({id:item.id,statement:structuredClone(item.statement)});}else old.statement=structuredClone(item.statement);}return items.map(item=>item.id);}};
@@ -206,6 +208,36 @@ window.financeImportTest={
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='import-view');
     bindImportCardChoices();if(allowNew){bindManualZeroDialog();$('batch-import').addEventListener('click',()=>void saveAllPending());if(!crypto.randomUUID)crypto.randomUUID=()=> 'synthetic-'+Math.random().toString(36).slice(2);}
     render();
+  },
+  async recoverWithDrafts(mode){
+    const original={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-10',paymentDate:'2026-11-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:'2026-10-05',merchant:'SHOP',amount:100}]};
+    this.prepare([{id:'saved',statement:original}]);
+    const edited=statements[0];
+    if(mode==='edited')edited.rows[0].merchantOverride='LOCAL';
+    const added={...structuredClone(original),cardId:'rakuten-etc',sourceKind:'pdf',sourceName:'fixture.pdf'};
+    const source={bytes:new Uint8Array([37,80,68,70]),mime:'application/pdf'};
+    if(mode==='new'){statements.unshift(added);importStaged.add(added);attachSource(added,source);importedSignatures.set(added,statementSignature(added));activeIndex=0;}
+    if(mode==='paste')$('paste-input').value='入力途中の明細';
+    const vault=liveVault;
+    let reads=0;
+    Object.assign(vault,{exists:true,hasSettingsWriteRecovery:true,hasUnconfirmedSettings:true,hasPendingYearBatch:false,payrollCredentialHint:()=>undefined,
+      refresh:async()=>{throw Error('unexpected ordinary refresh');},
+      refreshSettingsDraft:async(safe,decide,outcome,keep)=>{
+        if(!safe()||!keep)throw Error('draft protection missing');reads++;
+        vault.hasSettingsWriteRecovery=false;vault.hasUnconfirmedSettings=false;outcome('committed');
+        return [{id:'saved',statement:{...original,rows:[{...original.rows[0],merchantOverride:'REMOTE'}]}}];
+      }});
+    vaultDiscoveryCompleted=true;render();
+    const before=interruptionDraftFingerprint(),fingerprint=savedFingerprints.get(edited),initialActive=activeIndex;
+    let autoBlocked=false,ordinaryBlocked=false,batchBlocked=false;
+    try{await refreshCloud(false);}catch{autoBlocked=true;}
+    vault.hasSettingsWriteRecovery=false;
+    try{await refreshCloud();}catch{ordinaryBlocked=true;}
+    vault.hasSettingsWriteRecovery=true;vault.hasPendingYearBatch=true;
+    try{await refreshCloud();}catch{batchBlocked=true;}
+    vault.hasPendingYearBatch=false;
+    await refreshCloud();
+    return {autoBlocked,ordinaryBlocked,batchBlocked,reads,sameDraft:before===interruptionDraftFingerprint(),sameBase:fingerprint===savedFingerprints.get(edited),sameId:savedIds.get(edited)==='saved',sameActive:initialActive===activeIndex,sourceKept:mode!=='new'||pendingSources.get(added)===source,objectKept:statements.includes(edited)&&(mode!=='new'||statements.includes(added)),saveEnabled:mode!=='new'||!$('batch-import').disabled,recoveryCleared:!vault.hasSettingsWriteRecovery};
   },
   manage(id){
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
@@ -1818,11 +1850,27 @@ window.financeImportTest={
                 finally:
                     context.close()
 
+    def test_settings_recovery_keeps_card_drafts(self):
+        html=self.offline_document(import_workspace=True)
+        for width in (1100,390,320):
+            for mode in ('new','edited','paste'):
+                with self.subTest(width=width,mode=mode):
+                    context=self.browser.new_context(viewport={'width':width,'height':750},is_mobile=width<800,has_touch=width<800)
+                    try:
+                        page=context.new_page();errors=[]
+                        page.on('pageerror',lambda exc:errors.append(str(exc)))
+                        page.route('**/*',lambda route:route.abort());page.set_content(html)
+                        result=page.evaluate("async mode=>{await import('finance-fixture/main.js');return financeImportTest.recoverWithDrafts(mode);}",mode)
+                        self.assertEqual(result.pop('reads'),1,result)
+                        self.assertTrue(all(result.values()),result)
+                        self.assertFalse(errors,errors)
+                    finally:context.close()
+
     def test_release_history_without_cloud_and_failed_fetch(self):
         import json
         from playwright.sync_api import expect
         entries=json.loads((ROOT/'dist/release-notes.json').read_text(encoding='utf-8'))
-        html=self.offline_document()
+        html=self.offline_document(import_workspace=True)
         for width in (1100,390,320):
             with self.subTest(width=width):
                 context=self.browser.new_context(viewport={'width':width,'height':750},is_mobile=width<800,has_touch=width<800)
@@ -1838,32 +1886,54 @@ window.financeImportTest={
                         if(window.releaseRequests===1)throw new Error('offline');
                         return new Response(JSON.stringify(entries),{headers:{'Content-Type':'application/json'}});
                       };
-                      const {initReleaseHistory}=await import('finance-fixture/ui/release-history.js');
+                      await import('finance-fixture/main.js');
                       const {syncFinanceCloudGates}=await import('finance-fixture/ui/cloud-gate.js');
                       const state={blocked:true,locked:false,checking:false,notice:{kind:'not-connected',message:'未接続'},onRetry(){},onReauthenticate(){},onUnlock(){},onSettings(){}};
                       window.setReleaseLocked=()=>syncFinanceCloudGates({...state,locked:true});
-                      syncFinanceCloudGates(state);initReleaseHistory();
+                      syncFinanceCloudGates(state);financeImportTest.initReleaseHistory();
                       document.documentElement.classList.remove('finance-nav-boot-collapsed');
-                      document.getElementById('finance-sidebar').classList.add('mobile-open');
-                      document.getElementById('mobile-nav-panel').inert=false;
                     }''',entries)
                     opener=page.locator('#release-history-open');dialog=page.locator('#release-history-dialog')
+                    toggle=page.locator('#mobile-nav-toggle');sidebar=page.locator('#finance-sidebar')
+                    def open_history():
+                        if width<800:
+                            page.evaluate('financeImportTest.openReleaseMenu()')
+                            expect(toggle).to_have_attribute('aria-expanded','true')
+                        opener.click();expect(dialog).to_be_visible()
+                        if width<800:
+                            expect(toggle).to_have_attribute('aria-expanded','false')
+                            self.assertTrue(sidebar.evaluate("s=>!s.classList.contains('mobile-open')&&s.querySelector('#mobile-nav-panel').inert"))
+                    def assert_return_focus():
+                        expect(toggle if width<800 else opener).to_be_focused()
                     self.assertEqual(page.evaluate('window.releaseRequests'),0)
                     expect(dialog).not_to_be_visible()
-                    opener.click();expect(dialog).to_contain_text('アップデート履歴を取得できませんでした')
-                    dialog.get_by_role('button',name='閉じる').click();expect(dialog).not_to_be_visible()
+                    open_history();expect(dialog).to_contain_text('アップデート履歴を取得できませんでした')
+                    dialog.get_by_role('button',name='閉じる').click();expect(dialog).not_to_be_visible();assert_return_focus()
                     page.evaluate('window.setReleaseLocked()')
                     for theme in ('light','dark'):
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
-                        opener.click();expect(dialog).to_be_visible()
+                        open_history()
                         expect(dialog.locator('article')).to_have_count(len(entries))
                         self.assertTrue(dialog.evaluate("d=>d.classList.contains('finance-modal')&&getComputedStyle(d).borderRadius==='14px'"))
                         expect(dialog.locator('article').first).to_contain_text('v'+entries[0]['version'])
                         expect(dialog.locator('.release-history-latest')).to_have_count(1)
+                        link_rows=dialog.locator('.release-history-links').evaluate_all("""groups=>groups.map(group=>Array.from(group.querySelectorAll('a'),a=>{const r=a.getBoundingClientRect();return {label:a.textContent,y:r.y,height:r.height,lineHeight:getComputedStyle(a).lineHeight};}))""")
+                        pairs=[row for row in link_rows if len(row)>1 and any('PR' in a['label'] for a in row) and any('公開結果' in a['label'] for a in row)]
+                        self.assertTrue(pairs,link_rows)
+                        for row in pairs:
+                            self.assertLessEqual(max(a['y'] for a in row)-min(a['y'] for a in row),1,row)
+                            self.assertLessEqual(max(a['height'] for a in row)-min(a['height'] for a in row),1,row)
+                            self.assertEqual(len(set(a['lineHeight'] for a in row)),1,row)
                         expect(dialog.locator('article').last).to_contain_text('初期開発')
                         self.assertTrue(dialog.evaluate('(d)=>d.scrollHeight>d.clientHeight&&d.scrollWidth<=d.clientWidth+1'))
                         self.assertTrue(dialog.evaluate('(d)=>{const r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}'))
-                        page.keyboard.press('Escape');expect(dialog).not_to_be_visible();expect(opener).to_be_focused()
+                        if width<800:
+                            dialog.locator('article h3').first.tap()
+                            dialog.evaluate('d=>d.scrollTop=100')
+                            self.assertGreater(dialog.evaluate('d=>d.scrollTop'),0)
+                            expect(toggle).to_have_attribute('aria-expanded','false')
+                            self.assertTrue(sidebar.evaluate("s=>!s.classList.contains('mobile-open')&&s.querySelector('#mobile-nav-panel').inert"))
+                        page.keyboard.press('Escape');expect(dialog).not_to_be_visible();assert_return_focus()
                     self.assertEqual(page.evaluate('window.releaseRequests'),2)
                     self.assertFalse(errors,errors)
                 finally:

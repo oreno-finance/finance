@@ -32,7 +32,7 @@ function releaseArticle(entry:ReleaseEntry,latest:boolean):HTMLElement {
   return article;
 }
 /** Independent read-only UI. Fetch only on demand; failure never gates startup or storage. */
-export function initReleaseHistory():void {
+export function initReleaseHistory(beforeOpen:()=>void):void {
   const opener=document.getElementById('release-history-open');if(!opener)return;
   const dialog=element('dialog','','finance-confirm-dialog release-history-dialog finance-modal');
   dialog.id='release-history-dialog';dialog.setAttribute('aria-labelledby','release-history-title');
@@ -43,7 +43,7 @@ export function initReleaseHistory():void {
   let loading=false,loaded=false;
   opener.addEventListener('click',()=>{
     if(dialog.open)return;
-    dialog.showModal();dialog.scrollTop=0;
+    beforeOpen();dialog.showModal();dialog.scrollTop=0;
     if(loaded||loading)return;
     loading=true;body.replaceChildren(element('p','読み込み中…'));
     void (async()=>{

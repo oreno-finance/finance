@@ -433,10 +433,10 @@ export class LiveVault {
     }
     get hasSettingsWriteRecovery() { return this.settingsDraftRecovery !== null; }
     get hasUnconfirmedSettings() { return this.assetsNeedRefresh || this.rulesNeedRefresh || this.hasSettingsWriteRecovery; }
-    async refreshSettingsDraft(stillSafe, decide, onOutcome) {
+    async refreshSettingsDraft(stillSafe, decide, onOutcome, keepStatementBaseline = false) {
         if (!this.hasSettingsWriteRecovery)
             throw new CloudEditCancelledError('照合対象の保存がありません。');
-        return this.refresh(undefined, false, undefined, undefined, stillSafe, decide, onOutcome);
+        return this.refresh(undefined, false, undefined, undefined, stillSafe, decide, onOutcome, keepStatementBaseline);
     }
     get unlocked() { return this.key !== null; }
     get recoveryOnly() { return this.recoveryReadOnly; }
@@ -1943,7 +1943,7 @@ export class LiveVault {
         if (!months.size)
             return;
         if (this.assetsNeedRefresh)
-            this.uncertainWrite('assets', null);
+            throw new CloudEditCancelledError('設定の保存結果を確認してから明細を保存してください。');
         let state;
         try {
             state = await this.readAssets(key, this.salt, true);
@@ -3399,7 +3399,7 @@ export class LiveVault {
             throw new Error(`${year}年の同時更新が続いています。未保存データを保持して再試行してください。`);
         });
     }
-    async refresh(lease, inspectPending = false, hint, assetHint, reconcileDraft, decide, onOutcome) {
+    async refresh(lease, inspectPending = false, hint, assetHint, reconcileDraft, decide, onOutcome, keepStatementBaseline = false) {
         return traceFinanceOperation('refresh', async () => {
             if (lease !== undefined ? this.activeMutation !== lease : this.activeMutation !== null)
                 throw new CloudEditCancelledError(`${this.assetsSaving || this.rulesSaving ? '設定' : '明細'}を保存中です。完了後に最新データを取得してください。`);
@@ -3516,8 +3516,13 @@ export class LiveVault {
             const { index, shards } = current;
             // Keep the uncertain editor's original baseline until reconciliation is complete.
             // Unrelated reads can still advance; internal post-save refreshes cannot clear quarantine.
-            this.index = index;
-            this.shards = shards;
+            // Settings-only reconciliation must not advance the merge base of an
+            // unsaved card edit. The next card save still reads/merges the remote year
+            // under its usual mutation right and ETag checks.
+            if (!recovery || !keepStatementBaseline) {
+                this.index = index;
+                this.shards = shards;
+            }
             this.recoveryReadOnly = false;
             const blocked = this.settingsDraftRecovery?.domain;
             if (blocked !== 'rules' || recovery && (outcome === 'committed' || outcome === 'remote' || outcome === 'unchanged')) {
