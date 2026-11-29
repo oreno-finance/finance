@@ -321,3 +321,96 @@ test('fresh index reads supersede older jobs without publishing stale ciphertext
   assert.equal((await client.readFinanceIndex(true)).text,'new-index');
   assert.equal(f.calls.filter(c=>c.url.startsWith('https://download.test/')).length,count,'fresh ETag match may reuse verified ciphertext');
 });
+
+test('cold year listing can supply immediate download metadata; ordinary closing listing exposes no URL',async()=>{
+  const {client,calls,entries,http}=drive();
+  await client.writeYearVault('2026','encrypted-year',null);
+  client.http=async(url,init)=>{
+    const r=await http(url,init);
+    if(!url.includes('@microsoft.graph.downloadUrl')||!url.includes('/children?'))return r;
+    const data=await r.json();
+    for(const item of data.value){item.size=entries.get(item.id).text.length;item['@microsoft.graph.downloadUrl']=`https://download.test/${item.id}`;}
+    return Response.json(data);
+  };
+  const [file]=await client.listYearFiles(true,true);
+  assert.ok(file.download);calls.length=0;
+  assert.equal((await client.readListedYearVault(file)).text,'encrypted-year');
+  assert.equal(calls.filter(c=>c.url.startsWith(root)).length,0);
+  assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,1);
+  const [closing]=await client.listYearFiles(true);
+  assert.deepEqual(closing,{year:file.year,id:file.id,etag:file.etag});
+});
+
+test('cold listing falls back when the optional Graph annotation is rejected or omitted',async()=>{
+  const {client,calls,http}=drive();await client.writeYearVault('2026','encrypted-year',null);
+  let rejected=0;
+  client.http=async(url,init)=>{
+    if(url.includes('/children?')&&url.includes('@microsoft.graph.downloadUrl')){rejected++;return response({error:{code:'invalidRequest'}},400);}
+    return http(url,init);
+  };
+  const [file]=await client.listYearFiles(true,true);assert.equal(rejected,1);assert.equal(file.download,undefined);
+  calls.length=0;assert.equal((await client.readListedYearVault(file)).text,'encrypted-year');
+  assert.equal(calls.filter(c=>c.url.startsWith(root)).length,1);
+  client.http=http;const [omitted]=await client.listYearFiles(true,true);assert.equal(omitted.download,undefined);
+});
+
+/** Relative addressing fixture resolves from approot, not a cached directory ID. */
+function relativeDrive(){
+  const f=drive();let rejectStatus=0;
+  const http=async(url,init={})=>{
+    const path=url.startsWith(root)?url.slice(root.length):'';
+    const match=path.match(/^\/me\/drive\/items\/approot:\/((?:[a-z0-9.-]+\/)+[a-z0-9.-]+)(:\/children)?(?:\?.*)?$/i);
+    if(!match)return f.http(url,init);
+    f.calls.push({url,init});
+    assert.equal(init.method??'GET','GET');assert.equal(init.headers?.Authorization,'Bearer token');
+    if(rejectStatus)return response({error:{code:'fixtureRejected'}},rejectStatus);
+    let node=f.entries.get('approot');
+    for(const segment of match[1].split('/'))node=f.entries.get(node?.children?.get(segment));
+    if(!node)return response({error:{code:'itemNotFound'}},404);
+    const metadata=item=>({id:item.id,name:item.name,eTag:`"${item.revision}"`,size:item.text?.length??0,...(item.folder?{folder:{}}:{'@microsoft.graph.downloadUrl':`https://download.test/${item.id}`})});
+    return match[2]?response({value:[...node.children.values()].map(id=>metadata(f.entries.get(id)))}):response(metadata(node));
+  };
+  return {...f,reader:()=>new OneDriveTestClient('token',http),reject(status){rejectStatus=status;}};
+}
+
+test('cold versioned Finance and Payroll reads skip folder walks, retain fresh metadata fences and use no writes',async()=>{
+  const f=relativeDrive(),writer=f.client.forVaultDataSet(uuid);
+  await f.client.writeFinanceIndex('encrypted-index',null);
+  await writer.writeMerchantRules('encrypted-rules',null);
+  await writer.writeAssetSettings('encrypted-assets',null);
+  await writer.writeYearVault('2026','encrypted-year',null);
+  // Construct fabricated published income through the fixture, not Finance's public API.
+  await writer.writeNamedFile(['payroll','versions',uuid,'income'],'2026.enc','encrypted-income',null,1024);
+  const reader=f.reader();await reader.readFinanceIndex();reader.setVaultDataSet(uuid);f.calls.length=0;
+  const [rules,assets,years,income]=await Promise.all([reader.readMerchantRules(true),reader.readAssetSettings(true),reader.listYearFiles(true,true),reader.readPayrollPublishedFile(['versions',uuid,'income'],'2026.enc',1024)]);
+  assert.equal(rules.text,'encrypted-rules');assert.equal(assets.text,'encrypted-assets');assert.equal(income.text,'encrypted-income');
+  assert.equal((await reader.readListedYearVault(years[0])).text,'encrypted-year');
+  const graph=f.calls.filter(c=>c.url.startsWith(root));assert.equal(graph.length,4,graph.map(c=>c.url).join('\n'));
+  assert.ok(graph.every(c=>c.url.includes('/approot:/')&&c.init.cache==='no-store'&&(c.init.method??'GET')==='GET'));
+  assert.ok(graph.some(c=>c.url.includes('/statements:/children?')));
+  // Closing checks are fresh requests; a remote change is visible without downloading a body.
+  const changed=await writer.writeAssetSettings('new-assets',assets);f.calls.length=0;
+  const [r,a,y,p]=await Promise.all([reader.readFinanceMetadata('rules'),reader.readFinanceMetadata('assets'),reader.listYearFiles(true),reader.readPayrollPublishedMetadata(['versions',uuid,'income'],'2026.enc')]);
+  assert.deepEqual(r,{id:rules.id,etag:rules.etag});assert.deepEqual(a,{id:assets.id,etag:changed.etag});assert.notEqual(a.etag,assets.etag);
+  assert.deepEqual(y,[{year:'2026',id:years[0].id,etag:years[0].etag}]);assert.deepEqual(p,{id:income.id,etag:income.etag});
+  assert.equal(f.calls.length,4);assert.ok(f.calls.every(c=>c.url.startsWith(root)&&c.init.cache==='no-store'));
+  assert.equal((await reader.readAssetSettings(true)).text,'new-assets');
+});
+
+test('relative read handles legacy layout, rejected paths, absent files and authorization errors safely',async()=>{
+  const f=relativeDrive();await f.client.writeFinanceIndex('index',null);await f.client.writeAssetSettings('assets',null);await f.client.writeYearVault('2026','year',null);
+  const read=async()=>{const r=f.reader();await r.readFinanceIndex();return r;};
+  const reader=await read();f.calls.length=0;
+  assert.equal((await reader.readAssetSettings(true)).text,'assets');assert.deepEqual((await reader.listYearFiles(true)).map(x=>x.year),['2026']);
+  assert.equal(f.calls.filter(c=>c.url.startsWith(root)).length,2);
+  assert.equal(await reader.readMerchantRules(true),null);
+  for(const status of [400,404]){
+    const fallback=await read();f.reject(status);f.calls.length=0;
+    assert.equal((await fallback.readAssetSettings(true)).text,'assets');assert.deepEqual((await fallback.listYearFiles(true)).map(x=>x.year),['2026']);
+    assert.ok(f.calls.some(c=>c.url.includes('/approot:/finance/settings/assets.enc')));
+    assert.ok(f.calls.every(c=>(c.init.method??'GET')==='GET'));f.reject(0);
+  }
+  const denied=await read();f.reject(403);f.calls.length=0;
+  await assert.rejects(denied.readAssetSettings(true),e=>e instanceof GraphError&&e.status===403);
+  assert.equal(f.calls.length,1,'authorization errors must not trigger fallback');
+});

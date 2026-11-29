@@ -581,7 +581,7 @@ export class OneDriveTestClient {
             throw new Error('OneDriveの更新情報（ETag）を取得できません。');
         return { text: await this.downloadItem(item.id, 25_000_000), id: item.id, etag: item.eTag };
     }
-    async uploadSession(path, bytes, etag, expectedId) {
+    async uploadSession(path, bytes, etag, expectedId, onUncertain = () => this.markMutationUncertain()) {
         return traceFinanceOperation('onedrive', async () => {
             if (bytes.byteLength > 200 * 1024 * 1024)
                 throw new Error('アップロードサイズが200MBを超えています。');
@@ -626,7 +626,7 @@ export class OneDriveTestClient {
                     }
                     catch (error) {
                         if (final)
-                            this.markMutationUncertain();
+                            onUncertain();
                         throw error;
                     }
                     finally {
@@ -641,7 +641,7 @@ export class OneDriveTestClient {
                     await wait(delay);
                 }
                 if (final && (part.status === 408 || part.status >= 500))
-                    this.markMutationUncertain();
+                    onUncertain();
                 if (!part.ok) {
                     if (part.status >= 400 && part.status < 500)
                         throw new GraphError(part.status, part.status === 429 ? 'throttled' : 'uploadRejected');
@@ -649,19 +649,19 @@ export class OneDriveTestClient {
                 }
                 if (end < bytes.byteLength) {
                     if (part.status !== 202) {
-                        this.markMutationUncertain();
+                        onUncertain();
                         throw new Error('OneDriveのアップロードが途中で終了しました。');
                     }
                 }
                 else {
-                    return this.confirmedUploadItem(part, expectedId);
+                    return this.confirmedUploadItem(part, expectedId, onUncertain);
                 }
             }
             throw new Error('空のアップロードは許可されません。');
         });
     }
     /** A successful HTTP status alone is not proof of a committed write. */
-    async confirmedUploadItem(response, expectedId) {
+    async confirmedUploadItem(response, expectedId, onUncertain = () => this.markMutationUncertain()) {
         let timer;
         try {
             if (response.status !== 200 && response.status !== 201)
@@ -679,7 +679,7 @@ export class OneDriveTestClient {
             return item;
         }
         catch (error) {
-            this.markMutationUncertain();
+            onUncertain();
             throw error;
         }
         finally {
@@ -938,15 +938,50 @@ export class OneDriveTestClient {
         }
         return parent;
     }
-    async findNamedFile(parts, name, fresh = false) {
+    /** Read-only fast path from the already resolved app root. Avoid the
+     * reserved /versions route by addressing its complete descendant path.
+     * Do not cache a negative result or use a direct path for writes. */
+    relativeReadPath(parts, name) {
+        if (!this.appRoot || parts.length < 2 || this.directoryIds.has(`/${parts.join('/')}`))
+            return null;
+        if (parts.some(part => !(/^[a-z0-9-]{1,64}$/i.test(part))) ||
+            (name !== undefined && !/^(?:index|merchants|assets|(?:19|20|21)\d{2})\.enc$/.test(name)))
+            throw new Error('不正なクラウド参照パスです。');
+        const root = this.appRoot;
+        const path = [...parts, ...(name === undefined ? [] : [name])].map(encodeURIComponent).join('/');
+        return root.then(id => {
+            if (this.appRoot !== root)
+                throw new Error('取得中にOneDriveのフォルダー情報が変更されました。再試行してください。');
+            return `/me/drive/items/${encodeURIComponent(id)}:/${path}`;
+        });
+    }
+    async findNamedFile(parts, name, fresh = false, relative = false) {
         // A cached directory ID may become stale when a folder is moved outside
         // Finance. Resolve its path again once, then fail closed on an actual miss.
         let item = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
+        let recheck = false;
+        const direct = relative ? this.relativeReadPath(parts, name) : null;
+        if (direct) {
+            const root = this.appRoot;
+            try {
+                const response = await this.graph(await direct, fresh ? { cache: 'no-store' } : {});
+                item = await response.json();
+                if (this.appRoot !== root || item?.name !== name || item.folder)
+                    throw new Error('OneDriveの参照先を確認できません。');
+            }
+            catch (error) {
+                if (!(error instanceof GraphError) || ![400, 404].includes(error.status))
+                    throw error;
+                // A missing path may reflect a moved ancestor. Never trust a stale ID
+                // after this observation; resolve the canonical hierarchy again.
+                recheck = error.status === 404;
+            }
+        }
+        for (let attempt = 0; !item && attempt < 2; attempt++) {
             const hadCachedPath = parts.some((_, i) => this.directoryIds.has(`/${parts.slice(0, i + 1).join('/')}`));
-            const parent = attempt === 0 ? await this.folderPath(parts, false) : await this.recheckDirectoryPath(parts);
+            const parent = attempt === 0 && !recheck ? await this.folderPath(parts, false) : await this.recheckDirectoryPath(parts);
             if (!parent) {
-                if (attempt === 0 && hadCachedPath)
+                if (attempt === 0 && hadCachedPath && !recheck)
                     continue;
                 return null;
             }
@@ -958,7 +993,7 @@ export class OneDriveTestClient {
             catch (error) {
                 if (!(error instanceof GraphError && error.status === 404))
                     throw error;
-                if (attempt === 0 && hadCachedPath)
+                if (attempt === 0 && hadCachedPath && !recheck)
                     continue;
                 return null;
             }
@@ -967,7 +1002,7 @@ export class OneDriveTestClient {
             throw new Error('OneDriveの更新情報を取得できません。');
         return item;
     }
-    async readNamedFile(parts, name, maxBytes, fresh = false, reuseVerified = false) {
+    async readNamedFile(parts, name, maxBytes, fresh = false, reuseVerified = false, relative = false) {
         const key = JSON.stringify([parts, name, maxBytes]);
         const epoch = this.encryptedReadEpoch;
         const waiting = this.encryptedReadJobs.get(key);
@@ -977,7 +1012,7 @@ export class OneDriveTestClient {
         // Older callers may finish, but cannot publish over the newer observation.
         const ownsRead = () => epoch === this.encryptedReadEpoch && this.encryptedReadJobs.get(key) === job;
         const job = (async () => {
-            const item = await this.findNamedFile(parts, name, fresh);
+            const item = await this.findNamedFile(parts, name, fresh, relative);
             if (!item) {
                 if (ownsRead())
                     this.encryptedReadCache.delete(key);
@@ -1031,16 +1066,20 @@ export class OneDriveTestClient {
         const path = existing
             ? `/me/drive/items/${encodeURIComponent(existing.id)}/createUploadSession`
             : `/me/drive/items/${encodeURIComponent(parent)}:/${encodeURIComponent(name)}:/createUploadSession`;
-        const lease = this.mutationLease, wasUncertain = lease?.uncertain;
+        const lease = this.mutationLease;
+        // Uncertainty belongs to this upload. A successful read-back must never
+        // clear another concurrent original's unresolved write.
+        let uncertain = false;
+        const markUncertain = () => { uncertain = true; };
         try {
             // Upload sessions retain the documented If-Match/409/412 flow for live data.
             // Direct PUT on Personal OneDrive lacks a documented final-boundary ETag guarantee.
-            const result = await measureFinancePhase('vault.encrypted-upload', () => this.uploadSession(path, bytes, existing?.etag, existing?.id));
+            const result = await measureFinancePhase('vault.encrypted-upload', () => this.uploadSession(path, bytes, existing?.etag, existing?.id, markUncertain));
             const key = JSON.stringify([parts, name, maxBytes]);
             this.encryptedReadCache.delete(key);
             this.encryptedReadJobs.delete(key);
             if (!result.eTag) {
-                this.markMutationUncertain();
+                markUncertain();
                 if (lease)
                     throw new Error('OneDriveの保存ETagを取得できません。');
                 // Confirm the exact target, including a new ETag, rather than accepting
@@ -1052,7 +1091,7 @@ export class OneDriveTestClient {
                 return { id: verified.id, etag: verified.etag };
             }
             if (existing && result.eTag === existing.etag) {
-                this.markMutationUncertain();
+                markUncertain();
                 throw new Error('OneDriveの更新結果を確認できませんでした。');
             }
             return { id: result.id, etag: result.eTag };
@@ -1062,7 +1101,7 @@ export class OneDriveTestClient {
             // re-resolve its path rather than keep an invalid directory ID.
             if (error instanceof GraphError && error.status === 404)
                 this.clearDirectoryCache();
-            if (lease && this.mutationLease === lease && !wasUncertain && lease.uncertain && !lease.released) {
+            if (uncertain && lease && this.mutationLease === lease && !lease.released) {
                 // A final response can be lost after Graph committed the encrypted file.
                 // Read the precise target, never resend an ambiguous write. The ETag
                 // must have advanced for a replacement; do not clear prior uncertainty.
@@ -1071,19 +1110,20 @@ export class OneDriveTestClient {
                     const verified = await this.readNamedFile(parts, name, maxBytes, true);
                     this.checkMutationGuard();
                     if (verified && verified.etag && verified.text === text && (!existing || (verified.id === existing.id && verified.etag !== existing.etag))) {
-                        lease.uncertain = false;
                         return { id: verified.id, etag: verified.etag };
                     }
                 }
                 catch { /* Keep the original failure and fence. */ }
             }
+            if (uncertain && lease)
+                lease.uncertain = true;
             throw error;
         }
     }
     /** Fresh metadata only; never download encrypted bodies for the closing fence. */
     async readFinanceMetadata(kind) {
         const [parts, name] = kind === 'index' ? [[FINANCE_DIR], 'index.enc'] : kind === 'rules' ? [this.financeDataPath('rules'), 'merchants.enc'] : [this.financeDataPath('settings'), 'assets.enc'];
-        const file = await this.findNamedFile(parts, name, true);
+        const file = await this.findNamedFile(parts, name, true, kind !== 'index');
         return file ? { id: file.id, etag: file.eTag } : null;
     }
     /** finance/index.enc contains only encrypted shard discovery metadata. */
@@ -1097,14 +1137,14 @@ export class OneDriveTestClient {
     }
     /** Independent encrypted merchant display rules, shared across billing years. */
     async readMerchantRules(fresh = false) {
-        return this.readNamedFile(this.financeDataPath('rules'), 'merchants.enc', 2_000_000, fresh, true);
+        return this.readNamedFile(this.financeDataPath('rules'), 'merchants.enc', 2_000_000, fresh, true, true);
     }
     async writeMerchantRules(text, existing) {
         return this.writeNamedFile(this.financeDataPath('rules'), 'merchants.enc', text, existing, 2_000_000);
     }
     /** Independent encrypted asset settings, never stored in the statement index. */
     async readAssetSettings(fresh = false) {
-        return this.readNamedFile(this.financeDataPath('settings'), 'assets.enc', 2_000_000, fresh, true);
+        return this.readNamedFile(this.financeDataPath('settings'), 'assets.enc', 2_000_000, fresh, true, true);
     }
     async writeAssetSettings(text, existing) {
         return this.writeNamedFile(this.financeDataPath('settings'), 'assets.enc', text, existing, 2_000_000);
@@ -1134,18 +1174,50 @@ export class OneDriveTestClient {
         return this.writeNamedFile(this.financeDataPath('reports'), `${period}.enc`, text, existing, 2_000_000);
     }
     /** One listing provides both year discovery and ETags, so unchanged years need no download. */
-    async listYearFiles(fresh = false) {
-        const parent = await this.folderPath(this.financeDataPath('statements'), false);
-        if (!parent)
-            return [];
-        const r = await this.graph(`/me/drive/items/${encodeURIComponent(parent)}/children?$select=id,name,eTag&$top=400`, fresh ? { cache: 'no-store' } : {});
+    async listYearFiles(fresh = false, includeDownload = false) {
+        const parts = this.financeDataPath('statements');
+        const list = (path, include) => this.graph(`${path}/children?$select=id,name,eTag${include ? ',size,@microsoft.graph.downloadUrl' : ''}&$top=400`, fresh ? { cache: 'no-store' } : {});
+        const readList = async (path) => {
+            try {
+                return await list(path, includeDownload);
+            }
+            catch (error) {
+                if (!includeDownload || !(error instanceof GraphError) || error.status !== 400)
+                    throw error;
+                return list(path, false);
+            }
+        };
+        // Download URLs remain operation-local. The final list uses the same
+        // current path (or the existing hierarchy resolver), never a prior list.
+        let r, recheck = false;
+        const direct = this.relativeReadPath(parts);
+        if (direct) {
+            const root = this.appRoot;
+            try {
+                r = await readList(`${await direct}:`);
+                if (this.appRoot !== root)
+                    throw new Error('取得中にOneDriveのフォルダー情報が変更されました。再試行してください。');
+            }
+            catch (error) {
+                if (!(error instanceof GraphError) || ![400, 404].includes(error.status))
+                    throw error;
+                recheck = error.status === 404;
+            }
+        }
+        if (!r) {
+            const parent = recheck ? await this.recheckDirectoryPath(parts) : await this.folderPath(parts, false);
+            if (!parent)
+                return [];
+            r = await readList(`/me/drive/items/${encodeURIComponent(parent)}`);
+        }
         const json = await r.json();
         if (json['@odata.nextLink'])
             throw new Error('保存年度が多すぎるため一覧を取得できません。');
         if (!Array.isArray(json.value))
             throw new Error('年別明細の一覧が不正です。');
         return json.value.filter(x => /^(19|20|21)\d\d\.enc$|^undated\.enc$/.test(x.name ?? ''))
-            .map(x => ({ year: checkBucket(x.name.slice(0, -4)), id: x.id, etag: x.eTag ?? '' }));
+            .map(x => ({ year: checkBucket(x.name.slice(0, -4)), id: x.id, etag: x.eTag ?? '',
+            ...(includeDownload && typeof x['@microsoft.graph.downloadUrl'] === 'string' ? { download: x } : {}) }));
     }
     async listYearBuckets() { return (await this.listYearFiles()).map(x => x.year); }
     /** Each year is independently encrypted and concurrency-controlled. */
@@ -1192,8 +1264,9 @@ export class OneDriveTestClient {
         checkBucket(file.year);
         if (!file.id)
             throw new Error('年別ファイルの識別子が不正です。');
-        const value = await this.downloadItemInfo(file.id, 25_000_000);
-        if (!value.item.eTag)
+        const supplied = file.download?.id === file.id && file.download.eTag === file.etag ? file.download : undefined;
+        const value = await this.downloadItemInfo(file.id, 25_000_000, supplied, true);
+        if (value.item.id !== file.id || !value.item.eTag)
             throw new Error('年別ファイルのETagを取得できません。');
         return { text: value.text, id: file.id, etag: value.item.eTag };
     }
@@ -1228,11 +1301,11 @@ export class OneDriveTestClient {
     async readPayrollPublishedFile(folder, name, maxBytes) {
         if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 30_000_000)
             throw new Error('Payroll参照パスが不正です。');
-        return this.readNamedFile(this.payrollPublishedPath(folder, name), name, maxBytes, true, true);
+        return this.readNamedFile(this.payrollPublishedPath(folder, name), name, maxBytes, true, true, true);
     }
     /** Revalidate identity/version without downloading encrypted income again. */
     async readPayrollPublishedMetadata(folder, name) {
-        const item = await this.findNamedFile(this.payrollPublishedPath(folder, name), name, true);
+        const item = await this.findNamedFile(this.payrollPublishedPath(folder, name), name, true, true);
         return item ? { id: item.id, etag: item.eTag } : null;
     }
     /** Pre-create the namespace reserved for Payroll, without writing any payroll data. */

@@ -1850,6 +1850,100 @@ window.financeImportTest={
                 finally:
                     context.close()
 
+    def test_parallel_pdf_save_and_cold_unlock(self):
+        for width in (1100,390,320):
+            with self.subTest(width=width):
+                page,context,errors=self.create_page(mobile=width<800,width=width)
+                try:
+                    result=page.evaluate("""async()=>{
+                      const {LiveVault}=await import('/dist/src/cloud/live-vault.js');
+                      const files=new Map(),originals=new Map();let locked=false,active=0,peak=0,started=0,probes=0,assetReads=0;
+                      const read=k=>files.get(k)??null;
+                      const write=(k,text,ref)=>{const prior=read(k);if(prior?.etag!==ref?.etag)throw Error('ETag mismatch');const next={id:k,etag:String(Number(prior?.etag??0)+1),text};files.set(k,next);return next;};
+                      let unblock;const both=new Promise(r=>{unblock=r;});const lists=[];
+                      const graph={async acquireVaultMutation(){if(locked)throw Error('busy');locked=true;return async()=>{if(active)throw Error('released with active upload');locked=false;};},
+                        async inspectVaultMutationLock(){probes++;return {state:locked?'present':'absent',createdAt:null};},
+                        async readFinanceIndex(){return read('index');},async writeFinanceIndex(t,r){return write('index',t,r);},
+                        async readLiveVault(){return null;},async ensurePayrollNamespace(){},setVaultDataSet(){},
+                        async listYearFiles(fresh,cold){lists.push(!!cold);return [...files].filter(([k])=>k.startsWith('year:')).map(([k,v])=>({year:k.slice(5),id:v.id,etag:v.etag}));},
+                        async readYearVault(y){return read('year:'+y);},async writeYearVault(y,t,r){if(active)throw Error('premature year write');return write('year:'+y,t,r);},
+                        async readMerchantRules(){return null;},async readAssetSettings(){assetReads++;return null;},
+                        async readFinanceMetadata(k){return k==='index'?read('index'):null;},
+                        async uploadDatedOriginal(id,t,m){if(!locked)throw Error('upload without lock');active++;peak=Math.max(peak,active);if(++started===2)unblock();try{await Promise.race([both,new Promise((_,reject)=>setTimeout(()=>reject(Error('parallel upload did not start')),5000))]);originals.set(m+':'+id,t);return {id,etag:'1'};}finally{active--;}},
+                        async downloadDatedOriginal(id,m){return originals.get(m+':'+id);}};
+                      const vault=new LiveVault(graph);await vault.create('synthetic fixture passphrase');
+                      const item=(i)=>{const month='2026-0'+i;return {id:'synthetic-'+i,statement:{provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'pdf',sourceName:'fixture',billingMonth:month,paymentDate:month+'-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'r'+i,usedOn:month+'-01',merchant:'SHOP',amount:100}]},source:{bytes:new Uint8Array([37,80,68,70,i]),mime:'application/pdf'}};};
+                      const progress=[];const ids=await vault.saveBatch([item(1),item(2),item(3)],(phase,done,total)=>progress.push([phase,done,total]));
+                      const saved=vault.verifiedBrowserKey();vault.lock();const cold=new LiveVault(graph);lists.length=0;probes=0;
+                      await cold.unlockBrowserKey(saved);const opened=cold.records();
+                      const bytes=await cold.original('synthetic-2');
+                      return {ids,peak,started,locked,probes,lists,count:opened.length,original:[...bytes],complete:progress.some(p=>p[0]==='原本の暗号化・送信と明細準備'&&p[1]===3&&p[2]===3)};
+                    }""")
+                    self.assertEqual(result['ids'],['synthetic-1','synthetic-2','synthetic-3'])
+                    self.assertEqual(result['peak'],2);self.assertEqual(result['started'],3)
+                    self.assertFalse(result['locked']);self.assertEqual(result['probes'],3)
+                    self.assertEqual(result['lists'],[True,False]);self.assertEqual(result['count'],3)
+                    self.assertEqual(result['original'],[37,80,68,70,2]);self.assertTrue(result['complete'])
+                    self.assertFalse(errors,errors)
+                finally:context.close()
+
+    def test_relative_onedrive_reads(self):
+        # Real compiled Graph client, in-memory HTTP, no Microsoft account.
+        html=self.offline_document()
+        for width in (1100,390,320):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':750},is_mobile=width<800,has_touch=width<800)
+                try:
+                    page=context.new_page();errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort())
+                    page.set_content(html,wait_until='domcontentloaded')
+                    result=page.evaluate('''async()=>{
+                      const {OneDriveTestClient}=await import('finance-fixture/cloud/onedrive-api.js');
+                      const generation='12345678-1234-1234-1234-123456789abc';
+                      const prefix='https://graph.microsoft.com/v1.0/me/drive/items/app:/';
+                      const base=`finance/versions/${generation}/`,payroll=`payroll/versions/${generation}/income/2026.enc`;
+                      const calls=[];let revision=1,deny=false;
+                      const item=(name,id,etag='1')=>({name,id,eTag:etag,'@microsoft.graph.downloadUrl':`https://download.test/${id}/${etag}`});
+                      const transport=async(url,init={})=>{
+                        if((init.method??'GET')!=='GET')throw Error('unexpected write');
+                        calls.push(url);
+                        if(url.startsWith('https://download.test/')){
+                          if(init.credentials!=='omit'||init.headers?.Authorization)throw Error('credentials on download');
+                          return new Response(url.split('/').slice(-2).join(':'));
+                        }
+                        if(init.headers?.Authorization!=='Bearer fixture-token')throw Error('missing Graph token');
+                        if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'app'});
+                        if(!url.startsWith(prefix))throw Error('unexpected folder walk');
+                        if(init.cache!=='no-store')throw Error('stale metadata');
+                        const path=url.slice(prefix.length);
+                        if(path===base+'rules/merchants.enc')return Response.json(item('merchants.enc','rules'));
+                        if(path===base+'settings/assets.enc'){
+                          if(deny)return Response.json({error:{code:'accessDenied'}},{status:403});
+                          return Response.json(item('assets.enc','assets',String(revision)));
+                        }
+                        if(path.startsWith(base+'statements:/children?'))return Response.json({value:[item('2026.enc','year')]});
+                        if(path===payroll)return Response.json(item('2026.enc','payroll'));
+                        throw Error('unexpected path');
+                      };
+                      const client=new OneDriveTestClient('fixture-token',transport);
+                      await client.appFolderId();client.setVaultDataSet(generation);calls.length=0;
+                      const [rules,assets,years,income]=await Promise.all([client.readMerchantRules(true),client.readAssetSettings(true),client.listYearFiles(true,true),client.readPayrollPublishedFile(['versions',generation,'income'],'2026.enc',1024)]);
+                      const year=await client.readListedYearVault(years[0]);
+                      const initialGets=calls.filter(x=>x.startsWith(prefix)).length;
+                      const initialDownloads=calls.filter(x=>x.startsWith('https://download.test/')).length;
+                      revision=2;calls.length=0;
+                      const [r,a,y,p]=await Promise.all([client.readFinanceMetadata('rules'),client.readFinanceMetadata('assets'),client.listYearFiles(true),client.readPayrollPublishedMetadata(['versions',generation,'income'],'2026.enc')]);
+                      const closingGets=calls.length,closingOnlyMetadata=calls.every(x=>x.startsWith(prefix));
+                      const newAssets=await client.readAssetSettings(true);deny=true;calls.length=0;
+                      let denied=false;try{await client.readAssetSettings(true);}catch(e){denied=e.status===403;}
+                      return {initialGets,initialDownloads,closingGets,closingOnlyMetadata,denied,deniedCalls:calls.length,
+                        values:[rules.text,assets.text,year.text,income.text,newAssets.text],refs:[r.etag,a.etag,y[0].etag,p.etag]};
+                    }''')
+                    self.assertEqual(result,{'initialGets':4,'initialDownloads':4,'closingGets':4,'closingOnlyMetadata':True,'denied':True,'deniedCalls':1,'values':['rules:1','assets:1','year:1','payroll:1','assets:2'],'refs':['1','2','1','1']})
+                    self.assertFalse(errors,errors)
+                finally:context.close()
+
     def test_settings_recovery_keeps_card_drafts(self):
         html=self.offline_document(import_workspace=True)
         for width in (1100,390,320):
@@ -1859,7 +1953,7 @@ window.financeImportTest={
                     try:
                         page=context.new_page();errors=[]
                         page.on('pageerror',lambda exc:errors.append(str(exc)))
-                        page.route('**/*',lambda route:route.abort());page.set_content(html)
+                        page.route('**/*',lambda route:route.abort());page.set_content(html,wait_until="domcontentloaded")
                         result=page.evaluate("async mode=>{await import('finance-fixture/main.js');return financeImportTest.recoverWithDrafts(mode);}",mode)
                         self.assertEqual(result.pop('reads'),1,result)
                         self.assertTrue(all(result.values()),result)
@@ -2795,6 +2889,73 @@ window.financeImportTest={
                     self.assertEqual(rate.input_value(),'1.7');self.assertEqual(operation.input_value(),'replace')
                     page.locator('#settings-card-save').click();page.wait_for_function('pointSchedule.writes.length===4')
                     saved=page.evaluate("pointSchedule.writes[3]['rakuten-mizuho']");self.assertEqual(saved['pointRatePercent'],1.7);self.assertEqual(len(saved['pointRateHistory']),2);self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_monthly_copy_current_period_and_retry(self):
+        from playwright.sync_api import expect
+        html=self.offline_document()
+        for width in (1100,390,320):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=width<800,has_touch=width<800)
+                try:
+                    page=context.new_page();errors=[];page.set_default_timeout(6000)
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate('''async()=>{
+                      const {initMonthlySummary}=await import('finance-fixture/ui/monthly-summary.js');
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const {createManualZeroStatement}=await import('finance-fixture/models/types.js');
+                      const bill=(p,merchant,amount)=>({id:'synthetic-'+p,statement:{provider:'smbc',cardId:'amazon',sourceKind:'paste',sourceName:'synthetic-filename',billingMonth:p,paymentDate:p+'-10',statedTotal:amount,confirmation:'confirmed',rows:[{id:'synthetic-row-'+p,usedOn:p+'-01',merchant,amount}],warnings:[]}});
+                      const assets=emptyAssets();assets.cardPreferences={amazon:{pointRatePercent:2,pointRateHistory:[{effectiveOn:'1900-01-01',ratePercent:1},{effectiveOn:'2026-02-01',ratePercent:1.25},{effectiveOn:'2026-03-01',ratePercent:2}]}};assets.oneTime=[{id:'synthetic-bank-expense',date:'2026-02-05',kind:'expense',name:'架空の銀行支出',amount:987,fromAccountId:'cash-savings',toAccountId:null,status:'done'},{id:'synthetic-funding',date:'2026-02-05',kind:'transfer',name:'除外対象送金',amount:654,fromAccountId:'rakuten-bank',toAccountId:'mizuho-bank',status:'done'}];
+                      const current=bill('2026-02','対象月商店',1234);current.statement.confirmation='provisional';current.statement.rows.push({id:'synthetic-second',usedOn:'2026-02-02',merchant:'別取引',amount:321,description:'立替'});current.statement.statedTotal+=321;
+                      const source={assets,records:[current,bill('2026-01','前月商店',2345),{id:'synthetic-zero',statement:createManualZeroStatement('bic-suica','2026-02','2026-02')}],rules:[{id:'synthetic-rule',pattern:'別取引',mode:'exact',displayName:'別取引',cardId:'amazon',enabled:true,priority:100,categoryId:'food'}],categories:[{id:'food',name:'食費',color:'orange'}],payroll:{ready:false,syncedAt:null,entries:[]},currentPeriod:'2026-02',currentDay:'2026-02-20'};
+                      let locked=false,fail=false;const copies=[];
+                      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{async writeText(text){if(fail)throw new Error('synthetic denied');copies.push(text);}}});
+                      for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='summary-view');
+                      const ui=initMonthlySummary({source:()=>locked?null:source,openRecord(){},openDrilldown(){}});ui.setPeriod('2026-02');
+                      window.copyFixture={copies,fail(v){fail=v;},lock(){locked=true;ui.reset();ui.render();},unlock(){locked=false;ui.setPeriod('2026-02');},change(){source.records[0].statement.rows[0].amount=4321;source.records[0].statement.statedTotal=4321+321;}};
+                    }''')
+                    button=page.locator('#monthly-copy');expect(button).to_have_count(1)
+                    expect(button).to_be_enabled()
+                    for theme in ('light','dark'):
+                        page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
+                        page.mouse.move(0,0)
+                        sizes=button.evaluate('''b=>{const r=b.getBoundingClientRect(),ref=document.querySelector('#monthly-report-open').getBoundingClientRect(),s=getComputedStyle(b);return {height:r.height,ref:ref.height,right:r.right,left:r.left,width:innerWidth,content:b.scrollWidth,client:b.clientWidth,color:s.color,bodyColor:getComputedStyle(document.body).color,border:s.borderTopWidth,background:s.backgroundColor,shadow:s.boxShadow,textButton:b.classList.contains('text-button')}}''')
+                        self.assertAlmostEqual(sizes['height'],sizes['ref'],delta=1)
+                        self.assertGreaterEqual(sizes['height'],44 if width<800 else 40)
+                        self.assertLessEqual(sizes['right'],sizes['width']+1);self.assertGreaterEqual(sizes['left'],0);self.assertLessEqual(sizes['content'],sizes['client']+1)
+                        self.assertTrue(sizes['textButton'])
+                        self.assertEqual(sizes['color'],sizes['bodyColor'])
+                        self.assertEqual(sizes['border'],'0px')
+                        self.assertEqual(sizes['background'],'rgba(0, 0, 0, 0)')
+                        self.assertEqual(sizes['shadow'],'none')
+                        button.hover()
+                        expected_hover='rgba(255, 255, 255, 0.09)' if theme=='dark' else 'rgba(0, 0, 0, 0.06)'
+                        page.wait_for_function("expected=>getComputedStyle(document.getElementById('monthly-copy')).backgroundColor===expected",arg=expected_hover)
+                        self.assertTrue(button.evaluate("b=>{const s=getComputedStyle(b);return s.borderTopWidth==='0px'&&s.boxShadow==='none'&&s.color===getComputedStyle(document.body).color&&s.textDecorationLine==='none'}"))
+                        page.mouse.move(0,0)
+                        page.wait_for_function("getComputedStyle(document.getElementById('monthly-copy')).backgroundColor==='rgba(0, 0, 0, 0)'")
+                    button.click();page.wait_for_function('copyFixture.copies.length===1')
+                    copied=page.evaluate('copyFixture.copies[0]')
+                    for value in ('2026年2月','【Amazonカード／基本還元率1.25%】\n対象月商店 | 1234\n別取引（食費／メモ：立替） | 321','【現金貯金専用口座／実行済み】\n架空の銀行支出 | 987','登録済み：2/7枚','請求なし：ビックカメラSuicaカード','Payroll未同期'):
+                        self.assertIn(value,copied)
+                    for value in ('前月商店','除外対象送金','楽天銀行 → みずほ銀行','synthetic-','カテゴリー','2026-02-05','円','確定明細','暫定明細','確定状態不明'):
+                        self.assertNotIn(value,copied)
+                    self.assertEqual(copied.count('【Amazonカード／基本還元率1.25%】'),1)
+                    self.assertEqual(copied.count('明細形式：内容 | 金額'),1)
+                    expect(page.locator('#toast')).to_contain_text('支出明細をコピーしました')
+                    self.assertEqual(page.locator('dialog[open]').count(),0)
+                    page.locator('#monthly-prev').click();button.click();page.wait_for_function('copyFixture.copies.length===2')
+                    self.assertIn('【Amazonカード／基本還元率1.0%】\n前月商店 | 2345',page.evaluate('copyFixture.copies[1]'));self.assertNotIn('対象月商店',page.evaluate('copyFixture.copies[1]'))
+                    page.locator('#monthly-next').click();page.evaluate('copyFixture.change();copyFixture.fail(true)');button.click()
+                    expect(page.locator('#toast')).to_contain_text('支出明細をコピーできませんでした');expect(button).to_be_enabled()
+                    self.assertEqual(page.evaluate('copyFixture.copies.length'),2)
+                    page.evaluate('copyFixture.fail(false)');button.click();page.wait_for_function('copyFixture.copies.length===3')
+                    self.assertIn('対象月商店 | 4321',page.evaluate('copyFixture.copies[2]'))
+                    page.evaluate('copyFixture.lock()');expect(button).to_be_disabled();button.evaluate('b=>b.click()')
+                    self.assertEqual(page.evaluate('copyFixture.copies.length'),3)
+                    page.evaluate('copyFixture.unlock()');expect(button).to_be_enabled();button.click();page.wait_for_function('copyFixture.copies.length===4')
+                    self.assertFalse(errors,errors)
                 finally:context.close()
 
     def test_manual_salary_summary_and_actual_replacement(self):
