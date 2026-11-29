@@ -707,9 +707,13 @@ export class LiveVault {
       throw new Error('別の端末でパスフレーズが変更されました。保管庫を再解除してください。');
     if(envelope.salt!==salt)throw new Error('暗号化索引が異なる保管庫を参照しています。');
     this.client.setVaultDataSet?.(envelope.dataSetId??null);
-    const index=await decryptIndex(envelope,key);guard();
+    // The envelope already identifies the generation. Listing encrypted file
+    // metadata can overlap index authentication; nothing is adopted on failure.
+    // A cold read can also reuse the short-lived download metadata from that list.
+    const [index,files]=await Promise.all([
+      decryptIndex(envelope,key),this.client.listYearFiles(true,this.shards.size===0),
+    ]);guard();
     // An upload may have completed just before index registration failed; recover its shard.
-    const files=await this.client.listYearFiles(true);guard();
     const known=new Map(files.map(file=>[file.year,file]));
     if(known.size!==files.length||files.some(file=>!file.id||!file.etag))throw new Error('年度一覧の参照情報が不正です。');
     const years=[...new Set([...index.years,...known.keys()])];
@@ -753,7 +757,7 @@ export class LiveVault {
       if(expected&&r.originalSha256!==expected)throw new CloudEditCancelledError('既存のPDF原本検証情報が変更または消失しました。旧版での編集を停止し、原本を確認してください。');
     }
   }
-  private async verifyCurrentRead(current:Awaited<ReturnType<LiveVault['readCurrent']>>,rules:FileRef|null,assets:FileRef|null,guard:()=>void,hasNoUse=false):Promise<void>{
+  private async readClosingMetadata(current:CurrentRead,guard:()=>void,noUseAssetRef?:FileRef|null):Promise<{rules:FileRef|null;assets:FileRef|null}>{
     const metadata=(kind:'index'|'rules'|'assets'):Promise<FileRef|null>=>{
       if(typeof this.client.readFinanceMetadata==='function')return this.client.readFinanceMetadata(kind);
       // Isolated legacy Graph fixtures use the existing encrypted read API.
@@ -761,9 +765,15 @@ export class LiveVault {
       if(kind==='rules')return typeof this.client.readMerchantRules==='function'?this.client.readMerchantRules(true):Promise.resolve(null);
       return typeof this.client.readAssetSettings==='function'?this.client.readAssetSettings(true):Promise.resolve(null);
     };
-    const [index,files,ruleRef,assetRef]=await Promise.all([metadata('index'),this.client.listYearFiles(true),metadata('rules'),metadata('assets')]);guard();
-    if(hasNoUse&&!sameRef(assets,assetRef))throw new CloudEditCancelledError('利用なし確認が取得中に更新されました。最新データを再取得してください。');
-    if(!sameRef(current.indexRef,index)||!sameRef(rules,ruleRef)||!sameRef(assets,assetRef)||files.length!==current.shards.size||new Set(files.map(x=>x.year)).size!==files.length||files.some(x=>!sameRef(current.shards.get(x.year)?.ref??null,x)))
+    const [index,files,rules,assets]=await Promise.all([metadata('index'),this.client.listYearFiles(true),metadata('rules'),metadata('assets')]);guard();
+    if(noUseAssetRef!==undefined&&!sameRef(noUseAssetRef,assets))throw new CloudEditCancelledError('利用なし確認が取得中に更新されました。最新データを再取得してください。');
+    if(!sameRef(current.indexRef,index)||files.length!==current.shards.size||new Set(files.map(x=>x.year)).size!==files.length||files.some(x=>!sameRef(current.shards.get(x.year)?.ref??null,x)))
+      throw new CloudEditCancelledError('取得中にOneDrive保管庫が更新されました。最新データを取得してください。');
+    return {rules,assets};
+  }
+  private async verifyCurrentRead(current:CurrentRead,rules:FileRef|null,assets:FileRef|null,guard:()=>void,hasNoUse=false):Promise<void>{
+    const refs=await this.readClosingMetadata(current,guard,hasNoUse?assets:undefined);guard();
+    if(!sameRef(rules,refs.rules)||!sameRef(assets,refs.assets))
       throw new CloudEditCancelledError('取得中にOneDrive保管庫が更新されました。最新データを取得してください。');
   }
   private async setCurrent(key:CryptoKey,salt:string,prefetched?:{text:string;id:string;etag:string},guard=this.lockGuard()):Promise<void> {
@@ -2126,9 +2136,10 @@ export class LiveVault {
     const replacementIds=new Set<string>();
     // Proof is local to this save and its existing operation lease; never cache across operations.
     const uploadedOriginals=new Set<string>();
-    let preparedCount=0;
+    const prepared:Array<{item:BatchItem;id:string;prior:CloudRecord|undefined;previousBucket:YearBucket|null;year:YearBucket}>=[];
+    const uploads=new Map<Uint8Array,BatchItem>();
     for(const item of items) {
-      guard();progress("原本の暗号化・送信と明細準備",preparedCount,items.length);
+      guard();
       let id=item.id??this.draftIds.get(item.statement);
       if(!id){id=crypto.randomUUID();this.draftIds.set(item.statement,id);}
       ids.push(id);
@@ -2140,32 +2151,56 @@ export class LiveVault {
       if(prior&&(item.replace||item.source||prior.statement.sourceKind!==item.statement.sourceKind||prior.statement.confirmation!==item.statement.confirmation))replacementIds.add(id);
       const previousBucket=this.findBucket(id);
       const year=statementBucket(item.statement.billingMonth);
+      if(item.statement.zeroUsage!==undefined&&(!isZeroUsage(item.statement)||importErrors(item.statement,!!item.source||!!prior?.originalId).length))throw new Error('利用なし明細の形式が不正です。');
+      if(item.statement.sourceKind==='pdf'&&item.source){
+        if(item.source.mime!=='application/pdf')throw new Error('PDF原本のファイル形式が不正です。');
+        if(!uploads.has(item.source.bytes))uploads.set(item.source.bytes,item);
+      }else if(item.statement.sourceKind==='pdf'&&!prior?.originalId)throw new Error('PDF原本がないため保存できません。');
+      prepared.push({item,id,prior,previousBucket,year});
+    }
+    const originalJobs=[...uploads.values()];
+    const preparedOriginals=new Map<Uint8Array,{id:string;month:string|null;sha256:string;encrypted:string}>();
+    let nextOriginal=0,completedOriginals=0,failed=false,firstFailure:unknown;
+    // Large originals retain the sequential path to avoid doubling peak memory.
+    const workers=originalJobs.every(item=>item.source!.bytes.byteLength<=8*1024*1024)?2:1;
+    progress("原本の暗号化・送信と明細準備",0,items.length);
+    const uploadWorker=async()=>{
+      while(!failed&&nextOriginal<originalJobs.length){
+        const item=originalJobs[nextOriginal++]!,source=item.source!;
+        try{
+          guard();
+          // Each byte-array identity is processed once, including shared drafts.
+          let draft=this.pdfDrafts.get(source.bytes);
+          if(!draft){
+            const bytes=new Uint8Array(source.bytes);
+            draft={id:crypto.randomUUID(),month:item.statement.billingMonth,sha256:await originalDigest(bytes),encrypted:await encryptOriginal(bytes,key)};
+            guard();this.pdfDrafts.set(source.bytes,draft);
+          }
+          guard();
+          try{
+            const receipt=await this.client.uploadDatedOriginal(draft.id,draft.encrypted,draft.month);guard();
+            if(lease&&this.activeMutation===lease&&receipt?.id&&receipt.etag)
+              uploadedOriginals.add(`${draft.month??'undated'}:${draft.id}:${draft.sha256}`);
+          }catch(error){
+            if(!isConflict(error))throw error;
+            const existing=await this.client.downloadDatedOriginal(draft.id,draft.month);guard();
+            if(existing!==draft.encrypted)throw new Error('PDF原本の識別子が既存ファイルと衝突しました。');
+          }
+          preparedOriginals.set(source.bytes,draft);
+          progress("原本の暗号化・送信と明細準備",++completedOriginals,items.length);
+        }catch(error){if(!failed){failed=true;firstFailure=error;}}
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(workers,originalJobs.length)},()=>uploadWorker()));
+    if(failed)throw firstFailure;
+    guard();
+    for(const {item,id,prior,previousBucket,year} of prepared){
       let originalId=prior?.originalId;
       let originalSha256=prior?.originalSha256;
       let originalMonth=prior?.originalMonth??prior?.statement.billingMonth??null;
-      if(item.statement.zeroUsage!==undefined&&(!isZeroUsage(item.statement)||importErrors(item.statement,!!item.source||!!originalId).length))throw new Error('利用なし明細の形式が不正です。');
-      if(item.statement.sourceKind==='pdf'&&item.source) {
-        if(item.source.mime!=='application/pdf')throw new Error('PDF原本のファイル形式が不正です。');
-        // Deterministic across retries for a draft; never overwrite an existing encrypted PDF.
-        let draft=this.pdfDrafts.get(item.source.bytes);
-        if(!draft){
-          const bytes=new Uint8Array(item.source.bytes);
-          draft={id:crypto.randomUUID(),month:item.statement.billingMonth,sha256:await originalDigest(bytes),encrypted:await encryptOriginal(bytes,key)};
-          guard();this.pdfDrafts.set(item.source.bytes,draft);
-        }
+      if(item.statement.sourceKind==='pdf'&&item.source){
+        const draft=preparedOriginals.get(item.source.bytes)!;
         originalId=draft.id;originalMonth=draft.month;originalSha256=draft.sha256;
-        guard();
-        try{
-          const receipt=await this.client.uploadDatedOriginal(originalId,draft.encrypted,originalMonth);guard();
-          if(lease&&this.activeMutation===lease&&receipt?.id&&receipt.etag)
-            uploadedOriginals.add(`${originalMonth??'undated'}:${originalId}:${originalSha256??''}`);
-        }
-        catch(error){
-          if(!isConflict(error))throw error;
-          // Retrying the same upload is safe only when the immutable ciphertext matches.
-          const existing=await this.client.downloadDatedOriginal(originalId,originalMonth);
-          if(existing!==draft.encrypted)throw new Error('PDF原本の識別子が既存ファイルと衝突しました。');
-        }
       }
       guard();
       if(item.statement.sourceKind==='pdf'&&!originalId)throw new Error('PDF原本がないため保存できません。');
@@ -2178,8 +2213,8 @@ export class LiveVault {
       if(previousBucket&&previousBucket!==year){
         const ids=moves.get(previousBucket)??new Set<string>();ids.add(id);moves.set(previousBucket,ids);
       }
-      preparedCount++;progress("原本の暗号化・送信と明細準備",preparedCount,items.length);
     }
+    progress("原本の暗号化・送信と明細準備",items.length,items.length);
     // Multi-year writes are not atomic. Distinguish an uncertain result from a rejected edit.
     this.mutationWarning=null;
     let committedYears=0;
@@ -2188,9 +2223,10 @@ export class LiveVault {
     const writerV4Before=this.activeWriterV4;
     const reuseScope=lease&&scope&&!moves.size&&!approved?.size&&[...changes.keys()].every(year=>this.index.years.includes(year)&&scope.shards.has(year))?scope:undefined;
     const syncInCommit=(generation==='finance-cloud-index-envelope-v3'||generation==='finance-cloud-index-envelope-v4')&&!lease&&!deferRefresh&&changes.size===1&&!moves.size&&[...changes.keys()].every(year=>this.index.years.includes(year));
+    let batchAssetHint:AssetRead|undefined;
     try {
       // First put records into their destinations; only afterwards tombstone old-year copies.
-      for(const [year,updated] of changes){guard();progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);await this.commitYear(year,updated,new Set(ids),lease,replacementIds,uploadedOriginals,false,approved?.get(year),syncInCommit?'save':false);committedYears++;progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);}
+      for(const [year,updated] of changes){guard();progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);const verifiedAssets=await this.commitYear(year,updated,new Set(ids),lease,replacementIds,uploadedOriginals,false,approved?.get(year),syncInCommit?'save':false);if(verifiedAssets)batchAssetHint=verifiedAssets;committedYears++;progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);}
       for(const [year,ids] of moves) {
         guard();progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);
         await this.removeMovedRecords(year,ids,lease);committedYears++;
@@ -2212,7 +2248,7 @@ export class LiveVault {
     try{
       const hint=reuseScope&&writerV4Before===this.activeWriterV4?reuseScope:undefined;
       if(hint)for(const year of changes.keys())hint.shards.set(year,this.shards.get(year)!);
-      await this.refresh(lease,false,hint);
+      await this.refresh(lease,false,hint,hint&&!this.hasUnconfirmedSettings?batchAssetHint:undefined);
     }
     catch{checkCommitted();this.mutationWarning=[this.mutationWarning,'OneDriveへの保存は確認できましたが、最後の最新データ取得に失敗しました。通信回復後に取得してください。'].filter(Boolean).join(' ');}
     checkCommitted();
@@ -2401,7 +2437,7 @@ export class LiveVault {
     throw new Error('OneDrive索引の同時更新が続いています。再試行してください。');
     },lease);
   }
-  private async commitYear(year:YearBucket,changed:CloudDocument,protectedIds:ReadonlySet<string>=new Set(),lease?:symbol,replacementIds:ReadonlySet<string>=new Set(),uploadedOriginals:ReadonlySet<string>=new Set(),strictBaseline=false,approved?:YearApproval,syncInCommit:false|'save'|'delete'=false):Promise<void> {
+  private async commitYear(year:YearBucket,changed:CloudDocument,protectedIds:ReadonlySet<string>=new Set(),lease?:symbol,replacementIds:ReadonlySet<string>=new Set(),uploadedOriginals:ReadonlySet<string>=new Set(),strictBaseline=false,approved?:YearApproval,syncInCommit:false|'save'|'delete'=false):Promise<AssetRead|undefined> {
     return measureFinancePhase('vault.year-commit',async()=>{
     if(!this.key)throw new Error('保管庫はロックされています。');
     const base=clone(this.shards.get(year)?.document??emptyDocument()),baselineRef=this.shards.get(year)?.ref??null,key=this.key,guard=this.approvalGuard();
@@ -2458,7 +2494,7 @@ export class LiveVault {
       const encrypted=await encryptDocument(merged,key,this.salt);
       guard();
       try {
-        await this.withMutation(guard,async(activeLease,index)=>{
+        return await this.withMutation(guard,async(activeLease,index)=>{
         const scope=!lease?await this.verifyYearEditScope(changedIds,guard,new Set(),new Map([...changedIds].map(id=>[id,year])),index):undefined;
         if(scope&&!sameRef(scope.shards.get(year)?.ref??null,remote))throw new GraphError(412,'preconditionFailed');
         if(scope)this.assertManualPaymentConflicts(merged.records.filter(r=>protectedIds.has(r.id)).map(r=>({id:r.id,statement:r.statement})),[...scope.shards.values()].flatMap(s=>s.document.records));
@@ -2521,7 +2557,8 @@ export class LiveVault {
           try{await this.refresh(activeLease,false,hint,assetHint);}
           catch(error){try{guard();}catch{throw new CloudWriteUncertainError('保存中に保管庫が変更されました。最新データを確認してください。',error);}this.mutationWarning=[this.mutationWarning,syncInCommit==='delete'?'明細の削除は確認できましたが、最新データ取得に失敗しました。通信回復後に取得してください。':'OneDriveへの保存は確認できましたが、最後の最新データ取得に失敗しました。通信回復後に取得してください。'].filter(Boolean).join(' ');}
         }
-        },lease);return;
+        return assetHint;
+        },lease);
       }catch(error) {if(isConflict(error))continue;throw error;}
     }
     throw new Error(`${year}年の同時更新が続いています。未保存データを保持して再試行してください。`);
@@ -2563,13 +2600,31 @@ export class LiveVault {
       }
     };
     await verifyRemoteLock();guard();
-    const [current,rules,assets]=await measureFinancePhase('vault.refresh',()=>Promise.all([
-      measureFinancePhase('vault.years',()=>hint?Promise.resolve(hint):this.readCurrent(refreshKey,refreshSalt,undefined,guard)),
-      measureFinancePhase('vault.rules',()=>this.readMerchantRules(refreshKey,refreshSalt,true,this.settingsDraftRecovery?.domain==='rules'&&this.settingsDraftRecovery.beforeRef===null)),
-      measureFinancePhase('vault.assets',()=>assetHint?Promise.resolve(assetHint):this.readAssets(refreshKey,refreshSalt,true)),
-    ]));
+    const targeted=hint&&lease&&!this.hasUnconfirmedSettings&&typeof this.client.readFinanceMetadata==='function';
+    const [current,rules,assets]=await measureFinancePhase('vault.refresh',async()=>{
+      if(targeted){
+        // The verified annual snapshot and settings are usable only in this
+        // same write lease. The closing metadata fence still covers every file.
+        const cachedRules={document:this.rulesDocument,ref:this.rulesRef};
+        const cachedAssets=assetHint??{document:this.assetsDocument,ref:this.assetsRef};
+        const refs=await this.readClosingMetadata(hint,guard,assetHint?.ref);guard();
+        const rulesChanged=!sameRef(cachedRules.ref,refs.rules),assetsChanged=!sameRef(cachedAssets.ref,refs.assets);
+        const [rules,assets]=await Promise.all([
+          measureFinancePhase('vault.rules',()=>rulesChanged?this.readMerchantRules(refreshKey,refreshSalt,true):Promise.resolve(cachedRules)),
+          measureFinancePhase('vault.assets',()=>assetsChanged?this.readAssets(refreshKey,refreshSalt,true):Promise.resolve(cachedAssets)),
+        ]);guard();
+        // A changed settings document needs the ordinary second metadata fence.
+        if(rulesChanged||assetsChanged)await this.verifyCurrentRead(hint,rules.ref,assets.ref,guard,!!assets.document.cardNoUseMonths?.length);
+        return [hint,rules,assets] as const;
+      }
+      return Promise.all([
+        measureFinancePhase('vault.years',()=>hint?Promise.resolve(hint):this.readCurrent(refreshKey,refreshSalt,undefined,guard)),
+        measureFinancePhase('vault.rules',()=>this.readMerchantRules(refreshKey,refreshSalt,true,this.settingsDraftRecovery?.domain==='rules'&&this.settingsDraftRecovery.beforeRef===null)),
+        measureFinancePhase('vault.assets',()=>assetHint?Promise.resolve(assetHint):this.readAssets(refreshKey,refreshSalt,true)),
+      ]);
+    });
     await verifyRemoteLock();guard();
-    await this.verifyCurrentRead(current,rules.ref,assets.ref,guard,!!assets.document.cardNoUseMonths?.length);guard();
+    if(!targeted)await this.verifyCurrentRead(current,rules.ref,assets.ref,guard,!!assets.document.cardNoUseMonths?.length);guard();
     await verifyRemoteLock();guard();
     // A lock or changed key during a network operation invalidates the result.
     if(this.key!==refreshKey||this.salt!==refreshSalt||this.dataSetId!==refreshGeneration||this.lockRevision!==refreshRevision||this.rotating)

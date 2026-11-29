@@ -4554,6 +4554,10 @@ input::placeholder,textarea::placeholder{color:var(--finance-placeholder)!import
 #summary-view > .monthly-heading.finance-page-heading{display:block!important;align-items:initial!important;justify-content:initial!important;margin-bottom:12px}
 #summary-view > .monthly-controls.finance-period-nav{display:flex;justify-content:flex-start;align-items:center;flex-wrap:wrap;width:fit-content;max-width:100%;margin:0 0 20px}
 #summary-view > .monthly-controls #monthly-report-open{width:auto;flex:0 0 auto}
+/* Use the lightweight text action inside the otherwise outlined period navigator. */
+#summary-view > .monthly-controls > #monthly-copy{border:0;background:transparent;box-shadow:none;color:var(--ink);font-size:11px;white-space:nowrap}
+#summary-view > .monthly-controls > #monthly-copy:not(:disabled):hover{background:rgba(0,0,0,.06);text-decoration:none}
+[data-theme="dark"] #summary-view > .monthly-controls > #monthly-copy:not(:disabled):hover{background:rgba(255,255,255,.09)}
 .fixed-cost-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .fixed-cost-metric{display:grid;gap:6px;min-width:0;padding:16px;border:1px solid var(--line,#dde2e8);border-radius:12px;background:var(--panel,#fff)}
 .fixed-cost-metric span{font-size:12px;color:var(--muted,#687387)}

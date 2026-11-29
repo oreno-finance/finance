@@ -1,3 +1,5 @@
+import { monthlyCopyText } from '../summary/monthly-copy.js';
+import { showActivity } from './activity-feedback.js';
 import { incomeMetricBreakdown } from './income-breakdown.js';
 import { CardNoUseRefreshRequired } from '../cloud/live-vault.js';
 import { observeChartWidth } from './chart-layout.js';
@@ -251,6 +253,27 @@ export function initMonthlySummary(deps) {
     const go = (next) => { if (!monthInRange(next, options()))
         throw new Error('年月が不正です。'); period = next; syncPeriod(); render(); };
     const syncPeriod = bindMonthNavigator($('monthly-period-controls'), { picker, previous: $('monthly-prev'), next: $('monthly-next'), current: $('monthly-today') }, () => period, go, options);
+    const copyButton = document.getElementById('monthly-copy') ?? document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.id = 'monthly-copy';
+    copyButton.className = 'text-button';
+    copyButton.textContent = '支出明細をコピー';
+    copyButton.disabled = true;
+    $('monthly-period-controls').append(copyButton);
+    copyButton.onclick = async () => {
+        try {
+            const source = deps.source();
+            if (!source)
+                return;
+            // Capture the selected month and the current saved snapshot synchronously,
+            // while the clipboard still has the user's explicit gesture.
+            await navigator.clipboard.writeText(monthlyCopyText(period, source));
+            showActivity('支出明細をコピーしました。', 'good');
+        }
+        catch {
+            showActivity('支出明細をコピーできませんでした。もう一度お試しください。', 'bad');
+        }
+    };
     function metric(grid, title, value, detail, tone = '') {
         const box = element('section', `monthly-metric ${tone}`);
         box.append(element('span', 'monthly-metric-label', title), element('strong', `monthly-metric-value ${financialStatusClass(value)}`, value));
@@ -273,6 +296,7 @@ export function initMonthlySummary(deps) {
         syncPeriod();
         label.textContent = periodDisplay(period);
         main.replaceChildren();
+        copyButton.disabled = true;
         const source = deps.source();
         if (source === null) {
             main.append(element('div', 'panel monthly-lock', '月別サマリーを見るにはOneDrive保管庫のロック解除が必要です。'));
@@ -288,6 +312,7 @@ export function initMonthlySummary(deps) {
             main.append(element('div', 'panel monthly-lock', `集計できませんでした：${err instanceof Error ? err.message : 'データエラー'}`));
             return;
         }
+        copyButton.disabled = false;
         const grid = element('div', 'monthly-metrics');
         main.append(grid);
         const cashflow = monthlyCashflow(report);
@@ -624,5 +649,5 @@ export function initMonthlySummary(deps) {
             main.append(qualityBox);
     }
     return { render, isBusy: () => cardCheckBusy || confirmationPending(confirmationOwner), setPeriod: (next) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))
-            throw new Error("年月が不正です。"); go(next); }, reset: () => { stopBankChartResize(); stopBankChartResize = () => { }; epoch++; cancelConfirmation(confirmationOwner); cardCheckError = null; cardCheckErrorPeriod = null; cardCheckRefresh = false; period = localPeriod(); syncPeriod(); main.replaceChildren(); label.textContent = periodDisplay(period); } };
+            throw new Error("年月が不正です。"); go(next); }, reset: () => { copyButton.disabled = true; stopBankChartResize(); stopBankChartResize = () => { }; epoch++; cancelConfirmation(confirmationOwner); cardCheckError = null; cardCheckErrorPeriod = null; cardCheckRefresh = false; period = localPeriod(); syncPeriod(); main.replaceChildren(); label.textContent = periodDisplay(period); } };
 }

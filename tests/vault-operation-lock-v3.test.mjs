@@ -63,3 +63,30 @@ test('Phase 6E: ロックの解除は作成時のIDとETagに限定し412を成�
  const shared=state(),a=driver(shared),b=driver(shared),release=await a.acquireVaultMutation(valid);shared.mode='replaced';
  await assert.rejects(release(),/412/);assert.ok(shared.marker);await assert.rejects(b.acquireVaultMutation(valid),VaultOperationBusyError);
 });
+
+test('parallel named uploads reconcile only their own uncertain result and preserve the other fence',async()=>{
+ for(const allRecovered of [false,true]){
+  const shared=state();const idA='12345678-1234-1234-1234-123456789abc',idB='87654321-4321-4321-4321-cba987654321';
+  let puts=0,ready;const both=new Promise(r=>{ready=r;});
+  const api=new OneDriveTestClient('synthetic-token',async(url,init)=>{
+   if(url.endsWith('/children')&&init.method==='POST'){
+    shared.marker={id:'marker',name,eTag:'"1"',folder:{}};return Response.json(shared.marker,{status:201});
+   }
+   if(init.method==='DELETE'){assert.equal(init.headers['If-Match'],'"1"');shared.marker=null;return new Response(null,{status:204});}
+   if(url.endsWith('/createUploadSession'))return Response.json({uploadUrl:`https://upload.invalid/${url.includes(idA)?'a':'b'}`});
+   if(url.startsWith('https://upload.invalid/')){if(++puts===2)ready();await both;throw Error('lost upload response');}
+   throw Error('unexpected request');
+  });
+  api.folderPath=async()=> 'finance-root';
+  let bChecked;const bDone=new Promise(r=>{bChecked=r;});
+  api.readNamedFile=async(parts,file)=>{
+   if(file.includes(idB)){bChecked();return allRecovered?{id:'b',etag:'"2"',text:'cipher-b'}:null;}
+   await bDone;await new Promise(r=>setTimeout(r,0));return {id:'a',etag:'"2"',text:'cipher-a'};
+  };
+  const release=await api.acquireVaultMutation(valid);
+  const results=await Promise.allSettled([api.uploadDatedOriginal(idA,'cipher-a','2026-11'),api.uploadDatedOriginal(idB,'cipher-b','2026-11')]);
+  assert.equal(results[0].status,'fulfilled');assert.equal(results[1].status,allRecovered?'fulfilled':'rejected');assert.equal(puts,2);
+  if(allRecovered){await release();assert.equal(shared.marker,null);}
+  else{await assert.rejects(release(),/操作ロックを保持/);assert.ok(shared.marker);}
+ }
+});

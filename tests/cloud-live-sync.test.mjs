@@ -850,3 +850,69 @@ test('existing-year batch reuses locked index and scope but keeps closing fence'
  await a.saveBatch([{id:'a',statement:statement('2025-10','edit-a2')},{id:'b',statement:statement('2026-11','edit-b2')}]);
  assert.match(a.takeMutationWarning(),/保存は確認できましたが/);assert.equal(calls.fence,1);
 });
+
+const perfPdf=(id,month,bytes=new Uint8Array([37,80,68,70,Number(month.slice(-2))]))=>({id,statement:{...statement(month),sourceKind:'pdf',paymentDate:month+'-27'},source:{bytes,mime:'application/pdf'}});
+const perfDeferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
+
+test('PDF batch overlaps at most two independent uploads, then commits in order and reuses shared original',async()=>{
+ const [a,,mock,store]=drivers();await a.create(secret);
+ const items=[perfPdf('p1','2026-01'),perfPdf('p2','2026-02'),perfPdf('p3','2026-03')];
+ const shared=perfPdf('p4','2026-04',items[0].source.bytes);items.push(shared);
+ const firstTwo=perfDeferred(),release=perfDeferred();let active=0,max=0,started=0;
+ const upload=mock.uploadDatedOriginal.bind(mock);mock.uploadDatedOriginal=async(...args)=>{
+   const order=++started;max=Math.max(max,++active);if(started===2)firstTwo.resolve();
+   try{if(order<=2)await release.promise;await upload(...args);return {id:args[0],etag:'verified'};}finally{active--;}
+ };
+ const write=mock.writeYearVault.bind(mock);mock.writeYearVault=async(...args)=>{assert.equal(active,0);assert.equal(started,3);return write(...args);};
+ const saving=a.saveBatch(items);await firstTwo.promise;assert.equal(active,2);assert.equal(store.files.has('year:2026'),false);
+ release.resolve();assert.deepEqual(await saving,items.map(x=>x.id));assert.equal(max,2);assert.equal(store.originals.size,3);
+ for(const item of items)assert.deepEqual(await a.original(item.id),item.source.bytes);
+});
+
+test('failed parallel PDF upload stops dispatch and waits for the other upload before releasing the lock',async()=>{
+ const [a,b,mock,store]=drivers();await a.create(secret);await b.unlock(secret);
+ const both=perfDeferred(),fail=perfDeferred(),finish=perfDeferred(),failed=perfDeferred();let started=0;
+ const upload=mock.uploadDatedOriginal.bind(mock);mock.uploadDatedOriginal=async(...args)=>{
+   const i=++started;if(i===2)both.resolve();
+   if(i===1){await fail.promise;failed.resolve();throw Error('synthetic upload failure');}
+   await finish.promise;await upload(...args);return {id:args[0],etag:'verified'};
+ };
+ const items=[perfPdf('p1','2026-01'),perfPdf('p2','2026-02'),perfPdf('p3','2026-03')];
+ const saving=a.saveBatch(items);const rejected=assert.rejects(saving,/synthetic upload failure/);
+ await both.promise;fail.resolve();await failed.promise;await new Promise(r=>setTimeout(r,0));
+ assert.equal(started,2);assert.ok(a.activeMutation);assert.equal(store.files.has('year:2026'),false);
+ finish.resolve();await rejected;assert.equal(a.activeMutation,null);assert.equal(started,2);assert.equal(a.records().length,0);
+ mock.uploadDatedOriginal=upload;await a.saveBatch(items);assert.equal(store.originals.size,3);assert.equal(a.records().length,3);
+});
+
+test('cold unlock preserves all three lock observations and closing metadata fence',async()=>{
+ const [a,b,mock]=drivers();await a.create(secret);await a.saveBatch([{id:'saved',statement:statement()}]);
+ const events=[];const list=mock.listYearFiles.bind(mock);
+ mock.listYearFiles=async(fresh,download)=>{events.push(download?'cold-list':'closing-list');return list();};
+ mock.inspectVaultMutationLock=async()=>{events.push('lock');return {state:'absent',createdAt:null};};
+ await b.unlock(secret);assert.deepEqual(events,['lock','cold-list','lock','closing-list','lock']);
+ events.length=0;await b.refresh();assert.deepEqual(events,['lock','closing-list','lock','closing-list','lock']);
+ let probes=0;mock.inspectVaultMutationLock=async()=>({state:++probes===2?'present':'absent',createdAt:null});
+ await assert.rejects(b.refresh(),/保存ロック/);assert.equal(b.records()[0].id,'saved');
+});
+
+test('existing-year PDF batch reuses the asset verification performed in its own write lease',async()=>{
+ const [a,,mock]=drivers();await a.create(secret);await a.saveBatch([perfPdf('initial','2026-01')]);
+ const calls={assets:0,rules:0,fence:0};mock.readAssetSettings=async()=>{calls.assets++;return null;};mock.readMerchantRules=async()=>{calls.rules++;return null;};
+ const index=mock.readFinanceIndex.bind(mock);
+ mock.readFinanceMetadata=async kind=>{if(kind==='assets')calls.fence++;return kind==='index'?index():null;};
+ await a.saveBatch([perfPdf('next','2026-02'),perfPdf('more','2026-03')]);
+ assert.deepEqual(calls,{assets:1,rules:0,fence:1});assert.equal(a.records().length,3);
+});
+
+test('targeted post-save sync reads changed rules and repeats the metadata fence, not unchanged asset bodies',async()=>{
+ const [a,,mock]=drivers();await a.create(secret);await a.saveBatch([perfPdf('initial','2026-01')]);
+ const {encryptRules}=await import('../dist/src/cloud/cloud-crypto.js');
+ const {emptyRules}=await import('../dist/src/cloud/merchant-rules.js');
+ const remote={...emptyRules(),rules:[{id:'external-rule',pattern:'SHOP',displayName:'REMOTE',mode:'exact',priority:100,enabled:true,cardId:null,categoryId:null}]};
+ const file={id:'rules-file',etag:'2',text:await encryptRules(remote,a.key,a.salt)};
+ const calls={assets:0,rules:0,fence:0};mock.readMerchantRules=async()=>{calls.rules++;return file;};mock.readAssetSettings=async()=>{calls.assets++;return null;};
+ const index=mock.readFinanceIndex.bind(mock);mock.readFinanceMetadata=async kind=>{if(kind==='index'){calls.fence++;return index();}return kind==='rules'?file:null;};
+ await a.saveBatch([perfPdf('next','2026-02'),perfPdf('more','2026-03')]);
+ assert.deepEqual(calls,{assets:1,rules:1,fence:2});assert.equal(a.merchantRules()[0].displayName,'REMOTE');assert.equal(a.takeMutationWarning(),null);
+});

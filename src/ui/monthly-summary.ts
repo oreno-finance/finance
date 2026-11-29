@@ -1,3 +1,5 @@
+import {monthlyCopyText} from '../summary/monthly-copy.js';
+import {showActivity} from './activity-feedback.js';
 import {incomeMetricBreakdown} from './income-breakdown.js';
 import {CardNoUseRefreshRequired} from '../cloud/live-vault.js';
 import {observeChartWidth} from './chart-layout.js';
@@ -207,6 +209,18 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
   const options=()=>({label:'集計年月',min:'1900-02',today:localPeriod()});
   const go=(next:string)=>{if(!monthInRange(next,options()))throw new Error('年月が不正です。');period=next;syncPeriod();render();};
   const syncPeriod=bindMonthNavigator($('monthly-period-controls'),{picker,previous:$('monthly-prev') as HTMLButtonElement,next:$('monthly-next') as HTMLButtonElement,current:$('monthly-today') as HTMLButtonElement},()=>period,go,options);
+  const copyButton=(document.getElementById('monthly-copy') as HTMLButtonElement|null)??document.createElement('button');
+  copyButton.type='button';copyButton.id='monthly-copy';copyButton.className='text-button';copyButton.textContent='支出明細をコピー';copyButton.disabled=true;
+  $('monthly-period-controls').append(copyButton);
+  copyButton.onclick=async()=>{
+    try{
+      const source=deps.source();if(!source)return;
+      // Capture the selected month and the current saved snapshot synchronously,
+      // while the clipboard still has the user's explicit gesture.
+      await navigator.clipboard.writeText(monthlyCopyText(period,source));
+      showActivity('支出明細をコピーしました。','good');
+    }catch{showActivity('支出明細をコピーできませんでした。もう一度お試しください。','bad');}
+  };
   function metric(grid:HTMLElement,title:string,value:string,detail:string,tone=''):HTMLElement{
     const box=element('section',`monthly-metric ${tone}`);
     box.append(element('span','monthly-metric-label',title),element('strong',`monthly-metric-value ${financialStatusClass(value)}`,value));if(detail)box.append(element('small','monthly-muted',detail));grid.append(box);return box;
@@ -221,13 +235,14 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     stopBankChartResize();stopBankChartResize=()=>{};
     syncPeriod();
     label.textContent=periodDisplay(period);
-    main.replaceChildren();
+    main.replaceChildren();copyButton.disabled=true;
     const source=deps.source();
     if(source===null){main.append(element('div','panel monthly-lock','月別サマリーを見るにはOneDrive保管庫のロック解除が必要です。'));return;}
     let report:MonthlyReport,prev:MonthlyReport,prepared:PreparedMonthlyReports;
     try{prepared=prepareMonthlyReports(source.records);
       report=monthlyReport(period,source,prepared);prev=monthlyReport(changePeriod(period,-1),source,prepared);}
     catch(err){main.append(element('div','panel monthly-lock',`集計できませんでした：${err instanceof Error?err.message:'データエラー'}`));return;}
+    copyButton.disabled=false;
     const grid=element('div','monthly-metrics');main.append(grid);
     const cashflow=monthlyCashflow(report);
     const incomeMetric=metric(grid,'収入',yen(report.income),
@@ -429,5 +444,5 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     }
     if(qualityBox&&!report.issues.length&&!report.provisional.length&&!report.unknownConfirmationCount&&!report.recurringCardOverlap)main.append(qualityBox);
   }
-  return {render,isBusy:()=>cardCheckBusy||confirmationPending(confirmationOwner),setPeriod:(next:string)=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))throw new Error("年月が不正です。");go(next);},reset:()=>{stopBankChartResize();stopBankChartResize=()=>{};epoch++;cancelConfirmation(confirmationOwner);cardCheckError=null;cardCheckErrorPeriod=null;cardCheckRefresh=false;period=localPeriod();syncPeriod();main.replaceChildren();label.textContent=periodDisplay(period);}};
+  return {render,isBusy:()=>cardCheckBusy||confirmationPending(confirmationOwner),setPeriod:(next:string)=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))throw new Error("年月が不正です。");go(next);},reset:()=>{copyButton.disabled=true;stopBankChartResize();stopBankChartResize=()=>{};epoch++;cancelConfirmation(confirmationOwner);cardCheckError=null;cardCheckErrorPeriod=null;cardCheckRefresh=false;period=localPeriod();syncPeriod();main.replaceChildren();label.textContent=periodDisplay(period);}};
 }
