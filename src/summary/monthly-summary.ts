@@ -5,7 +5,7 @@ import {recurringForCalculation,fixedCostsForCalculation} from '../fixed-costs/p
 /** Finance monthly report. Real debits follow paymentDate, never transaction usedOn.
  * A verified no-charge PDF has no debit; its explicit billing month is the evidence period.
  * This module is pure and has no persistence or bank-balance side effects. */
-import { getCard, isZeroUsage, statementPeriod, type ImportRow, type ParsedStatement } from '../models/types.js';
+import { CARDS, getCard, isZeroUsage, statementPeriod, type ImportRow, type ParsedStatement } from '../models/types.js';
 import type { CloudRecord } from '../cloud/merge.js';
 import { recordIssues, statementConflicts } from '../importers/batch-policy.js';
 import { displayMerchant, matchingRule, type CategoryDefinition, type MerchantRule } from '../cloud/merchant-rules.js';
@@ -16,7 +16,7 @@ import { payrollRole, payrollCoversRecurringSalary, recurringSalaryRole, reconci
 
 export interface SummaryIncome { id: string; employerId: string; job: PayrollJob|null; kind: string; date: string; amount: number }
 export interface SummaryIncomeEstimate { employerId: string; job: 'main'; kind: 'salary'; sourcePeriod: string; amount: number; method: 'previous-regular-net-excluding-nontaxable' | 'previous-regular-net-fallback' }
-export interface SummaryCard { id: string; cardId: string; name: string; billingMonth: string | null; paymentDate: string|null; amount: number; confirmation: ParsedStatement['confirmation'] }
+export interface SummaryCard { id: string; cardId: string; name: string; billingMonth: string | null; paymentDate: string|null; amount: number; confirmation: ParsedStatement['confirmation']; manualZero?:true }
 export interface SummaryCategory { id: string; name: string; color: string | null; amount: number; count: number }
 export interface SummaryMerchant { name: string; amount: number; count: number }
 export interface SummaryRecurring { id:string; entryId:string; name:string; date:string; kind:'expense'|'income'|'transfer'; amount:number; fromAccountId:AssetAccountId|null; toAccountId:AssetAccountId|null; categoryId:string|null; payrollOverlap:boolean; cardOverlap:boolean }
@@ -67,7 +67,7 @@ export function hasScheduledSalary(report:MonthlyReport):boolean {
   return report.recurringLines.some(line=>recurringSalaryRole(line)!==null);
 }
 export interface PayrollSnapshot { ready: boolean; loading?:boolean; syncedAt: number | null; entries: readonly PayrollIncomeEntry[] }
-export interface MonthlySource { fixedCostMigrations?:readonly string[]; records: readonly CloudRecord[]; rules: readonly MerchantRule[]; categories: readonly CategoryDefinition[]; assets: Pick<AssetsDocument,'nisaCardRule'|'recurring'> & Partial<Pick<AssetsDocument,'nisaCardRuleHistory'>> & Partial<Pick<AssetsDocument,'snapshots'|'payrollDepositAccount'|'payrollDepositAccountHistory'|'cardDebitAccounts'|'cardDebitAccountHistory'|'cardPreferences'|'cardRecurringDecisions'|'mizuhoTransferPlan'|'oneTime'|'fixedCosts'|'mizuhoFundingChecks'|'cardNoUseMonths'|'balanceWarningLimits'>>; payroll: PayrollSnapshot; /** Optional injected local month for deterministic tests. */ currentPeriod?:string; currentDay?:string }
+export interface MonthlySource { settingsUnconfirmed?:boolean; fixedCostMigrations?:readonly string[]; records: readonly CloudRecord[]; rules: readonly MerchantRule[]; categories: readonly CategoryDefinition[]; assets: Pick<AssetsDocument,'nisaCardRule'|'recurring'> & Partial<Pick<AssetsDocument,'nisaCardRuleHistory'>> & Partial<Pick<AssetsDocument,'snapshots'|'payrollDepositAccount'|'payrollDepositAccountHistory'|'cardDebitAccounts'|'cardDebitAccountHistory'|'cardPreferences'|'cardRecurringDecisions'|'mizuhoTransferPlan'|'oneTime'|'fixedCosts'|'mizuhoFundingChecks'|'cardNoUseMonths'|'balanceWarningLimits'>>; payroll: PayrollSnapshot; /** Optional injected local month for deterministic tests. */ currentPeriod?:string; currentDay?:string }
 const validPeriod = (value: string): boolean => /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(value);
 export function isValidPeriod(value:string): boolean {return validPeriod(value);}
 function validDay(value: string | null | undefined): value is string {
@@ -151,7 +151,7 @@ export function monthlyReport(period: string, source: MonthlySource, prepared?:P
     if(reason){issues.push({id:record.id,title:cardTitle(record,source),reason,month});if(month===period)excludedCount++;continue;}
     if(month!==period)continue;
     const amt=s.rows.reduce((acc,row)=>add(acc,row.amount),0);
-    const line:SummaryCard={id:record.id,cardId:s.cardId!,name:cardTitle(record,source),billingMonth:s.billingMonth,paymentDate:s.paymentDate,amount:amt,confirmation:s.confirmation};
+    const line:SummaryCard={id:record.id,cardId:s.cardId!,name:cardTitle(record,source),billingMonth:s.billingMonth,paymentDate:s.paymentDate,amount:amt,confirmation:s.confirmation,...(s.sourceKind==='manual'?{manualZero:true as const}:{})};
     if(s.confirmation==='provisional')provisional.push(line);
     if(!isZeroUsage(s))included++;
     sum=add(sum,amt);cardLines.push(line);
@@ -298,7 +298,8 @@ export function monthlyReport(period: string, source: MonthlySource, prepared?:P
   const incomeBase=payrollIncome===null&&manualMain?0:payrollIncome;
   const income=incomeBase===null?null:add(add(incomeBase,recurringIncome),oneTimeIncome);
   const cardNoUseConfirmed=cardLines.length===0&&source.assets.cardNoUseMonths?.includes(period)===true&&excludedCount===0;
-  const cardOutflow=included>0?sum:cardNoUseConfirmed?0:null;
+  const allCardsZero=excludedCount===0&&CARDS.every(card=>cardLines.some(line=>line.cardId===card.id&&line.amount===0&&line.paymentDate===null));
+  const cardOutflow=included>0?sum:cardNoUseConfirmed||allCardsZero?0:null;
   const livingOutflow=cardOutflow===null?null:add(cardOutflow,-nisa);
   // Unknown card spending is not zero. Only explicit no-use or a registered
   // statement supplies a card total; internal transfers remain neutral.

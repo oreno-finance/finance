@@ -1,4 +1,5 @@
 import { statementMonthKey } from '../importers/import-policy.js';
+import {duplicateMonths} from '../importers/batch-policy.js';
 import {isZeroUsage, type ParsedStatement } from '../models/types.js';
 
 export interface CloudRecord {
@@ -136,14 +137,14 @@ export function validateCloudDocument(raw:unknown):CloudDocument {
   for (const rec of d.records) {
     if(!object(rec)||!identity(rec.id)||seen.has(rec.id)||!object(rec.statement)||!Array.isArray(rec.statement.rows)||rec.statement.rows.length>10000)throw new Error('クラウド明細に不正なレコードがあります。');
     const s=rec.statement;
-    if(!['rakuten','jcb','view','smbc','goldpoint','unknown'].includes(s.provider)||!nullableText(s.cardId,256)||!['pdf','paste','csv'].includes(s.sourceKind)||!text(s.sourceName)||!nullableText(s.billingMonth,32)||!nullableText(s.paymentDate,32)||!(s.statedTotal===null||Number.isSafeInteger(s.statedTotal))||!['confirmed','provisional','unknown'].includes(s.confirmation)||!Array.isArray(s.warnings)||s.warnings.length>10000||s.warnings.some(w=>!text(w)))throw new Error('クラウド明細の属性が不正です。');
+    if(!['rakuten','jcb','view','smbc','goldpoint','unknown'].includes(s.provider)||!nullableText(s.cardId,256)||!['pdf','paste','csv','manual'].includes(s.sourceKind)||!text(s.sourceName)||!nullableText(s.billingMonth,32)||!nullableText(s.paymentDate,32)||!(s.statedTotal===null||Number.isSafeInteger(s.statedTotal))||!['confirmed','provisional','unknown'].includes(s.confirmation)||!Array.isArray(s.warnings)||s.warnings.length>10000||s.warnings.some(w=>!text(w)))throw new Error('クラウド明細の属性が不正です。');
     for(const row of s.rows){
       if(!object(row)||!text(row.id,1024)||!text(row.usedOn,32)||!text(row.merchant)||!Number.isSafeInteger(row.amount)||row.merchantOverride!==undefined&&!text(row.merchantOverride)||row.description!==undefined&&!text(row.description)||row.sourceLine!==undefined&&(!Number.isSafeInteger(row.sourceLine)||row.sourceLine<0))throw new Error('クラウド取引行の構造が不正です。');
     }
     if(rec.originalId!==undefined&&rec.originalId!==null&&(!identity(rec.originalId)||!(/^[a-zA-Z0-9_-]+$/.test(rec.originalId))))throw new Error('PDF原本参照が不正です。');
     if(rec.originalSha256!==undefined&&(!rec.originalId||typeof rec.originalSha256!=='string'||! /^[a-f0-9]{64}$/.test(rec.originalSha256)))throw new Error('PDF原本の検証情報が不正です。');
     if(rec.originalMonth!==undefined&&rec.originalMonth!==null&&(!text(rec.originalMonth,32)))throw new Error('PDF原本保存月が不正です。');
-    if(s.zeroUsage!==undefined&&(!isZeroUsage(s)||!rec.originalId))throw new Error('利用なし明細の形式が不正です。');
+    if((s.zeroUsage!==undefined||s.sourceKind==='manual')&&(!isZeroUsage(s)||(s.sourceKind==='manual'?!!rec.originalId||!!rec.originalMonth||!!rec.originalSha256:!rec.originalId)))throw new Error('利用なし明細の形式が不正です。');
     seen.add(rec.id);
   }
   const deleted=new Set<string>();
@@ -162,13 +163,7 @@ export function detectDocumentEditCollisions(base:CloudDocument,local:CloudDocum
 /** Guard at the final merged OneDrive document, not just the import screen.
  * An independently added record in another browser tab must not double-count a bill. */
 export function duplicateStatementMonths(records:readonly CloudRecord[],protectedIds:ReadonlySet<string>):string[] {
-  const target=new Set(records.filter(r=>protectedIds.has(r.id)).map(r=>statementMonthKey(r.statement)).filter(key=>key!==null));
-  if(!target.size)return [];
-  const seen=new Set<string>(),duplicates=new Set<string>();
-  for(const record of records){
-    const key=statementMonthKey(record.statement);
-    if(!key||!target.has(key))continue;
-    if(seen.has(key))duplicates.add(key);else seen.add(key);
-  }
-  return [...duplicates];
+  if(!protectedIds.size)return [];
+  const overlapping=duplicateMonths(records.map(r=>r.statement));
+  return [...new Set([...overlapping].filter(i=>protectedIds.has(records[i]!.id)).map(i=>statementMonthKey(records[i]!.statement)??'支払月'))];
 }

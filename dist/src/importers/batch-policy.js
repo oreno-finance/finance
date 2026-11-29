@@ -1,5 +1,5 @@
 import { statementMonthKey, planStatementImport, statementSignature } from './import-policy.js';
-import { CARDS, isZeroUsage } from '../models/types.js';
+import { CARDS, isZeroUsage, statementPeriod } from '../models/types.js';
 function realDate(value) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value))
         return false;
@@ -13,7 +13,7 @@ export function importErrors(statement, hasPdf) {
     if (!statement.billingMonth || !/^\d{4}-(0[1-9]|1[0-2])$/.test(statement.billingMonth))
         issues.push('請求月が不正です');
     const zero = isZeroUsage(statement);
-    if (statement.zeroUsage !== undefined && !zero)
+    if ((statement.zeroUsage !== undefined || statement.sourceKind === 'manual') && !zero)
         issues.push('利用なし明細の形式が不正です');
     if (!zero && (!statement.paymentDate || !realDate(statement.paymentDate)))
         issues.push('支払日が不明または不正です');
@@ -34,7 +34,7 @@ export function importErrors(statement, hasPdf) {
 /** Ambiguous PDF/paste card identity is a normal user choice, not an error.
  * CSV imports have issuer metadata and must never silently become a pending choice. */
 export function cardSelectionPending(statement) {
-    return statement.cardId === null && (statement.provider === 'rakuten' ||
+    return statement.sourceKind !== 'manual' && statement.cardId === null && (statement.provider === 'rakuten' ||
         (statement.provider === 'smbc' && statement.sourceKind !== 'csv'));
 }
 /** Only genuine validation problems belong in red error messaging.
@@ -47,8 +47,17 @@ export function importDisplayErrors(statement, hasPdf) {
 }
 export function duplicateMonths(statements) {
     const seen = new Map();
+    const paymentGroups = new Map();
+    const hasManual = statements.some(s => s.sourceKind === 'manual');
     const conflicts = new Set();
     for (const [index, statement] of statements.entries()) {
+        const period = hasManual ? (statementPeriod(statement) ?? statement.billingMonth) : null;
+        if (statement.cardId && period) {
+            const key = `${statement.cardId}|${period}`, group = paymentGroups.get(key) ?? { manual: false, indices: [] };
+            group.manual ||= statement.sourceKind === 'manual';
+            group.indices.push(index);
+            paymentGroups.set(key, group);
+        }
         const key = statementMonthKey(statement);
         if (!key)
             continue;
@@ -60,6 +69,10 @@ export function duplicateMonths(statements) {
             conflicts.add(index);
         }
     }
+    for (const group of paymentGroups.values())
+        if (group.manual && group.indices.length > 1)
+            for (const index of group.indices)
+                conflicts.add(index);
     return conflicts;
 }
 /** Only discard redundant drafts. Keep one usable original per card/month;
@@ -95,6 +108,9 @@ export function redundantImportDrafts(statements, isDraft, isEligible) {
  * duplicate are ineligible; no ordering is used to select a winner. */
 export function statementConflicts(records) {
     const ids = new Map(), months = new Map();
+    const valid = records.filter(r => !!r?.statement);
+    const overlap = valid.some(r => r.statement.sourceKind === 'manual') ? duplicateMonths(valid.map(r => r.statement)) : new Set();
+    const overlappingIds = new Set([...overlap].map(i => valid[i].id));
     for (const record of records) {
         if (!record?.statement)
             continue;
@@ -103,14 +119,15 @@ export function statementConflicts(records) {
         if (key)
             months.set(key, (months.get(key) ?? 0) + 1);
     }
-    return { ids: new Set([...ids].filter(([, n]) => n > 1).map(([id]) => id)), months: new Set([...months].filter(([, n]) => n > 1).map(([id]) => id)) };
+    return { overlappingIds, ids: new Set([...ids].filter(([, n]) => n > 1).map(([id]) => id)), months: new Set([...months].filter(([, n]) => n > 1).map(([id]) => id)) };
 }
 export function recordIssues(record, conflicts) {
     const s = record.statement, key = statementMonthKey(s);
     return [
         ...(conflicts.ids.has(record.id) ? ['保存済み明細IDが重複しています'] : []),
         ...('storageYear' in record ? ['年度間明細の保存位置に競合があります'] : []),
-        ...(key && conflicts.months.has(key) ? ['同じカード・請求月の明細が複数あります'] : []),
+        ...(key && conflicts.months.has(key) || conflicts.overlappingIds?.has(record.id) ? ['同じカード・請求月の明細が複数あります'] : []),
+        ...(s.sourceKind === 'manual' && (record.originalId || record.originalMonth || record.originalSha256) ? ['手動登録にPDF原本は指定できません'] : []),
         ...(record.originalMonth != null && !/^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(record.originalMonth) ? ['PDF原本保存月が不正です'] : []),
         ...importErrors(s, s.sourceKind !== 'pdf' || !!record.originalId),
     ];

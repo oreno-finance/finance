@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseStatementText} from '../dist/src/importers/statement-parser.js';
-import {importErrors,importDisplayErrors,duplicateMonths} from '../dist/src/importers/batch-policy.js';
-import {planStatementImport} from '../dist/src/importers/import-policy.js';
+import {importErrors,importDisplayErrors,duplicateMonths,confirmedRecords} from '../dist/src/importers/batch-policy.js';
+import {planStatementImport,statementMonthsConflict} from '../dist/src/importers/import-policy.js';
 import {monthlyReport,prepareMonthlyReports,monthlyCashflow} from '../dist/src/summary/monthly-summary.js';
 import {analyzePeriods} from '../dist/src/analysis/period-analytics.js';
 import {monthlyPointBenefits} from '../dist/src/summary/point-benefits.js';
@@ -12,8 +12,11 @@ import {mizuhoFundingStatusForMonth} from '../dist/src/home/mizuho-funding.js';
 import {estimatedCardFixedBills} from '../dist/src/cloud/card-fixed-estimates.js';
 import {emptyAssets} from '../dist/src/cloud/assets.js';
 import {LiveVault} from './helpers/coordinated-vault.mjs';
+import {validateCloudDocument,emptyDocument} from '../dist/src/cloud/merge.js';
+import {homeOverview} from '../dist/src/home/overview.js';
+import {reportSnapshot} from '../dist/src/reports/monthly-report.js';
 import {GraphError} from '../dist/src/cloud/onedrive-api.js';
-import {isZeroUsage} from '../dist/src/models/types.js';
+import {isZeroUsage,createManualZeroStatement,CARDS,statementPeriod} from '../dist/src/models/types.js';
 const month='2024-04';
 const header='利用日 利用店名 利用者 支払方法 利用金額 手数料/利息 支払総額 当月請求額 翌月繰越残高';
 const intro=`ご利用代金請求明細書\n楽天カード株式会社\n2024年04月ご請求金額 ご利用カード`;
@@ -75,4 +78,47 @@ test('暗号化保存・別端末・同月別カード・削除でも全カー�
  const state=new Map(),a=new LiveVault(new Graph(state)),b=new LiveVault(new Graph(state)),phrase='synthetic vault test phrase';await a.create(phrase);await b.unlock(phrase);await a.setCardNoUseMonth(month,true);
  const bytes=Uint8Array.from([37,80,68,70,1,2,3]);const item=(id,cardId)=>({id,statement:zero(cardId),source:{bytes:bytes.slice(),mime:'application/pdf'}});
  await a.saveBatch([item('a','rakuten-etc')]);assert.deepEqual(a.assetSettings().cardNoUseMonths,[]);await assert.rejects(b.setCardNoUseMonth(month,true),/明細がある月/);await b.refresh();await b.saveBatch([item('b','rakuten-mizuho')]);await assert.rejects(a.saveBatch([item('duplicate','rakuten-etc')]),/重複/);await a.refresh();assert.equal(a.records().length,2);assert.ok(a.records().every(r=>isZeroUsage(r.statement)));assert.deepEqual(await a.original('a'),bytes);assert.ok(!state.get('year:2024').text.includes('zeroUsage'));await a.delete('a');await a.delete('b');const c=new LiveVault(new Graph(state));await c.unlock(phrase);assert.equal(c.records().length,0);assert.deepEqual(c.assetSettings().cardNoUseMonths,[]);
+});
+
+const manual=(card='amazon',period=month)=>({id:'manual-'+card+'-'+period,statement:createManualZeroStatement(card,period)});
+const amazonBill=(payment=month,billing=payment)=>({id:'actual-amazon-'+billing,statement:{...paid(payment,'amazon').statement,billingMonth:billing}});
+test('手動0円：全カードに対応し、引落日・取引・PDFを捏造しない',()=>{
+ for(const card of CARDS){const r=manual(card.id),s=r.statement;assert.equal(s.provider,card.provider);assert.equal(s.sourceKind,'manual');assert.equal(s.confirmation,'confirmed');assert.equal(s.paymentDate,null);assert.equal(s.statedTotal,0);assert.deepEqual(s.rows,[]);assert.equal(statementPeriod(s),month);assert.deepEqual(importErrors(s,false),[]);assert.doesNotThrow(()=>validateCloudDocument({...emptyDocument(),records:[r]}));}
+ assert.throws(()=>createManualZeroStatement('invalid',month));assert.throws(()=>createManualZeroStatement('amazon','2024-13'));assert.throws(()=>createManualZeroStatement('amazon','2024-05','2024-04'));
+ const r=manual(),s=r.statement;
+ for(const patch of [{zeroUsage:undefined},{confirmation:'provisional'},{provider:'jcb'},{paymentDate:month+'-01'},{statedTotal:5},{rows:[{id:'dummy',usedOn:month+'-01',merchant:'STORE',amount:0}]}]){
+  assert.ok(importErrors({...s,...patch},false).length);assert.throws(()=>validateCloudDocument({...emptyDocument(),records:[{...r,statement:{...s,...patch}}]}));
+ }
+ assert.throws(()=>validateCloudDocument({...emptyDocument(),records:[{...r,originalId:'synthetic'}]}));
+});
+test('手動0円：同じ支払月のみ競合し、実明細を手動0円で上書きしない',()=>{
+ const m=manual('amazon','2025-01').statement,a=amazonBill('2025-01','2024-12').statement,b=amazonBill('2025-02','2025-01').statement;
+ assert.equal(statementMonthsConflict(m,a),true);assert.equal(statementMonthsConflict(m,b),false);
+ assert.equal(planStatementImport([a],m).kind,'blocked');assert.equal(planStatementImport([m],a).kind,'revision');assert.equal(planStatementImport([m],m).kind,'duplicate');assert.equal(planStatementImport([m],b).kind,'add');assert.equal(planStatementImport([m],{...a,confirmation:'provisional'}).kind,'blocked');
+ assert.deepEqual([...duplicateMonths([m,a,b])].sort(),[0,1]);assert.equal(confirmedRecords([{id:'m',statement:m},{id:'a',statement:a},{id:'b',statement:b}]).length,1);
+ const manualRakuten=manual('rakuten-etc').statement;assert.equal(planStatementImport([manualRakuten],zero()).kind,'revision');assert.equal(planStatementImport([zero()],manualRakuten).kind,'blocked');
+});
+test('手動0円：暗号化保存、年またぎの別端末競合、同じIDで実明細へ差し替え、削除',async()=>{
+ const state=new Map(),a=new LiveVault(new Graph(state)),b=new LiveVault(new Graph(state)),phrase='synthetic vault test phrase';await a.create(phrase);await b.unlock(phrase);
+ const m=manual('amazon','2025-01'),actual=amazonBill('2025-01','2024-12'),independent=amazonBill('2025-02','2025-01');
+ await a.saveBatch([m]);assert.equal(a.records()[0].originalId,undefined);assert.equal(state.originals.size,0);assert.ok(!state.get('year:2025').text.includes('manual'));
+ await assert.rejects(b.saveBatch([actual]),/支払月|重複/);await b.refresh();await b.saveBatch([independent]);await a.refresh();assert.equal(a.records().length,2);
+ await a.saveBatch([{id:m.id,statement:actual.statement,replace:true}]);const c=new LiveVault(new Graph(state));await c.unlock(phrase);assert.equal(c.records().length,2);assert.equal(c.records().find(r=>r.id===m.id).statement.sourceKind,'paste');
+ await assert.rejects(c.saveBatch([{id:m.id,statement:m.statement,replace:true}]),/請求なし|既存/);await assert.rejects(c.saveBatch([m]),/請求なし|既存/);
+ await c.delete(m.id);await c.saveBatch([m]);assert.equal(c.records().length,2);
+});
+test('手動0円：別端末で実明細が先に登録された場合も上書きしない',async()=>{
+ const state=new Map(),a=new LiveVault(new Graph(state)),b=new LiveVault(new Graph(state)),phrase='synthetic vault test phrase';await a.create(phrase);await b.unlock(phrase);
+ await a.saveBatch([amazonBill('2025-01','2024-12')]);await assert.rejects(b.saveBatch([manual('amazon','2025-01')]),/支払月|重複/);await b.refresh();assert.equal(b.records().length,1);assert.equal(b.records()[0].statement.statedTotal,900);
+});
+test('手動0円：個別集計・ホーム通知・ポイント・固定費見込み・レポートへ横展開',()=>{
+ const assets={...emptyAssets(),snapshots:[{id:'s',accountId:'rakuten-bank',balance:10000,observedAt:'2024-03-31T00:00:00Z'}],cardDebitAccounts:{amazon:'rakuten-bank','bic-suica':'rakuten-bank'},cardPreferences:{amazon:{payment:{monthOffset:0,day:27}},'bic-suica':{payment:{monthOffset:0,day:27}}}};
+ const m=manual(),s=source([m],assets),r=monthlyReport(month,s);
+ assert.equal(r.cardLines[0].amount,0);assert.equal(r.cardLines[0].manualZero,true);assert.equal(r.cardOutflow,null);assert.equal(monthlyPointBenefits(month,s).cards[0].points,0);
+ assert.equal(reportSnapshot(month,s).cards[0].amount,0);assert.deepEqual(forecastAccounts(s,'2024-04-25').debits,[]);
+ assert.ok(!homeOverview(s,'2024-04-25').actions.some(a=>a.id==='missing-statements:amazon|2024-04'));
+ const full=source(CARDS.map(c=>manual(c.id)),assets);assert.equal(monthlyReport(month,full).cardOutflow,0);assert.equal(monthlyCashflow(monthlyReport(month,full)).expense,0);
+ assert.equal(monthlyReport(month,source([m,paid()])).cardOutflow,900);
+ const contract=cardId=>({id:'cost-'+cardId,name:'TEST',payment:'card',cardId,merchantKey:cardId+'|TEST',categoryId:null,frequency:'monthly',dayOfMonth:5,monthOfYear:null,weekday:null,startOn:'2024-01-01',endOn:null,amount:1000,priceKind:'fixed',pricing:[{effectiveOn:'2024-01-01',amount:1000}],pauses:[],note:'',updatedAt:'2024-01-01T00:00:00Z'});
+ assert.deepEqual(estimatedCardFixedBills({...assets,fixedCosts:[contract('amazon'),contract('bic-suica')]},[m],'2024-04-01','2024-04-30').map(x=>x.cardId),['bic-suica']);
 });

@@ -1,3 +1,4 @@
+import {formatSettingsConflictValue} from './assets.js';
 import {CARDS} from '../models/types.js';
 import {validatePauses,type PausePeriod} from '../fixed-costs/contracts.js';
 /** Finance-wide display aliases. Never rewrite the issuer's original merchant text. */
@@ -246,7 +247,17 @@ export function matchingSortedRule(original:string,cardId:string|null,rules:read
 export function displayMerchant(original:string,cardId:string|null,rules:readonly MerchantRule[],override?:string):string {
   return override?.trim() || matchingRule(original,cardId,rules)?.displayName || original;
 }
-export interface RuleEditCollision { ruleId:string; field:string; local:unknown; remote:unknown }
+export interface RuleEditCollision { label?:string; localLabel?:string; remoteLabel?:string; ruleId:string; field:string; local:unknown; remote:unknown }
+export function labelRuleEditCollisions(items:readonly RuleEditCollision[],...docs:MerchantRulesDocument[]):RuleEditCollision[] {
+  const categories=docs.flatMap(doc=>listCategories(doc));
+  const rules=docs.flatMap(doc=>doc.rules);
+  return items.map(item=>{
+    const category=categories.find(c=>`category:${c.id}`===item.ruleId);
+    const rule=rules.find(r=>r.id===item.ruleId);
+    const valueLabel=(value:unknown,doc?:MerchantRulesDocument)=>formatSettingsConflictValue(item.field,value,id=>(doc?listCategories(doc):[]).find(c=>c.id===id)?.name??categories.find(c=>c.id===id)?.name??'削除済みカテゴリー');
+    return {...item,label:category?`カテゴリー「${category.name}」`:rule?`利用先「${rule.displayName||rule.pattern}」`:'利用先・カテゴリー設定',localLabel:valueLabel(item.local,docs[0]),remoteLabel:valueLabel(item.remote,docs[1])};
+  });
+}
 /** Three-way merge of independent rules and fields. Saving editor wins same-field ties,
  * and the other value is retained in the encrypted conflict log. Deletions use tombstones. */
 export function mergeRules(base:MerchantRulesDocument, local:MerchantRulesDocument, remote:MerchantRulesDocument, now=new Date().toISOString(), collisionSink?:RuleEditCollision[],preferLocalDeletes=false):MerchantRulesDocument {

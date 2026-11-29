@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {planStatementImport,statementSignature} from '../dist/src/importers/import-policy.js';
+import {planStatementImport,statementSignature,statementMonthsConflict} from '../dist/src/importers/import-policy.js';
 import {prepareStatementRevision,isConfirmationOnlyRevision} from '../dist/src/importers/revision-review.js';
 import {parseStatementText} from '../dist/src/importers/statement-parser.js';
 import {importErrors} from '../dist/src/importers/batch-policy.js';
@@ -14,7 +14,7 @@ const bill=(confirmation,cardId='rakuten-etc',amount=1000)=>({provider:'rakuten'
 function harness(old,incoming,approve=async()=>true){
  const notices=[];
  const source={bytes:new Uint8Array([1,2]),mime:'application/pdf'},storedId='stored-record';
- const ctx={statements:[incoming,old],importStaged:new WeakSet([incoming]),pendingSources:new WeakMap([[incoming,source]]),savedIds:new WeakMap([[old,storedId]]),pendingCloudIds:new WeakMap(),savedFingerprints:new WeakMap([[old,'old-fingerprint']]),originalSaved:new WeakSet([old]),importedSignatures:new WeakMap([[old,statementSignature(old)]]),dirty:new WeakSet(),activeIndex:0,batchBusy:false,filesBusy:false,revisionBusy:false,liveVault:{unlocked:true},lockSequence:0,failedImports:[],importUploadFeedback:'',planStatementImport,statementSignature,prepareStatementRevision,importErrors,hasUnsavedChanges:s=>s===incoming,statementWorkingFingerprint:statementSignature,confirmStatementRevision:approve,attachSource:(s,src)=>{if(src)ctx.pendingSources.set(s,src);},cardDisplayName:x=>x,providerLabel:x=>x,toast:text=>notices.push(text),showActivity:(...args)=>notices.push(args),operationResult:()=>{},render:()=>{},updateImportUploadFeedback:()=>{},confirmationPending:()=>false,confirmationContext:()=>()=>true,requestConfirmation:async()=>true,ordinaryConfirmationOwner:{},markDirty:()=>{}};
+ const ctx={statements:[incoming,old],importStaged:new WeakSet([incoming]),pendingSources:new WeakMap([[incoming,source]]),savedIds:new WeakMap([[old,storedId]]),pendingCloudIds:new WeakMap(),savedFingerprints:new WeakMap([[old,'old-fingerprint']]),originalSaved:new WeakSet([old]),importedSignatures:new WeakMap([[old,statementSignature(old)]]),dirty:new WeakSet(),activeIndex:0,batchBusy:false,filesBusy:false,revisionBusy:false,liveVault:{unlocked:true},lockSequence:0,failedImports:[],importUploadFeedback:'',planStatementImport,statementSignature,statementMonthsConflict,prepareStatementRevision,importErrors,hasUnsavedChanges:s=>s===incoming,statementWorkingFingerprint:statementSignature,confirmStatementRevision:approve,attachSource:(s,src)=>{if(src)ctx.pendingSources.set(s,src);},cardDisplayName:x=>x,providerLabel:x=>x,toast:text=>notices.push(text),showActivity:(...args)=>notices.push(args),operationResult:()=>{},render:()=>{},updateImportUploadFeedback:()=>{},confirmationPending:()=>false,confirmationContext:()=>()=>true,requestConfirmation:async()=>true,ordinaryConfirmationOwner:{},markDirty:()=>{}};
  vm.createContext(ctx);vm.runInContext(main.slice(main.indexOf('function importCollision('),main.indexOf('function needsReview('))+'\n'+code+'\nthis.collision=importCollision;this.resolve=resolveSelectedImport;this.accept=acceptStatement;this.confirmRakuten=confirmUnclassifiedPdfDraft;this.canConfirm=canConfirmUnclassifiedPdfDraft;',ctx);return {ctx,source,storedId,notices,run:()=>ctx.resolve(incoming)};
 }
 test('カード選択後の暫定→確定の差し替えはIDとPDFを維持し、承認前に書き込まない',async()=>{

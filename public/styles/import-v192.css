@@ -32,6 +32,14 @@
 .import-page-heading{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:10px}
 .import-page-heading .import-add-open{width:auto;flex:0 0 auto;min-height:33px;margin:0;padding:7px 12px;font-size:12px;font-weight:700;white-space:nowrap;border-radius:9px}
 .import-page-heading .import-add-open.hidden{display:none!important}
+.manual-zero-heading-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-width:0;max-width:100%;margin-inline-start:auto}
+.manual-zero-form{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+.manual-zero-form .card-setting-field{max-width:none}
+.manual-zero-form .card-setting-field :is(select,input){min-height:max(42px,var(--finance-action-height,42px))}
+.manual-zero-amount{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg)}
+.manual-zero-amount>span{font-size:12px;font-weight:650;color:var(--muted)}
+.manual-zero-amount>strong{font-size:24px;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums}
+.manual-zero-form #manual-zero-error{color:var(--bad,#b91c1c)}
 /* Reuse the established Finance native-dialog visual language. */
 .import-add-dialog{--modal-width:650px;--modal-inset:0px;overflow:hidden}
 .import-add-dialog[open]{display:flex;flex-direction:column}

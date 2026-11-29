@@ -142,6 +142,19 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     }
     const amounts = new Map();
     const balanceDrafts = new Map();
+    const recoveryBases = new Map();
+    function preserveRecoveryDrafts() {
+        const vault = getVault();
+        if (!vault?.unlocked)
+            return;
+        const dirty = { once: onceHasChanges(), recurring: recurringHasChanges(), warning: balanceWarningDirty, mizuho: mizuhoPlanDirty, birth: birthDirty, nisa: nisaDirty, payroll: payrollAccountDirty };
+        for (const [form, changed] of Object.entries(dirty)) {
+            if (changed && !recoveryBases.has(form))
+                recoveryBases.set(form, vault.captureAssetEditBase());
+            else if (!changed)
+                recoveryBases.delete(form);
+        }
+    }
     const latestTexts = new Map();
     const reconciliationViews = new Map();
     const histories = new Map();
@@ -163,27 +176,47 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             throw new Error('OneDrive保管庫を解除してください。');
         return vault;
     };
-    function registerAssetRecovery(error, vault, node, valid, clear) {
+    function registerAssetRecovery(error, vault, node, valid, clear, settled) {
         if (!(error instanceof CloudWriteUncertainError) || !vault)
             return;
         let remove = () => { };
-        if (vault.registerSettingsDraftRecovery(error, 'assets', '口座設定', valid, outcome => {
+        const form = { 'assets-once-error': 'once', 'assets-recurring-status': 'recurring', 'balance-warning-status': 'warning', 'mizuho-plan-status': 'mizuho', 'assets-birth-status': 'birth', 'assets-nisa-status': 'nisa', 'assets-payroll-status': 'payroll' }[node.id];
+        const identity = form === 'once' ? onceEditingId ?? onceDraftId : form === 'recurring' ? editingId ?? recurringDraftId : null;
+        const epoch = onceEpoch;
+        if (vault.registerSettingsDraftRecovery(error, 'assets', '口座設定', valid, () => {
             clear();
             status(node, '');
             render();
-            simpleActivity(outcome === 'remote' ? '最新の設定を採用しました。' : '保存内容を確認しました。', false);
-        }, () => remove()))
-            remove = offerSettingsDraftRecovery(node, valid);
+        }, (outcome, confirmedBase) => {
+            remove();
+            settled?.(outcome);
+            if (confirmedBase && form && (form !== 'once' || epoch === onceEpoch) && getVault() === vault &&
+                (form === 'once' ? onceDialog.open && (onceEditingId ?? onceDraftId) === identity : form === 'recurring' ? (editingId ?? recurringDraftId) === identity : true)) {
+                recoveryBases.set(form, confirmedBase);
+                // A confirmed new record becomes an edit of that ID, not a second registration.
+                if (form === 'once' && identity) {
+                    onceEditingId = identity;
+                    onceDraftId = null;
+                    fundingDraft = null;
+                    $('assets-once-date').removeAttribute('min');
+                    $('assets-once-date').removeAttribute('max');
+                    $('assets-once-dialog-title').textContent = '入出金を編集';
+                }
+                if (form === 'recurring' && identity) {
+                    editingId = identity;
+                    recurringDraftId = null;
+                    $('assets-recurring-form-title').textContent = '定期入金・振替を編集';
+                }
+            }
+        }))
+            remove = offerSettingsDraftRecovery(node);
     }
     // Capture only the submitted form; a separate dirty form is not authorized for rebasing.
-    function captureSimpleDraft(formId, kind) {
-        const vault = getVault(), epoch = onceEpoch;
+    function captureSimpleDraft(formId, _kind) {
+        const vault = getVault();
         const snapshot = () => recurringDraftSnapshot(Array.from($(formId).querySelectorAll('input,select,textarea')));
         const submitted = snapshot();
-        const valid = () => epoch === onceEpoch && getVault() === vault && !!vault?.unlocked && snapshot() === submitted &&
-            !onceHasChanges() && !recurringHasChanges() && (kind === 'nisa' || !nisaDirty) && (kind === 'birth' || !birthDirty) &&
-            (kind === 'payroll' || !payrollAccountDirty) && (kind === 'mizuho' || !mizuhoPlanDirty) && (kind === 'warning' || !balanceWarningDirty) &&
-            [...amounts.values()].every(input => !input.value.trim());
+        const valid = () => getVault() === vault && !!vault?.unlocked && snapshot() === submitted;
         return { vault, valid };
     }
     function toggleBusy(next) {
@@ -206,6 +239,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     }
     const recurringHasChanges = () => recurringSnapshot() !== recurringBaseline;
     function resetForm() {
+        recoveryBases.delete('recurring');
         editingId = null;
         recurringDraftId = null;
         $('assets-recurring-form').reset();
@@ -282,6 +316,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         return true;
     }
     function populateForm(item) {
+        recoveryBases.delete('recurring');
         editingId = item.id;
         recurringDraftId = null;
         $('assets-recurring-name').value = item.name;
@@ -308,16 +343,17 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         const amount = amounts.get(accountId);
         if (!amount.reportValidity())
             return;
-        const entered = amount.value, vault = getVault(), epoch = onceEpoch;
+        const entered = amount.value, vault = getVault();
         if (!vault?.unlocked)
             return;
-        // Only reconcile this balance editor if the other asset inputs are clean.
-        const draftValid = () => epoch === onceEpoch && getVault() === vault && vault.unlocked && amount.value === entered &&
-            !onceHasChanges() && !recurringHasChanges() && !nisaDirty && !birthDirty && !payrollAccountDirty && !mizuhoPlanDirty && !balanceWarningDirty &&
-            [...amounts.values()].every(input => input === amount || !input.value.trim());
+        // Clear only the exact submitted balance; independent inputs survive reconciliation.
+        const draftValid = () => getVault() === vault && vault.unlocked && amount.value === entered;
         try {
             const prior = balanceDrafts.get(accountId);
-            const snapshot = validateSnapshot({ id: prior?.id ?? crypto.randomUUID(), accountId, balance: Number(entered), observedAt: prior?.observedAt ?? new Date().toISOString() });
+            if (vault.hasUnconfirmedSettings)
+                throw new Error('先に設定の保存結果を確認してください。');
+            const sameObservation = prior?.balance === Number(entered);
+            const snapshot = validateSnapshot({ id: sameObservation ? prior.id : crypto.randomUUID(), accountId, balance: Number(entered), observedAt: sameObservation ? prior.observedAt : new Date().toISOString() });
             balanceDrafts.set(accountId, snapshot);
             toggleBusy(true);
             status(node, `${accountName(accountId)}の残高を保存中…`);
@@ -329,7 +365,8 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             render();
         }
         catch (error) {
-            registerAssetRecovery(error, vault, node, draftValid, () => { balanceDrafts.delete(accountId); amount.value = ''; });
+            registerAssetRecovery(error, vault, node, draftValid, () => { balanceDrafts.delete(accountId); amount.value = ''; }, outcome => { if (outcome === 'committed' || outcome === 'retried' || outcome === 'remote')
+                balanceDrafts.delete(accountId); });
             status(node, mutationError(error), true);
         }
         finally {
@@ -431,6 +468,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         select.value = selected && [...select.options].some(o => o.value === selected) ? selected : '';
     }
     function resetOnceForm() {
+        recoveryBases.delete('once');
         fundingDraft = null;
         $('assets-once-amount').placeholder = '10000';
         $('assets-once-date').removeAttribute('min');
@@ -578,7 +616,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             }
             toggleBusy(true);
             status(node, '入出金を保存中…');
-            await requireVault().upsertOneTime(entry, fundingDraft ?? undefined);
+            await requireVault().upsertOneTime(entry, fundingDraft ?? undefined, recoveryBases.get('once'));
             onceDialog.close();
             resetOnceForm();
             onSaved('入出金をOneDriveに保存しました。');
@@ -586,8 +624,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             onPayrollChange();
         }
         catch (error) {
-            const valid = () => epoch === onceEpoch && getVault() === vault && vault.unlocked && onceDialog.open && onceSnapshot() === submitted &&
-                !recurringHasChanges() && !nisaDirty && !birthDirty && !payrollAccountDirty && !mizuhoPlanDirty && !balanceWarningDirty && [...amounts.values()].every(input => !input.value.trim());
+            const valid = () => epoch === onceEpoch && getVault() === vault && vault.unlocked && onceDialog.open && onceSnapshot() === submitted;
             registerAssetRecovery(error, vault, node, valid, () => { onceDialog.close(); resetOnceForm(); });
             status(node, mutationError(error), true);
         }
@@ -807,7 +844,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             const limits = validateBalanceWarningLimits(Object.fromEntries(BALANCE_WARNING_ACCOUNTS.map(id => [id, Number(value(`balance-warning-${id}`))])));
             toggleBusy(true);
             status(node, '保存中…');
-            await requireVault().setBalanceWarningLimits(limits);
+            await requireVault().setBalanceWarningLimits(limits, recoveryBases.get('warning'));
             balanceWarningDirty = false;
             onSaved('残高警告の設定を保存しました。');
             render();
@@ -845,7 +882,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         toggleBusy(true);
         status(node, '保存中…');
         try {
-            await requireVault().setMizuhoTransferPlan(plan);
+            await requireVault().setMizuhoTransferPlan(plan, recoveryBases.get('mizuho'));
             mizuhoPlanDirty = false;
             onSaved('みずほへの送金予測を保存しました。');
             render();
@@ -880,7 +917,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         toggleBusy(true);
         status(node, '保存中…');
         try {
-            await requireVault().setBirthMonth(month);
+            await requireVault().setBirthMonth(month, recoveryBases.get('birth'));
             birthDirty = false;
             onSaved('生年月を保存しました。');
             render();
@@ -927,7 +964,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 throw new Error('対象カードを選択してください。');
             toggleBusy(true);
             status(node, '連携条件をOneDriveに保存しています…');
-            await requireVault().setNisaCardRule(link);
+            await requireVault().setNisaCardRule(link, undefined, recoveryBases.get('nisa'));
             nisaDirty = false;
             onSaved(clear ? 'NISAカード連携を解除しました。' : 'NISAカード連携を保存しました。');
             render();
@@ -1267,7 +1304,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             const vault = requireVault(), settings = vault.assetSettings();
             if (payrollAccountBaseline !== JSON.stringify([settings.payrollDepositAccount, settings.payrollDepositAccountHistory]))
                 throw Error('給与振込先が更新されました。最新情報を確認して編集し直してください。');
-            await vault.setPayrollDepositAccount(id === '' ? null : id);
+            await vault.setPayrollDepositAccount(id === '' ? null : id, recoveryBases.get('payroll'));
             payrollAccountDirty = false;
             onSaved('給与の入金先を保存しました。');
             render();
@@ -1281,6 +1318,9 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         }
     }
     function render() {
+        for (const [form, dirty] of Object.entries({ once: onceHasChanges(), recurring: recurringHasChanges(), warning: balanceWarningDirty, mizuho: mizuhoPlanDirty, birth: birthDirty, nisa: nisaDirty, payroll: payrollAccountDirty }))
+            if (!dirty)
+                recoveryBases.delete(form);
         const unlocked = !!getVault()?.unlocked;
         for (const element of document.querySelectorAll('#assets-payroll-connect input, #assets-payroll-connect button, #assets-payroll-deposit-form select, #assets-payroll-deposit-form button'))
             element.disabled = !unlocked || !!payrollBusy;
@@ -1412,21 +1452,21 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         if (busy || confirming())
             return;
         void (async () => {
-            const node = $('assets-recurring-status'), vault = getVault(), epoch = onceEpoch, submitted = recurringSnapshot(), editor = editingId;
+            const node = $('assets-recurring-status'), vault = getVault(), submitted = recurringSnapshot(), editor = editingId;
             if (!vault?.unlocked)
                 return;
             try {
                 const entry = readEntry();
                 toggleBusy(true);
                 status(node, 'OneDriveに暗号化保存しています…');
-                await requireVault().upsertRecurring(entry);
+                await requireVault().upsertRecurring(entry, recoveryBases.get('recurring'));
                 resetForm();
                 onSaved('定期入出金をOneDriveに保存しました。');
                 render();
             }
             catch (error) {
-                registerAssetRecovery(error, vault, node, () => epoch === onceEpoch && getVault() === vault && vault.unlocked && editingId === editor && recurringSnapshot() === submitted &&
-                    !onceHasChanges() && !nisaDirty && !birthDirty && !payrollAccountDirty && !mizuhoPlanDirty && !balanceWarningDirty && [...amounts.values()].every(input => !input.value.trim()), resetForm);
+                const id = editingId ?? recurringDraftId;
+                registerAssetRecovery(error, vault, node, () => getVault() === vault && vault.unlocked && editingId === editor && (editingId ?? recurringDraftId) === id && recurringSnapshot() === submitted, resetForm);
                 status(node, mutationError(error), true);
             }
             finally {
@@ -1451,7 +1491,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     window.setInterval(refreshForNewDay, 120000);
     window.setInterval(() => { if (!document.hidden)
         void refreshPayroll(); }, 10 * 60 * 1000);
-    return { render, openFundingMovement, openRecurring: async (id) => {
+    return { render, preserveRecoveryDrafts, openFundingMovement, openRecurring: async (id) => {
             const vault = getVault();
             if (!vault?.unlocked || busy)
                 return false;
@@ -1472,6 +1512,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             if (onceDialog.open)
                 onceDialog.close();
             unlockOncePage();
+            recoveryBases.clear();
             balanceDrafts.clear();
             resetForm();
             resetOnceForm();

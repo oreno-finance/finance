@@ -378,8 +378,7 @@ export function initSubscriptions(deps) {
         error.textContent = '';
         updateConditional();
     }
-    function startEdit(item) {
-        const source = deps.source();
+    function startEdit(item, source = deps.source()) {
         if (busy || confirming() || !source || editorOpen())
             return;
         epoch++;
@@ -625,13 +624,43 @@ export function initSubscriptions(deps) {
             const msg = e instanceof Error ? e.message : '保存できませんでした。';
             const valid = () => revision === epoch && dialog.open && deps.vault() === vault && vault.unlocked && formSnapshot() === submitted;
             let removeRecovery = () => { };
-            if (e instanceof CloudWriteUncertainError && vault.registerSettingsDraftRecovery(e, 'assets', '固定費の編集', valid, outcome => {
+            if (e instanceof CloudWriteUncertainError && vault.registerSettingsDraftRecovery(e, 'assets', '固定費の編集', valid, () => {
                 void closeDialog(true);
                 notice = '';
                 render();
-                showActivity(outcome === 'remote' ? '最新の固定費を採用しました。' : '固定費の保存を確認しました。', 'good');
-            }, () => removeRecovery()))
-                removeRecovery = offerSettingsDraftRecovery(error, valid);
+            }, (_outcome, confirmedBase) => {
+                removeRecovery();
+                if (!confirmedBase || revision !== epoch || !dialog.open || deps.vault() !== vault)
+                    return;
+                const source = deps.source(), id = editing?.bank?.id ?? editing?.contract?.id ?? newContractId;
+                if (!source || !id)
+                    return;
+                const acknowledged = { ...source, assets: confirmedBase.document };
+                const item = itemsFromSource(acknowledged).find(x => x.id === id);
+                if (!item)
+                    return;
+                const sent = new Map(JSON.parse(submitted)), later = new Map(JSON.parse(formSnapshot()));
+                // The submitted record is now an existing contract. Do not register its ID again or reapply a submitted history action.
+                dialog.close();
+                startEdit(item, acknowledged);
+                for (const [name, value] of later) {
+                    if (value !== sent.get(name) && !['startOn', 'priceAction', 'paymentAction', 'paymentDate'].includes(name))
+                        set(name, value);
+                }
+                if (amountChanged() && futurePriceDate)
+                    set('priceAction', 'revise');
+                if (termsChanged() && futurePaymentDate)
+                    set('paymentAction', 'revise');
+                for (const name of ['priceAction', 'paymentAction', 'paymentDate']) {
+                    const value = later.get(name);
+                    if (value !== undefined && value !== sent.get(name))
+                        set(name, value);
+                }
+                if (!get('paymentDate') && (get('priceAction') === 'revise' || get('paymentAction') === 'revise'))
+                    set('paymentDate', futurePriceDate ?? futurePaymentDate ?? '');
+                updateConditional();
+            }))
+                removeRecovery = offerSettingsDraftRecovery(error);
             error.textContent = e instanceof CloudWriteUncertainError ? '保存結果未確認です。入力を保持したまま保存結果を確認してください。' : msg;
             showActivity(error.textContent, 'bad');
         }

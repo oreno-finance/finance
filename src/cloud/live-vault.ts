@@ -11,14 +11,14 @@ import {isConfirmationRegression} from '../importers/import-policy.js';
 import type { LocalSource } from '../storage/encrypted-vault.js';
 import { OneDriveTestClient, GraphError, UploadChunkTimeoutError, UploadSessionTimeoutError, VaultMutationUncertainError, type CleanupFile, type DatedOriginalFile, type CleanupSnapshot } from './onedrive-api.js';
 import { decryptDocument, decryptIndex, decryptOriginal, originalDigest, verifyOriginalDigest, deriveCloudKey, encryptDocument, encryptIndex, encryptOriginal, encryptRules, decryptRules, freshSalt, parseEnvelope, parseIndexEnvelope } from './cloud-crypto.js';
-import { statementMonthKey } from '../importers/import-policy.js';
+import { statementMonthKey, statementMonthsConflict } from '../importers/import-policy.js';
 import { emptyDocument, mergeDocuments, detectDocumentEditCollisions, duplicateStatementMonths, type DocumentEditCollision, type CloudDocument, type CloudRecord } from './merge.js';
 import { emptyIndex, statementBucket, originalParts, type FinanceIndex, type YearBucket, validateIndex } from './layout.js';
 import { assertAccountRouteContinuity, updateCardDebitRoutes, updatePayrollDepositRoute, cardDebitAccountOnDay, emptyAssets, validateAssets, mergeAssets, cardRecurringKey, detectAssetsEditCollisions, describeAssetsEditCollisions, type AssetsEditCollision, validateSnapshot, validateRecurring, validateOneTime, type OneTimeEntry, type AssetsDocument, type AssetAccountId, type BalanceSnapshot, type RecurringEntry, type NisaCardRule, withUpdatedNisaCardRule, validatePayrollAutoPassphrase, validateBirthMonth, validateCardDebitAccounts, validateCardPreferences, type CardPreference, type CardRecurringDecision, validateCardRecurringDecisions } from './assets.js';
 import { encryptAssets, decryptAssets, encryptMonthlyReport, decryptMonthlyReport } from './cloud-crypto.js';
 import { reportRevision, revisedDocument, snapshotHash, type ReportSnapshot, type MonthlyReportDocument } from '../reports/monthly-report.js';
 import { migratableCardCost, legacyRuleFixedCost, ruleOverlapsContract } from '../fixed-costs/rule-fixed-costs.js';
-import { fixedRuleKey, emptyRules, mergeRules, detectRuleEditCollisions, type RuleEditCollision, validateRule, validateCategory, listCategories, PALETTE, CATEGORIES, type CategoryDefinition, type CategoryId, type PaletteId, type MerchantRule, type MerchantRulesDocument } from './merchant-rules.js';
+import { fixedRuleKey, emptyRules, mergeRules, detectRuleEditCollisions, labelRuleEditCollisions, type RuleEditCollision, validateRule, validateCategory, listCategories, PALETTE, CATEGORIES, type CategoryDefinition, type CategoryId, type PaletteId, type MerchantRule, type MerchantRulesDocument } from './merchant-rules.js';
 
 const clone=<T>(value:T):T=>structuredClone(value);
 // Field order may change during merge; history array order remains significant.
@@ -52,6 +52,10 @@ function changedFixedRules(base:MerchantRulesDocument,local:MerchantRulesDocumen
 type Shard={document:CloudDocument;ref:FileRef};
 type IndexFile=FileRef & {text:string};
 type AssetRead={document:AssetsDocument;ref:FileRef|null};
+export type SettingsEditBase<T extends SettingsDocument>={readonly owner:LiveVault;readonly document:T;readonly ref:FileRef|null;readonly guard:()=>void};
+export type AssetEditBase=SettingsEditBase<AssetsDocument>;
+export type RuleEditBase=SettingsEditBase<MerchantRulesDocument>;
+export type SettingsRecoveryOutcome='committed'|'remote'|'unchanged'|'retried'|'pending';
 // Session-only evidence for one uncertain ordinary settings write. No new file or browser storage.
 type SettingsDocument=AssetsDocument|MerchantRulesDocument;
 type SettingsRecoveryDecision='local'|'remote'|'cancel';
@@ -59,7 +63,7 @@ export type SettingsRecoveryReview={domain:'assets'|'rules';canRetry:boolean;con
 type SettingsRecoveryResolver=(review:SettingsRecoveryReview)=>Promise<SettingsRecoveryDecision>;
 type SettingsDraftRecovery={error?:CloudWriteUncertainError;domain:'assets'|'rules';baseRef:FileRef|null;beforeRef:FileRef|null;before:SettingsDocument;target:SettingsDocument;intentBase:SettingsDocument;intent:SettingsDocument;
   retry:(pending:SettingsDraftRecovery,ref:FileRef|null,valid:()=>void)=>Promise<void>;allowRetry:boolean;
-  draft?:{label:string;valid:()=>boolean;committed:(outcome?:'committed'|'remote')=>void;settled?:()=>void}};
+  draft?:{label:string;valid:()=>boolean;committed:(outcome?:'committed'|'remote')=>void;settled?:(outcome?:SettingsRecoveryOutcome,confirmedBase?:SettingsEditBase<SettingsDocument>)=>void}};
 type SettingsReplay<T>={pending:SettingsDraftRecovery;base:T;baseRef:FileRef|null;expected:FileRef|null;valid:()=>void;assetBase?:AssetsDocument|null};
 /** Check only the effects of the submitted write, not unrelated settings or audit-log order.
  * A missing newly inserted ID after a different revision is NOT proof of non-commit.
@@ -341,21 +345,25 @@ export class LiveVault {
   }
 
   /** Register the existing editor's completion only when it owns this exact failed save. */
-  registerSettingsDraftRecovery(error:CloudWriteUncertainError,domain:'assets'|'rules',label:string,valid:()=>boolean,committed:(outcome?:'committed'|'remote')=>void,settled?:()=>void):boolean {
+  registerSettingsDraftRecovery(error:CloudWriteUncertainError,domain:'assets'|'rules',label:string,valid:()=>boolean,committed:(outcome?:'committed'|'remote')=>void,settled?:(outcome?:SettingsRecoveryOutcome,confirmedBase?:SettingsEditBase<SettingsDocument>)=>void):boolean {
     const pending=this.settingsDraftRecovery;
     if(pending?.error!==error||pending.domain!==domain||pending.draft||!this.unlocked)return false;
     pending.draft={label,valid,committed,settled};return true;
   }
+  captureAssetEditBase():AssetEditBase {return {owner:this,document:clone(this.assetsDocument),ref:this.assetsRef?{...this.assetsRef}:null,guard:this.approvalGuard()};}
+  captureRuleEditBase():RuleEditBase {return {owner:this,document:clone(this.rulesDocument),ref:this.rulesRef?{...this.rulesRef}:null,guard:this.approvalGuard()};}
+  private checkEditBase(editor?:SettingsEditBase<SettingsDocument>):void {if(editor){if(editor.owner!==this)throw new CloudEditCancelledError('保管庫が変更されました。');editor.guard();}}
   get recoverableSettingsDraft():string|null {
     const pending=this.settingsDraftRecovery;
     if(!pending?.draft||!this.unlocked||this.pendingYearBatch||
       (pending.domain==='assets'?this.rulesNeedRefresh:this.assetsNeedRefresh))return null;
-    return pending.draft.valid()?pending.draft.label:null;
+    return pending.draft.label;
   }
   get hasSettingsWriteRecovery():boolean{return this.settingsDraftRecovery!==null;}
-  async refreshSettingsDraft(stillSafe:()=>boolean,decide?:SettingsRecoveryResolver):Promise<VaultRecordView[]> {
+  get hasUnconfirmedSettings():boolean{return this.assetsNeedRefresh||this.rulesNeedRefresh||this.hasSettingsWriteRecovery;}
+  async refreshSettingsDraft(stillSafe:()=>boolean,decide?:SettingsRecoveryResolver,onOutcome?:(outcome:SettingsRecoveryOutcome)=>void):Promise<VaultRecordView[]> {
     if(!this.hasSettingsWriteRecovery)throw new CloudEditCancelledError('照合対象の保存がありません。');
-    return this.refresh(undefined,false,undefined,undefined,stillSafe,decide);
+    return this.refresh(undefined,false,undefined,undefined,stillSafe,decide,onOutcome);
   }
 
   get unlocked():boolean{return this.key!==null;}
@@ -403,7 +411,7 @@ export class LiveVault {
       const fresh=await this.readCurrent(key,salt,undefined,guard);guard();
       if(approved!==JSON.stringify(this.yearCopies(id,fresh.shards)))throw new CloudEditCancelledError('競合内容が別端末で変更されました。最新データを確認してください。');
       const record=clone(selected.record),target=statementBucket(record.statement.billingMonth),monthKey=statementMonthKey(record.statement);
-      if(monthKey&&[...fresh.shards.values()].some(x=>x.document.records.some(r=>r.id!==id&&statementMonthKey(r.statement)===monthKey)))
+      if(monthKey&&[...fresh.shards.values()].some(x=>x.document.records.some(r=>r.id!==id&&statementMonthsConflict(r.statement,record.statement))))
         throw new CloudEditCancelledError('同じカード・請求月に別の明細があります。先にその明細を確認してください。');
       if(record.originalId){
         const encrypted=await this.client.downloadDatedOriginal(record.originalId,record.originalMonth??record.statement.billingMonth);guard();
@@ -442,8 +450,8 @@ export class LiveVault {
   /** Check affected IDs across all registered/listed years under the existing
    * operation lock. Unchanged shards use the ETag cache; do not adopt a new
    * edit baseline or discard unrelated concurrent changes. */
-  private async verifyYearEditScope(ids:ReadonlySet<string>,guard:()=>void,strictMoves:ReadonlySet<string>=new Set(),targetYears:ReadonlyMap<string,YearBucket>=new Map(),index?:IndexFile):Promise<CurrentRead|undefined>{
-    if(!ids.size)return;
+  private async verifyYearEditScope(ids:ReadonlySet<string>,guard:()=>void,strictMoves:ReadonlySet<string>=new Set(),targetYears:ReadonlyMap<string,YearBucket>=new Map(),index?:IndexFile,forceRead=false):Promise<CurrentRead|undefined>{
+    if(!ids.size&&!forceRead)return;
     if(!this.key||!this.activeMutation)throw new CloudEditCancelledError('明細保存の操作権を確認できません。');
     const key=this.key,salt=this.salt;
     let fresh:Awaited<ReturnType<LiveVault['readCurrent']>>;
@@ -1214,10 +1222,10 @@ export class LiveVault {
     const document=await decryptRules(remote.text,key,salt);
     return {document,ref:{id:remote.id,etag:remote.etag}};
   }
-  async upsertMerchantRule(rule:MerchantRule):Promise<void> {
+  async upsertMerchantRule(rule:MerchantRule,editor?:RuleEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫のロック解除が必要です。');
     let valid=validateRule(rule);
-    const next=clone(this.rulesDocument);
+    this.checkEditBase(editor);const next=clone(editor?.document??this.rulesDocument);
     if(valid.fixedCost){
       const key=fixedRuleKey(valid),receipts=new Set(next.fixedCostMigrations??[]);
       const matching=(this.assetsDocument.fixedCosts??[]).filter(x=>migratableCardCost(x)&&!receipts.has(x.id)&&x.merchantKey===key&&ruleOverlapsContract(valid,x));
@@ -1238,7 +1246,7 @@ export class LiveVault {
     if(index>=0)next.rules[index]=valid;else next.rules.push(valid);
     next.deleted=next.deleted.filter(x=>x!==valid.id);
     if(valid.fixedCost?.legacyId)next.fixedCostMigrations=[...new Set([...(next.fixedCostMigrations??[]),valid.fixedCost.legacyId])];
-    await this.commitMerchantRules(next);
+    await this.commitMerchantRules(next,undefined,editor);
   }
   async setCategoryColor(id:CategoryId,color:PaletteId):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫のロック解除が必要です。');
@@ -1263,12 +1271,12 @@ export class LiveVault {
     await this.commitMerchantRules(next);
   }
   /** Commit a complete modal edit in one encrypted Graph transaction, including removals. */
-  async applyCategoryBatch(changes:{upserts:CategoryDefinition[];removeIds:CategoryId[]}):Promise<void> {
+  async applyCategoryBatch(changes:{upserts:CategoryDefinition[];removeIds:CategoryId[]},editor?:RuleEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫のロック解除が必要です。');
     const upserts=changes.upserts.map(validateCategory);
     const removeIds=new Set(changes.removeIds);
     if(upserts.some(item=>removeIds.has(item.id)))throw new Error('更新と削除が重複しています。');
-    const next=clone(this.rulesDocument);
+    this.checkEditBase(editor);const next=clone(editor?.document??this.rulesDocument);
     const existing=listCategories(next);
     for(const id of removeIds){
       if(!existing.some(item=>item.id===id))throw new Error('削除対象のカテゴリーが存在しません。');
@@ -1295,7 +1303,7 @@ export class LiveVault {
       next.deletedCategories=[...new Set([...(next.deletedCategories??[]),...removeIds])];
       if(next.categoryColors)for(const id of removeIds)delete next.categoryColors[id];
     }
-    await this.commitMerchantRules(next);
+    await this.commitMerchantRules(next,undefined,editor);
   }
 
   async removeCategory(id:CategoryId):Promise<number> {
@@ -1317,7 +1325,7 @@ export class LiveVault {
     if(!next.deleted.includes(id))next.deleted.push(id);
     await this.commitMerchantRules(next);
   }
-  private async commitMerchantRules(local:MerchantRulesDocument,replay?:SettingsReplay<MerchantRulesDocument>):Promise<void> {
+  private async commitMerchantRules(local:MerchantRulesDocument,replay?:SettingsReplay<MerchantRulesDocument>,editor?:RuleEditBase):Promise<void> {
     return traceFinanceOperation('rule-save',async()=>{
     return measureFinancePhase('vault.rule-commit',async()=>{
     if(this.rotating)throw new Error('保管庫の更新・整理中です。');
@@ -1328,8 +1336,9 @@ export class LiveVault {
     if(this.rulesSaving)throw new CloudEditCancelledError('利用先ルールを保存中です。完了後にもう一度操作してください。');
     if(typeof this.client.writeMerchantRules!=='function')throw new Error('OneDriveの利用先ルール保存機能がありません。');
     // Capture the document and ETag synchronously with the caller's draft.
-    const guard=this.approvalGuard(),key=this.key,base=clone(replay?.base??this.rulesDocument);
-    const baselineRef=replay?replay.baseRef:this.rulesRef?{...this.rulesRef}:null;
+    this.checkEditBase(editor);
+    const guard=this.approvalGuard(),key=this.key,base=clone(replay?.base??editor?.document??this.rulesDocument);
+    const baselineRef=replay?replay.baseRef:editor?editor.ref:this.rulesRef?{...this.rulesRef}:null;
     const fixedChanges=changedFixedRules(base,local),assetBase=replay?replay.assetBase??null:fixedChanges.size?clone(this.assetsDocument):null;
     this.rulesSaving=true;this.settingsRevision++;
     try {
@@ -1340,13 +1349,14 @@ export class LiveVault {
       const remote=attempt===0?firstRemote:await this.client.readMerchantRules();guard();
       if(replay&&!sameRef(remote,replay.expected))throw new CloudEditCancelledError('確認後に設定が更新されました。もう一度保存結果を確認してください。');
       if(baselineRef&&!remote)throw new Error('OneDriveの利用先ルールファイルが消去されています。上書きせず停止します。');
+      if(editor&&((baselineRef&&remote?.id!==baselineRef.id)||(this.rulesRef&&remote?.id!==this.rulesRef.id)))throw new Error('利用先ルールファイルが置き換わりました。');
       const unchanged=!!remote&&baselineRef?.id===remote.id&&baselineRef.etag===remote.etag;
       const remoteDoc=remote?(unchanged?clone(base):await decryptRules(remote.text,key,this.salt)):emptyRules();
       const collisions=detectRuleEditCollisions(base,local,remoteDoc);
       guard();
       if(!replay){
         if(collisions.length){await this.assertActiveGeneration();guard();}
-        await this.approveCollision(collisions,this.ruleConflictResolver,'利用先ルール・カテゴリー');
+        await this.approveCollision(labelRuleEditCollisions(collisions,local,remoteDoc,base),this.ruleConflictResolver,'利用先ルール・カテゴリー');
       }
       guard();
       const merged=mergeRules(base,local,remoteDoc,new Date().toISOString(),undefined,collisions.length>0);
@@ -1515,9 +1525,9 @@ export class LiveVault {
     await this.commitAssets(next);
   }
   /** Single dated movements are encrypted with the rest of assets.enc. */
-  async upsertOneTime(entry:OneTimeEntry,funding?:MizuhoBillSnapshot):Promise<void> {
+  async upsertOneTime(entry:OneTimeEntry,funding?:MizuhoBillSnapshot,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
-    const valid=validateOneTime(entry),next=clone(this.assetsDocument);
+    const valid=validateOneTime(entry),next=clone(editor?.document??this.assetsDocument);
     if(next.deletedOneTime?.includes(valid.id))throw new Error('削除済みの入出金IDは再利用できません。');
     // A new actual card-funding record replaces the automatic estimate. Guard
     // both the local and remote settings so two devices cannot create two such
@@ -1536,7 +1546,7 @@ export class LiveVault {
     const i=items.findIndex(e=>e.id===valid.id);
     if(i>=0)items[i]=valid;else items.push(valid);
     next.oneTime=items;
-    await this.commitAssets(next,undefined,undefined,fundingGuard);
+    await this.commitAssets(next,undefined,undefined,fundingGuard,undefined,editor);
   }
   async deleteOneTime(id:string):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
@@ -1546,9 +1556,9 @@ export class LiveVault {
     next.deletedOneTime=[...(next.deletedOneTime??[]),id];
     await this.commitAssets(next);
   }
-  async upsertRecurring(entry:RecurringEntry):Promise<void> {
+  async upsertRecurring(entry:RecurringEntry,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
-    const valid=validateRecurring(entry),next=clone(this.assetsDocument);
+    const valid=validateRecurring(entry),next=clone(editor?.document??this.assetsDocument);
     if(next.deletedRecurring.includes(valid.id))throw new Error('削除済みの定期入出金IDは再利用できません。');
     const index=next.recurring.findIndex(item=>item.id===valid.id);
     if(index>=0){
@@ -1574,7 +1584,7 @@ export class LiveVault {
       if(valid.paymentHistory)throw new Error('支払条件履歴は専用の変更操作が必要です。');
       next.recurring.push(valid);
     }
-    await this.commitAssets(next);
+    await this.commitAssets(next,undefined,undefined,undefined,undefined,editor);
   }
   /** One encrypted assets commit for the contract plus any candidate registration. */
   async upsertFixedCost(entry:FixedCostEntry,decision?:CardRecurringDecision):Promise<void>{
@@ -1688,11 +1698,11 @@ export class LiveVault {
     }
     await this.commitAssets(next);
   }
-  async setPayrollDepositAccount(account: 'rakuten-bank' | 'cash-savings' | null):Promise<void> {
+  async setPayrollDepositAccount(account: 'rakuten-bank' | 'cash-savings' | null,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫のロック解除が必要です。');
-    const next=clone(this.assetsDocument);
+    const next=clone(editor?.document??this.assetsDocument);
     updatePayrollDepositRoute(next,account,new Date().toLocaleDateString('sv-SE'));
-    await this.commitAssets(next);
+    await this.commitAssets(next,undefined,undefined,undefined,undefined,editor);
   }
   /** Opt-in credential is stored only in the AES-GCM protected assets document. */
   async setPayrollAutoPassphrase(passphrase:string|null,expected=this.assetsDocument.payrollAutoPassphrase):Promise<void> {
@@ -1705,25 +1715,26 @@ export class LiveVault {
     next.payrollAutoPassphrase=validatePayrollAutoPassphrase(passphrase);
     await this.commitAssets(next,undefined,undefined,check);
   }
-  async setNisaCardRule(rule:NisaCardRule|null,today?:string):Promise<void> {
+  async setNisaCardRule(rule:NisaCardRule|null,today?:string,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
     const date=today??(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;})();
-    const next=withUpdatedNisaCardRule(this.assetsDocument,rule,date);
-    if(JSON.stringify(next)===JSON.stringify(this.assetsDocument))return;
+    this.checkEditBase(editor);const base=editor?.document??this.assetsDocument;
+    const next=withUpdatedNisaCardRule(base,rule,date);
+    if(JSON.stringify(next)===JSON.stringify(base))return;
     const funding=next.nisaCardRule?.bankFunding;
     const check=(current:AssetsDocument)=>{
       if(funding?.kind==='same'&&!current.recurring.some(r=>r.id===funding.recurringId&&r.kind==='transfer'&&r.toAccountId==='nisa'&&r.fromAccountId!==null&&r.fromAccountId!=='nisa'))
         throw new CloudEditCancelledError('対応する銀行積立が変更または削除されました。最新の設定を確認してください。');
     };
     check(this.assetsDocument);
-    await this.commitAssets(next,undefined,undefined,check);
+    await this.commitAssets(next,undefined,undefined,check,undefined,editor);
   }
-  async setBirthMonth(value:string|null):Promise<void> {
+  async setBirthMonth(value:string|null,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('保管庫を解除してください。');
-    const next=clone(this.assetsDocument);
+    const next=clone(editor?.document??this.assetsDocument);
     const born=validateBirthMonth(value);
     if(born)next.birthMonth=born;else delete next.birthMonth;
-    await this.commitAssets(next);
+    await this.commitAssets(next,undefined,undefined,undefined,undefined,editor);
   }
   /** Manual monthly card-funding acknowledgement, persisted ONLY in encrypted assets. */
   async setCardNoUseMonth(month:string,confirmed:boolean):Promise<void> {
@@ -1778,18 +1789,18 @@ export class LiveVault {
       ...(done?{...snapshot}:{})}};
     await this.commitAssets(next);
   }
-  async setBalanceWarningLimits(value:import('./assets.js').BalanceWarningLimits):Promise<void> {
+  async setBalanceWarningLimits(value:import('./assets.js').BalanceWarningLimits,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('保管庫を解除してください。');
-    const next=clone(this.assetsDocument);
+    const next=clone(editor?.document??this.assetsDocument);
     next.balanceWarningLimits=validateBalanceWarningLimits(value);
-    await this.commitAssets(next);
+    await this.commitAssets(next,undefined,undefined,undefined,undefined,editor);
   }
-  async setMizuhoTransferPlan(value:import('./assets.js').MizuhoTransferPlan):Promise<void> {
+  async setMizuhoTransferPlan(value:import('./assets.js').MizuhoTransferPlan,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('保管庫を解除してください。');
-    const next=clone(this.assetsDocument);
+    const next=clone(editor?.document??this.assetsDocument);
     next.mizuhoTransferPlan=validateMizuhoPlan(value);
     if(value.enabled)updateCardDebitRoutes(next,{...next.cardDebitAccounts,'rakuten-mizuho':'mizuho-bank'},new Date().toLocaleDateString('sv-SE'));
-    await this.commitAssets(next);
+    await this.commitAssets(next,undefined,undefined,undefined,undefined,editor);
   }
   async setCardDebitAccounts(value:Record<string,AssetAccountId>):Promise<void> {
     if(!this.key)throw new Error('保管庫を解除してください。');
@@ -1798,9 +1809,9 @@ export class LiveVault {
     await this.commitAssets(next);
   }
   /** Atomically persist preference + debit account settings in one encrypted assets write. */
-  async setCardConfiguration(preferences:Record<string,CardPreference>,debits:Record<string,AssetAccountId>):Promise<void> {
+  async setCardConfiguration(preferences:Record<string,CardPreference>,debits:Record<string,AssetAccountId>,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
-    const next=clone(this.assetsDocument);
+    const next=clone(editor?.document??this.assetsDocument);
     const cleanPrefs=validateCardPreferences(preferences)??{};
     const cleanDebits=validateCardDebitAccounts(debits)??{};
     if(next.mizuhoTransferPlan?.enabled&&cleanDebits['rakuten-mizuho']!=='mizuho-bank')
@@ -1833,7 +1844,7 @@ export class LiveVault {
     }:undefined;
     next.cardPreferences=cleanPrefs;
     updateCardDebitRoutes(next,cleanDebits,today);
-    await this.commitAssets(next,undefined,undefined,rateGuard);
+    await this.commitAssets(next,undefined,undefined,rateGuard,undefined,editor);
   }
   async setCardPreferences(value:Record<string,CardPreference>):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
@@ -1881,7 +1892,7 @@ export class LiveVault {
   }
   /** A single serialized assets document is saved with Graph ETag and three-way merge. */
   private assetsSaving=false;
-  private async commitAssets(local:AssetsDocument,historyGuard?:{base:AssetsDocument;expected:ContractOrigin},noUse?:{month:string;confirmed:boolean},rateGuard?:(current:AssetsDocument)=>void,replay?:SettingsReplay<AssetsDocument>):Promise<void> {
+  private async commitAssets(local:AssetsDocument,historyGuard?:{base:AssetsDocument;expected:ContractOrigin},noUse?:{month:string;confirmed:boolean},rateGuard?:(current:AssetsDocument)=>void,replay?:SettingsReplay<AssetsDocument>,editor?:AssetEditBase):Promise<void> {
     return traceFinanceOperation('settings-save',async()=>{
     return measureFinancePhase('vault.asset-commit',async()=>{
     if(this.rotating)throw new Error('保管庫の更新・整理中です。');
@@ -1893,8 +1904,9 @@ export class LiveVault {
     if(this.assetsSaving)throw new CloudEditCancelledError('資産設定を保存中です。完了後にもう一度操作してください。');
     if(historyGuard&&!replay&&JSON.stringify(historyGuard.base)!==JSON.stringify(this.assetsDocument))
       throw new CloudEditCancelledError('資産設定が更新されました。最新情報から編集してください。');
-    const guard=this.approvalGuard(),key=this.key,base=clone(replay?.base??this.assetsDocument);
-    const baselineRef=replay?replay.baseRef:this.assetsRef?{...this.assetsRef}:null;
+    this.checkEditBase(editor);
+    const guard=this.approvalGuard(),key=this.key,base=clone(replay?.base??editor?.document??this.assetsDocument);
+    const baselineRef=replay?replay.baseRef:editor?editor.ref:this.assetsRef?{...this.assetsRef}:null;
     const fixedChanges=changedContracts(base,local);
     this.assetsSaving=true;this.settingsRevision++;
     try {
@@ -1907,6 +1919,7 @@ export class LiveVault {
         const remote=attempt===0?firstRemote:await this.client.readAssetSettings(!!noUse);guard();
         if(replay&&!sameRef(remote,replay.expected))throw new CloudEditCancelledError('確認後に設定が更新されました。もう一度保存結果を確認してください。');
         if(baselineRef&&!remote)throw new Error('資産設定ファイルがOneDriveから消失しています。上書きせず停止します。');
+        if(editor&&((baselineRef&&remote?.id!==baselineRef.id)||(this.assetsRef&&remote?.id!==this.assetsRef.id)))throw new Error('資産設定ファイルが置き換わりました。');
         const unchanged=!!remote&&baselineRef?.id===remote.id&&baselineRef.etag===remote.etag;
         const current=remote?(unchanged?clone(base):await decryptAssets(remote.text,key,this.salt)):emptyAssets();
         if(historyGuard&&!sameContract(originContracts(current).find(x=>x.id===historyGuard.expected.id),historyGuard.expected))
@@ -1920,7 +1933,7 @@ export class LiveVault {
           if(!noUse){await this.assertActiveGeneration();guard();}
           if(!this.assetConflictResolver)
             throw new CloudEditCancelledError('別の端末でも同じ資産項目が変更されています。保存を停止しました。最新データを取得して確認してください。');
-          const details=describeAssetsEditCollisions(base,local,current,collisions);
+          const details=describeAssetsEditCollisions(base,local,current,collisions,id=>this.merchantCategories().find(c=>c.id===id)?.name);
           const approved=await this.assetConflictResolver(collisions,details);
           if(!approved)throw new CloudEditCancelledError('同時編集のため保存を中止しました。OneDriveの内容は変更されていません。');
         }
@@ -2049,7 +2062,8 @@ export class LiveVault {
       let checkApprovedLocal:(()=>void)|undefined;
       const run=()=>this.withMutation(guard,async (lease,index)=>{
         checkApprovedLocal?.();
-        const fresh=await this.verifyYearEditScope(explicitIds,guard,moving,targets,index);
+        const fresh=await this.verifyYearEditScope(explicitIds,guard,moving,targets,index,true);
+        if(fresh)this.assertManualPaymentConflicts(items,[...fresh.shards.values()].flatMap(s=>s.document.records));
         const review=this.reviewBatchCollisions(items,fresh?.shards);
         if(approved){
           checkApprovedLocal?.();
@@ -2081,6 +2095,17 @@ export class LiveVault {
     return this.saveBatchInternal(items,undefined,onProgress);
       });
   }
+  /** Only manual-zero overlaps need cross-billing-year checking. Ordinary bill keys stay unchanged. */
+  private assertManualPaymentConflicts(items:readonly BatchItem[],records:readonly CloudRecord[]):void {
+    const manualRecords=records.filter(r=>r.statement.sourceKind==='manual');
+    const manualItems=items.filter(item=>item.statement.sourceKind==='manual');
+    if(!manualRecords.length&&!manualItems.length)return;
+    for(const item of items){
+      if((item.statement.sourceKind==='manual'?records:manualRecords).some(record=>record.id!==item.id&&statementMonthsConflict(record.statement,item.statement)))
+        throw new CloudEditCancelledError('同じカード・支払月の明細が既にあります。最新データを取得して確認してください。');
+    }
+    for(const item of manualItems)if(items.some(other=>other!==item&&statementMonthsConflict(item.statement,other.statement)))throw new CloudEditCancelledError('同じカード・支払月の明細が重複しています。');
+  }
   private async saveBatchInternal(items:BatchItem[],lease?:symbol,onProgress?:(phase:string,done:number,total:number)=>void,deferRefresh=false,approved?:ReadonlyMap<YearBucket,YearApproval>,scope?:CurrentRead):Promise<string[]> {
     const progress=(phase:string,done:number,total:number)=>{try{onProgress?.(phase,done,total);}catch{/* UI feedback cannot interrupt storage. */}};
     return measureFinancePhase('vault.save-batch',async()=>{
@@ -2108,6 +2133,7 @@ export class LiveVault {
       if(!id){id=crypto.randomUUID();this.draftIds.set(item.statement,id);}
       ids.push(id);
       const prior=existingRecords.get(id);
+      if(item.statement.sourceKind==='manual'&&(prior&&prior.statement.sourceKind!=='manual'||item.source||prior?.originalId||!isZeroUsage(item.statement)||item.statement.billingMonth!>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7)))throw new CloudEditCancelledError('請求なし登録の内容が不正、または既存明細があります。');
       before.set(id,prior?clone(prior):null);
       if(item.replace&&!prior)throw new CloudEditCancelledError('差し替え元の明細がありません。最新データを確認してください。');
       if(isConfirmationRegression(prior?.statement,item.statement))throw new CloudEditCancelledError('確定明細を未確定明細で置き換えることはできません。');
@@ -2206,13 +2232,18 @@ export class LiveVault {
     const pendingIds=new Set(pending.ids),months=new Set(pending.items.map(item=>statementMonthKey(item.statement)));
     const copies=new Map<string,Array<{year:YearBucket;record:CloudRecord}>>();
     const byMonth=new Map<string,Array<{year:YearBucket;record:CloudRecord}>>();
+    const paymentRecords:Array<{year:YearBucket;record:CloudRecord}>=[],manualRecords:Array<{year:YearBucket;record:CloudRecord}>=[];
+    const hasManualPending=pending.items.some(item=>item.statement.sourceKind==='manual');
     const deleted=new Map<string,YearBucket[]>();
     for(const [year,shard] of this.shards){
       for(const id of shard.document.deleted){if(!pendingIds.has(id))continue;const years=deleted.get(id)??[];years.push(year);deleted.set(id,years);}
       for(const record of shard.document.records){
         if(pendingIds.has(record.id)){const list=copies.get(record.id)??[];list.push({year,record});copies.set(record.id,list);}
+        const copy={year,record};
+        if(hasManualPending)paymentRecords.push(copy);
+        if(record.statement.sourceKind==='manual')manualRecords.push(copy);
         const month=statementMonthKey(record.statement);
-        if(month&&months.has(month)){const list=byMonth.get(month)??[];list.push({year,record});byMonth.set(month,list);}
+        if(month&&months.has(month)){const list=byMonth.get(month)??[];list.push(copy);byMonth.set(month,list);}
       }
     }
     return pending.items.map(item=>{
@@ -2227,8 +2258,8 @@ export class LiveVault {
       }else if((!before&&!found.length&&!deleted.has(item.id))||(found.length===1&&unchanged(found[0]!)))status='unsaved';
       // A different ID for the same card/month is also an intervening import.
       const monthKey=statementMonthKey(item.statement);
-      const other=(monthKey?byMonth.get(monthKey)??[]:[]).filter(copy=>copy.record.id!==item.id);
-      if(status==='unsaved'&&other.length)status='conflict';
+      const other=[...new Set([...(monthKey?byMonth.get(monthKey)??[]:[]),...(item.statement.sourceKind==='manual'?paymentRecords:manualRecords).filter(copy=>statementMonthsConflict(copy.record.statement,item.statement))])].filter(copy=>copy.record.id!==item.id);
+      if(other.length&&(status==='unsaved'||status==='saved'&&(item.statement.sourceKind==='manual'||other.some(copy=>copy.record.statement.sourceKind==='manual'))))status='conflict';
       const conflictFingerprint=status==='conflict'?JSON.stringify([
         expected,[...found].sort((a,b)=>a.year.localeCompare(b.year)),
         [...(deleted.get(item.id)??[])].sort(),[...other].sort((a,b)=>a.year.localeCompare(b.year)||a.record.id.localeCompare(b.record.id)),
@@ -2403,6 +2434,7 @@ export class LiveVault {
         if(!protectedIds.has(next.id))continue;
         const previous=base.records.find(r=>r.id===next.id);
         const remoteRecord=latest.records.find(r=>r.id===next.id);
+        if(next.statement.sourceKind==='manual'&&remoteRecord&&remoteRecord.statement.sourceKind!=='manual')throw new CloudEditCancelledError('登録済みの実明細を請求なしで置き換えることはできません。');
         if(isConfirmationRegression(remoteRecord?.statement,next.statement))
           throw new CloudEditCancelledError('OneDriveに確定明細があります。未確定明細では置き換えません。');
         if(!previous)continue;
@@ -2422,13 +2454,14 @@ export class LiveVault {
       const duplicates=duplicateStatementMonths(merged.records,protectedIds);
       if(duplicates.length)throw new CloudEditCancelledError(
         `同じカード・請求月の明細がOneDrive側で重複しています（${duplicates.join('、')}）。最新データを取得し、差し替え先を確認してください。`);
-      if(merged.records.some(r=>r.statement.zeroUsage!==undefined&&(!isZeroUsage(r.statement)||importErrors(r.statement,!!r.originalId).length)))throw new CloudEditCancelledError('利用なし明細が競合しました。最新データを確認してください。');
+      if(merged.records.some(r=>(r.statement.zeroUsage!==undefined||r.statement.sourceKind==='manual')&&(!isZeroUsage(r.statement)||importErrors(r.statement,!!r.originalId).length||r.statement.sourceKind==='manual'&&!!(r.originalId||r.originalMonth||r.originalSha256))))throw new CloudEditCancelledError('利用なし明細が競合しました。最新データを確認してください。');
       const encrypted=await encryptDocument(merged,key,this.salt);
       guard();
       try {
         await this.withMutation(guard,async(activeLease,index)=>{
         const scope=!lease?await this.verifyYearEditScope(changedIds,guard,new Set(),new Map([...changedIds].map(id=>[id,year])),index):undefined;
         if(scope&&!sameRef(scope.shards.get(year)?.ref??null,remote))throw new GraphError(412,'preconditionFailed');
+        if(scope)this.assertManualPaymentConflicts(merged.records.filter(r=>protectedIds.has(r.id)).map(r=>({id:r.id,statement:r.statement})),[...scope.shards.values()].flatMap(s=>s.document.records));
         const writerV4Before=this.activeWriterV4;
         const noUseMonths=this.affectedNoUseMonths(latest,merged);
         const checksNoUse=noUseMonths.size>0;
@@ -2494,7 +2527,7 @@ export class LiveVault {
     throw new Error(`${year}年の同時更新が続いています。未保存データを保持して再試行してください。`);
     });
   }
-  async refresh(lease?:symbol,inspectPending=false,hint?:CurrentRead,assetHint?:AssetRead,reconcileDraft?:()=>boolean,decide?:SettingsRecoveryResolver):Promise<VaultRecordView[]> {
+  async refresh(lease?:symbol,inspectPending=false,hint?:CurrentRead,assetHint?:AssetRead,reconcileDraft?:()=>boolean,decide?:SettingsRecoveryResolver,onOutcome?:(outcome:SettingsRecoveryOutcome)=>void):Promise<VaultRecordView[]> {
     return traceFinanceOperation('refresh',async()=>{
     if(lease!==undefined?this.activeMutation!==lease:this.activeMutation!==null)
       throw new CloudEditCancelledError(`${this.assetsSaving||this.rulesSaving?'設定':'明細'}を保存中です。完了後に最新データを取得してください。`);
@@ -2510,7 +2543,7 @@ export class LiveVault {
       throw new CloudEditCancelledError('複数の保存結果を確認できません。保管庫の状態を確認してください。');
     const draftWasValid=!!recovery?.draft?.valid();
     const verifyDraft=()=>{
-      if(recovery&&(recovery!==this.settingsDraftRecovery||draftWasValid&&!recovery.draft?.valid()||reconcileDraft&&!reconcileDraft()))
+      if(recovery&&(recovery!==this.settingsDraftRecovery||reconcileDraft&&!reconcileDraft()))
         throw new CloudEditCancelledError('照合中に編集中の内容が変更されました。入力を保持しました。');
     };
     verifyDraft();
@@ -2550,7 +2583,7 @@ export class LiveVault {
       const effects=settingsEffects(recovery.before,recovery.target,remote.document);
       const intent=settingsEffects(recovery.intentBase,recovery.intent,remote.document,recovery.target);
       const sameBefore=sameRef(remote.ref,recovery.beforeRef);
-      const unchanged=sameBefore&&sameRef(recovery.baseRef,recovery.beforeRef);
+      const unchanged=sameBefore;
       if(remote.ref&&effects.confirmed&&intent.confirmed)outcome='committed';
       else if(unchanged)outcome='unchanged';
       else if(decide){
@@ -2561,14 +2594,15 @@ export class LiveVault {
             const collisions=detectAssetsEditCollisions(b,t,r);
             // The normal merge refuses incompatible payment/route histories; do not bypass it.
             mergeAssets(b,t,r,new Date().toISOString(),true);
-            review={...review,conflict:!!collisions.length,assets:describeAssetsEditCollisions(b,t,r,collisions)};
+            review={...review,conflict:!!collisions.length,assets:describeAssetsEditCollisions(b,t,r,collisions,id=>listCategories(rules.document).find(c=>c.id===id)?.name)};
             if(collisions.some(c=>c.field==='paymentHistory'))review.canRetry=false;
           }else{
             const collisions=detectRuleEditCollisions(recovery.intentBase as MerchantRulesDocument,recovery.intent as MerchantRulesDocument,rules.document);
-            review={...review,conflict:!!collisions.length,rules:collisions};
+            review={...review,conflict:!!collisions.length,rules:labelRuleEditCollisions(collisions,recovery.intent as MerchantRulesDocument,rules.document,recovery.intentBase as MerchantRulesDocument)};
           }
         }catch{review.canRetry=false;review.conflict=true;}
         const choice=await decide(review);guard();verifyLocalRevision();verifyDraft();
+        if(choice!=='cancel'&&draftWasValid&&!recovery.draft?.valid())throw new CloudEditCancelledError('確認中に入力が変更されました。');
         if(choice==='remote'||choice==='local'&&review.canRetry){
           // Approval is bound to the exact reviewed state; a later edit requires another review.
           await verifyRemoteLock();guard();await this.verifyCurrentRead(current,rules.ref,assets.ref,guard,!!assets.document.cardNoUseMonths?.length);guard();await verifyRemoteLock();guard();verifyLocalRevision();verifyDraft();
@@ -2587,21 +2621,24 @@ export class LiveVault {
     if(blocked!=='assets'||recovery&&(outcome==='committed'||outcome==='remote'||outcome==='unchanged')){
       this.assetsDocument=assets.document;this.assetsRef=assets.ref;
     }
+    const retried=outcome==='retry';
     if(recovery&&outcome==='retry'){
       const remote=recovery.domain==='assets'?assets:rules;
-      await recovery.retry(recovery,remote.ref,()=>{guard();verifyDraft();});
+      await recovery.retry(recovery,remote.ref,()=>{guard();verifyDraft();if(draftWasValid&&!recovery.draft?.valid())throw new CloudEditCancelledError('確認中に入力が変更されました。');});
       guard();outcome='committed';
     }
     if(recovery&&outcome!=='pending'){
-      if(draftWasValid&&!recovery.draft?.valid()){
-        // The write may have completed, but a newer draft must never be cleared or silently rebased.
-        throw new CloudEditCancelledError('保存結果の確認中に入力が変更されました。編集中の内容は保持しています。');
-      }
       this.settingsDraftRecovery=null;
       if(recovery.domain==='assets')this.assetsNeedRefresh=false;else this.rulesNeedRefresh=false;
-      if(draftWasValid&&(outcome==='committed'||outcome==='remote'))recovery.draft?.committed(outcome);
-      recovery.draft?.settled?.();
+      const exactDraft=recovery.draft?.valid();
+      if(exactDraft&&(outcome==='committed'||outcome==='remote'))recovery.draft?.committed(outcome);
+      // Only the original editor receives its own acknowledged submission as a baseline.
+      // Do not replace any unrelated draft's baseline with the remote document.
+      const confirmedBase=!exactDraft&&outcome==='committed'?{owner:this,document:clone(recovery.intent),ref:null,guard:this.approvalGuard()}:undefined;
+      recovery.draft?.settled?.(outcome==='retry'||retried?'retried':outcome,confirmedBase);
+      onOutcome?.(outcome==='retry'||retried?'retried':outcome);
     }else if(!this.settingsDraftRecovery){this.rulesNeedRefresh=false;this.assetsNeedRefresh=false;}
+    else if(recovery)onOutcome?.('pending');
     // Do not clear the pending write barrier on unrelated reads or dismissal.
     return this.records();
       });

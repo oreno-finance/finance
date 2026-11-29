@@ -1,5 +1,5 @@
 export type Provider = 'rakuten' | 'jcb' | 'view' | 'smbc' | 'goldpoint' | 'unknown';
-export type SourceKind = 'pdf' | 'paste' | 'csv';
+export type SourceKind = 'pdf' | 'paste' | 'csv' | 'manual';
 export type ConfirmationState = 'confirmed' | 'provisional' | 'unknown';
 
 export interface CardDefinition {
@@ -37,7 +37,7 @@ export interface ParsedStatement {
   paymentDate: string | null;  // YYYY-MM-DD
   statedTotal: number | null;
   confirmation: ConfirmationState;
-  /** Explicit issuer evidence of no charges; no debit date or dummy rows. */
+  /** Explicit issuer evidence or manual confirmation of no charges; no debit date or dummy rows. */
   zeroUsage?: true;
   rows: ImportRow[];
   warnings: string[];
@@ -51,10 +51,16 @@ export function calculatedTotal(statement: ParsedStatement): number {
   return statement.rows.reduce((sum, row) => sum + row.amount, 0);
 }
 
-/** Only the strict issuer-verified empty PDF shape represents a zero-usage statement. */
+/** Manual confirmation and strict issuer-verified empty PDF are distinct sources. */
 export function isZeroUsage(s:ParsedStatement):boolean {
-  return s.zeroUsage===true&&Array.isArray(s.rows)&&s.provider==='rakuten'&&s.sourceKind==='pdf'&&s.confirmation==='confirmed'&&
+  return s.zeroUsage===true&&Array.isArray(s.rows)&&((s.provider==='rakuten'&&s.sourceKind==='pdf')||(s.sourceKind==='manual'&&!!s.cardId&&getCard(s.cardId)?.provider===s.provider))&&s.confirmation==='confirmed'&&
     s.statedTotal===0&&s.paymentDate===null&&!!s.billingMonth&&/^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(s.billingMonth)&&s.rows.length===0;
+}
+/** Manual records store the selected payment month in the existing year/month slot. */
+export function createManualZeroStatement(cardId:string,period:string,todayMonth=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7)):ParsedStatement {
+  const card=getCard(cardId);
+  if(!card||!/^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(period)||period>todayMonth)throw new Error('カードと確定済みの支払年月を指定してください。');
+  return {provider:card.provider,cardId:card.id,sourceKind:'manual',sourceName:'請求なし（手動登録）',billingMonth:period,paymentDate:null,statedTotal:0,confirmation:'confirmed',zeroUsage:true,rows:[],warnings:[]};
 }
 /** Payment month for real debits; explicit empty statements use their billed month. */
 export function statementPeriod(s:ParsedStatement):string|null {

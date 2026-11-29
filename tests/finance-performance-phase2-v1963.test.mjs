@@ -321,3 +321,38 @@ test('retry after a second lost response retains the same draft and does not res
  await vault.refreshSettingsDraft(()=>true,async()=>{assert.fail('confirmed retry requires no prompt');});
  assert.deepEqual(outcomes,['committed']);assert.equal(state.writes,2);assert.equal(vault.hasSettingsWriteRecovery,false);
 });
+
+test('a changed balance input does not prevent read-only confirmation of the sent ID',async()=>{
+ for(const committed of [true,false]){
+  const {vault,driver,state}=await vaultDriver(),write=driver.writeAssetSettings.bind(driver);
+  const entry={id:'fixture-old-observation',accountId:'rakuten-bank',balance:1000,observedAt:'2026-11-28T00:00:00.000Z'};
+  driver.writeAssetSettings=async(...args)=>{if(committed)await write(...args);throw new Error('fixture lost response');};
+  let failed;try{await vault.addBalanceSnapshot(entry);}catch(e){failed=e;}
+  let cleared=0,outcome;vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>false,()=>cleared++);
+  const count=state.writes;
+  await vault.refreshSettingsDraft(()=>true,undefined,value=>outcome=value);
+  assert.equal(outcome,committed?'committed':'unchanged');assert.equal(cleared,0);assert.equal(state.writes,count);
+  assert.equal(vault.hasSettingsWriteRecovery,false);
+  driver.writeAssetSettings=write;
+  await vault.addBalanceSnapshot({...entry,id:'fixture-new-observation',balance:1200,observedAt:'2026-11-28T09:00:00.000Z'});
+  assert.equal(vault.assetSettings().snapshots.length,committed?2:1);
+ }
+});
+
+test('acknowledged card history is the edit base for a later edit, not the old ETag or unrelated remote fields',async()=>{
+ const {vault,driver,state,key,salt}=await vaultDriver(),write=driver.writeAssetSettings.bind(driver);
+ const future=`${new Date().getFullYear()+2}-01-01`,earlier=`${new Date().getFullYear()+1}-01-01`;
+ const pref=(date,rate)=>({pointRatePercent:rate,pointRateHistory:[{effectiveOn:'1900-01-01',ratePercent:2},{effectiveOn:date,ratePercent:rate}]});
+ await vault.setCardConfiguration({'rakuten-mizuho':pref(future,1)},{});
+ driver.writeAssetSettings=async(...args)=>{await write(...args);throw new Error('fixture response lost');};
+ let failed;try{await vault.setCardConfiguration({'rakuten-mizuho':pref(earlier,1)},{});}catch(e){failed=e;}
+ assert.equal(failed?.name,'CloudWriteUncertainError');
+ let base,cleared=0;vault.registerSettingsDraftRecovery(failed,'assets','カード設定',()=>false,()=>cleared++,(_outcome,confirmed)=>base=confirmed);
+ const remote=await decryptAssets(state.assetCipher,key,salt);remote.birthMonth='2000-01';remote.cardPreferences.amazon={name:'別端末の設定'};
+ state.assetCipher=await encryptAssets(remote,key,salt);state.etag='"99"';driver.writeAssetSettings=write;
+ await vault.refreshSettingsDraft(()=>true,async()=>{assert.fail('confirmed submission does not need approval');});
+ assert.equal(cleared,0);assert.equal(base.ref,null);assert.equal(base.document.cardPreferences['rakuten-mizuho'].pointRateHistory.at(-1).effectiveOn,earlier);
+ await vault.setCardConfiguration({'rakuten-mizuho':pref(earlier,1.2)}, {},base);
+ const saved=await decryptAssets(state.assetCipher,key,salt);assert.equal(saved.cardPreferences['rakuten-mizuho'].pointRatePercent,1.2);
+ assert.equal(saved.cardPreferences.amazon.name,'別端末の設定');assert.equal(saved.birthMonth,'2000-01');assert.equal(state.writes,3);
+});

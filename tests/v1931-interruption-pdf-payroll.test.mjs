@@ -31,7 +31,7 @@ test('lock, refresh, sign-in, and beforeunload share the interruption state',()=
     'assetsUi?.isBusy()','subscriptionsUi?.isBusy()','cardSettingsUi?.isBusy()',
     'reportsUi?.isBusy()','liveVault?.isRotating','liveVault?.hasPendingYearBatch'])
     assert.ok(main.includes(reason),`Missing operation ${reason}`);
-  assert.match(main,/onLock:async\(\)=>\{\s*if\(!await confirmInterruption\('ロック'\)\)return false/);
+  assert.match(main,/onLock:async\(label='ロック',auth=\(\)=>true\)=>\{\s*if\(!await confirmInterruption\(label,label!=='ロック'\)\|\|!auth\(\)\)return false/);
   assert.match(main,/hasUnsavedChanges:\(\)=>\{const state=interruptionState\(\)/);
   assert.match(main,/canNavigate:\(\)=>confirmInterruption\('認証画面へ移動'\)/);
   assert.match(main,/window\.addEventListener\('beforeunload',[\s\S]*?hasInterruptionRisk\(state\)/);

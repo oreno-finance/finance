@@ -1,14 +1,15 @@
+import { formatSettingsConflictValue, settingsConflictLabels } from './cloud/assets.js';
 import { legacyCardCostForRule, legacyRuleFixedCost, ruleFixedCharge, prepareCardFixedRule, editRuleFixedDraft, ruleFixedState } from './fixed-costs/rule-fixed-costs.js';
 import { bindModalDismiss, requestConfirmation, confirmationPending, cancelAllConfirmations } from './ui/modal.js';
 import { formatYen, formatDate, formatMonth, formatPoints, formatNumber } from './ui/formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './ui/period-navigator.js';
-import { CARDS, calculatedTotal, getCard, isZeroUsage } from './models/types.js';
+import { CARDS, calculatedTotal, getCard, isZeroUsage, createManualZeroStatement } from './models/types.js';
 import { parseStatementText } from './importers/statement-parser.js';
 import { parsePdfFile, assertPdfLimits } from './importers/pdf-reader.js';
 import { decodeCardCsv, identifyCardCsv, parseCardCsv } from './importers/card-csv.js';
 import { cardPaymentDate } from './importers/payment-date.js';
 import { prepareStatementRevision, isConfirmationOnlyRevision } from './importers/revision-review.js';
-import { planStatementImport, statementSignature } from './importers/import-policy.js';
+import { planStatementImport, statementSignature, statementMonthsConflict } from './importers/import-policy.js';
 import { hasVault, unlockVault, readStatements, readOriginal, exportEncryptedBackup, deleteLegacyVault, lockVault } from './storage/encrypted-vault.js';
 import { verifyLegacyMigration, verifyDownloadedBackup } from './storage/legacy-cleanup.js';
 import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, cloudConnectionNotice, cloudConnectionPending, recordCloudConnectionFailure } from './cloud/cloud-settings.js';
@@ -16,7 +17,7 @@ import { syncFinanceCloudGates } from './ui/cloud-gate.js';
 import { LiveVault, CloudWriteUncertainError, CloudEditCancelledError, BrowserKeyGenerationChangedError } from './cloud/live-vault.js';
 import { GraphError } from './cloud/onedrive-api.js';
 import { readBrowserKey, rememberBrowserKey, forgetBrowserKey, applyBrowserRetentionChoice, isBrowserRemembered, InvalidRememberedBrowserKeyError, isManuallyLocked, setManualLock, notifyOtherFinanceTabs, beginBrowserRetention, browserLockEpoch, CROSS_TAB_LOCK_KEY } from './cloud/remembered-browser.js';
-import { displayMerchant, matchingSortedRule, sortedRules, normalizeMerchant, fixedRuleEligible, fixedRuleKey, PALETTE } from './cloud/merchant-rules.js';
+import { displayMerchant, listCategories, matchingSortedRule, sortedRules, normalizeMerchant, fixedRuleEligible, fixedRuleKey, PALETTE } from './cloud/merchant-rules.js';
 import { importErrors, importDisplayErrors, cardSelectionPending, duplicateMonths, redundantImportDrafts } from './importers/batch-policy.js';
 import { prioritizedIndices, orderedPreviewRows } from './ui/preview-order.js';
 import { calendarBillingPeriod, filteredStatementIndices } from './ui/manage-filter.js';
@@ -110,6 +111,7 @@ let editingRuleId = null;
 let rulesBusy = false;
 let categoryDraft = null;
 let categoryBaseline = [];
+let ruleRecoveryBase, categoryRecoveryBase;
 let categorySaving = false;
 const ordinaryConfirmationOwner = {};
 let cloudRefreshing = false;
@@ -177,7 +179,7 @@ function refreshInterruptionState() {
     const state = interruptionState();
     // Report drafts are session-local and refreshCloud never resets reportsUi.
     const recoverable = liveVault?.recoverableSettingsDraft;
-    return { ...state, unsaved: state.unsaved.filter(reason => reason !== '月次レポートのメモ' && reason !== '結果未確認の設定保存' && reason !== recoverable) };
+    return { ...state, unsaved: state.unsaved.filter(reason => reason !== '月次レポートのメモ' && reason !== '結果未確認の設定保存' && reason !== recoverable && !(liveVault?.hasSettingsWriteRecovery && ['口座設定', 'カード設定', '固定費の編集', 'カテゴリー編集', '利用先ルール'].includes(reason))) };
 }
 function assertRefreshSafe(state = interruptionState()) {
     if (state.busy.length)
@@ -196,16 +198,17 @@ function interruptionDraftFingerprint() {
     return JSON.stringify([draftInputRevision, pending(), failedImports, categoryDraft, categoryBaseline, ruleFormFingerprint(),
         $('paste-input').value, clipboardHtml]);
 }
-async function confirmInterruption(label) {
+async function confirmInterruption(label, always = false) {
     const state = interruptionState();
     if (currentModal !== null || $('legacy-cleanup-dialog').open || state.busy.length) {
         operationResult(`${state.busy.join('・') || '保管庫の操作'}が進行中です。${label}はできません。`, 'warn');
         return false;
     }
-    if (!state.unsaved.length)
+    if (!state.unsaved.length && !always)
         return true;
     const valid = confirmationContext(), baseline = interruptionDraftFingerprint();
-    if (!await requestConfirmation({ owner: securityConfirmationOwner, title: `未保存の変更を破棄して${label}しますか？`, message: `未保存の${state.unsaved.join('・')}があります。保存していない内容は失われます。`, acceptLabel: `破棄して${label}`, cancelLabel: '編集を続ける', destructive: true }))
+    const dirty = state.unsaved.length > 0;
+    if (!await requestConfirmation({ owner: securityConfirmationOwner, title: dirty ? `未保存の変更を破棄して${label}しますか？` : `${label}しますか？`, message: dirty ? `未保存の${state.unsaved.join('・')}があります。保存していない内容は失われます。` : '現在の保管庫をロックします。', acceptLabel: dirty ? `破棄して${label}` : label, cancelLabel: dirty ? '編集を続ける' : 'キャンセル', destructive: dirty }))
         return false;
     const next = interruptionState();
     if (!valid() || next.busy.length || currentModal !== null || $('legacy-cleanup-dialog').open || JSON.stringify(next.unsaved) !== JSON.stringify(state.unsaved) || baseline !== interruptionDraftFingerprint()) {
@@ -437,6 +440,7 @@ function clearUnlockedFinanceViews() {
     if (currentModal !== null)
         modalClose(false);
     closeImportAddDialog();
+    closeManualZeroDialog();
     $('paste-input').value = '';
     clipboardHtml = '';
     lockVault();
@@ -445,6 +449,7 @@ function clearUnlockedFinanceViews() {
     resetRuleEditor();
     categoryDraft = null;
     categoryBaseline = [];
+    categoryRecoveryBase = undefined;
     const recentDialog = $('recent-merchants-dialog');
     if (recentDialog.open)
         recentDialog.close();
@@ -610,7 +615,7 @@ function createStatementEntry(index, withDelete) {
     amount.textContent = yen(statement.statedTotal);
     const flag = document.createElement('span');
     flag.className = `statement-flag ${state}`;
-    flag.textContent = collision === 'duplicate' ? '同一明細・重複' : collision === 'revision' ? (confirmationOnlyImport(statement) ? '確定更新待ち' : '差し替え確認') : collision === 'blocked' ? '競合・要確認' : statement.sourceKind === 'csv' && !statement.paymentDate ? '引落日未設定' : state === 'review' ? '要確認' : state === 'selection' ? 'カード選択待ち' : statement.confirmation === 'unknown' ? '確定状態不明' : state === 'provisional' ? '暫定明細' : isZeroUsage(statement) ? '利用なし確認済み' : '照合OK';
+    flag.textContent = collision === 'duplicate' ? '同一明細・重複' : collision === 'revision' ? (confirmationOnlyImport(statement) ? '確定更新待ち' : '差し替え確認') : collision === 'blocked' ? '競合・要確認' : statement.sourceKind === 'csv' && !statement.paymentDate ? '引落日未設定' : state === 'review' ? '要確認' : state === 'selection' ? 'カード選択待ち' : statement.confirmation === 'unknown' ? '確定状態不明' : state === 'provisional' ? '暫定明細' : isZeroUsage(statement) ? statement.sourceKind === 'manual' ? '請求なし（手動）' : '利用なし確認済み' : '照合OK';
     // Save state is shown in the batch action / management status, not on every list row.
     right.append(amount, flag);
     left.append(title, subtitle);
@@ -656,7 +661,7 @@ function updateImportUploadFeedback() {
     const messages = [...(inDialog ? currentUploadFailures : []), ...(importUploadFeedback ? [importUploadFeedback] : [])];
     node.textContent = messages.join('\n');
     node.classList.toggle('hidden', messages.length === 0);
-    $('import-clear-errors').classList.toggle('hidden', currentUploadFailures.length === 0);
+    $('import-clear-errors').classList.toggle('hidden', failedImports.length === 0);
 }
 function openImportAddDialog() {
     if (filesBusy || revisionBusy || batchBusy)
@@ -892,17 +897,18 @@ function renderSummary() {
     previewEmpty.classList.add('hidden');
     previewContent.classList.remove('hidden');
     $('card-display').textContent = cardDisplayName(s.cardId) ?? 'カード未確定';
-    $('card-display').classList.toggle('hidden', s.provider === 'rakuten' || s.provider === 'smbc' && s.sourceKind !== 'csv');
+    $('card-display').classList.toggle('hidden', s.sourceKind !== 'manual' && (s.provider === 'rakuten' || s.provider === 'smbc' && s.sourceKind !== 'csv'));
     const rakutenChoice = $('import-rakuten-choice');
-    rakutenChoice.classList.toggle('hidden', s.provider !== 'rakuten');
+    rakutenChoice.classList.toggle('hidden', s.provider !== 'rakuten' || s.sourceKind === 'manual');
     const smbcChoice = $('import-smbc-choice');
-    smbcChoice.classList.toggle('hidden', s.provider !== 'smbc' || s.sourceKind === 'csv');
+    smbcChoice.classList.toggle('hidden', s.provider !== 'smbc' || s.sourceKind === 'csv' || s.sourceKind === 'manual');
     for (const choice of [rakutenChoice, smbcChoice]) {
         for (const radio of choice.querySelectorAll('input[type=radio]')) {
             radio.checked = radio.value === s.cardId;
             radio.disabled = batchBusy || filesBusy || revisionBusy || !!liveVault?.hasPendingYearBatch || savedIds.has(s);
         }
     }
+    $('detail-month').previousElementSibling.textContent = s.sourceKind === 'manual' ? '支払月' : '請求月';
     $('detail-month').textContent = s.billingMonth ? `${s.billingMonth.slice(0, 4)}年${Number(s.billingMonth.slice(5))}月` : '未取得';
     $('detail-date').textContent = isZeroUsage(s) ? '引落なし' : s.sourceKind === 'csv' && !s.paymentDate ? '未設定' : dateDisplay(s.paymentDate);
     $('detail-count').textContent = `${s.rows.length}件`;
@@ -928,7 +934,7 @@ function renderSummary() {
     else if (s.confirmation === 'provisional')
         setBadgeState('pill info', '暫定明細・照合OK');
     else if (isZeroUsage(s))
-        setBadgeState('pill good', '利用なし確認済み');
+        setBadgeState('pill good', s.sourceKind === 'manual' ? '請求なし（手動）' : '利用なし確認済み');
     else if (s.confirmation === 'unknown')
         setBadgeState('pill warn', '確定状態不明');
     else
@@ -1140,7 +1146,7 @@ function renderRows() {
     if (!s.rows.length) {
         const tr = document.createElement('tr'), td = document.createElement('td');
         td.colSpan = 4;
-        td.textContent = isZeroUsage(s) ? '請求0円・取引なし（PDF確認済み）' : '取引がありません。明細の管理から修正するか、読み直してください。';
+        td.textContent = isZeroUsage(s) ? (s.sourceKind === 'manual' ? '請求0円・取引なし（手動登録）' : '請求0円・取引なし（PDF確認済み）') : '取引がありません。明細の管理から修正するか、読み直してください。';
         tr.append(td);
         rowBody.append(tr);
         return;
@@ -1218,7 +1224,16 @@ function updateBatchStatus() {
     $('batch-description').textContent = eligible.length && errorCount ? status : '';
 }
 /** One adapter supplies the state and actions; every gated page uses the same UI. */
+let shownSettingsUnconfirmed = false;
 function syncCloudGate() {
+    const unconfirmed = !!liveVault?.unlocked && !!liveVault.hasUnconfirmedSettings;
+    for (const node of document.querySelectorAll('.settings-unconfirmed-notice'))
+        node.hidden = !unconfirmed;
+    if (shownSettingsUnconfirmed !== unconfirmed) {
+        shownSettingsUnconfirmed = unconfirmed;
+        if (!$('reports-view').classList.contains('hidden'))
+            reportsUi?.refreshSource();
+    }
     const notice = cloudConnectionNotice();
     const opening = cloudStartupRunning || currentModal !== null;
     const checking = opening || notice.kind === 'checking' || (!liveVault?.unlocked && cloudConnectionPending());
@@ -1389,7 +1404,7 @@ function updateCloudStatus(message) {
     syncCloudGate();
 }
 /** The values are shown only in a local browser confirmation, never transmitted. */
-const collisionLabel = {
+const collisionLabel = { ...settingsConflictLabels,
     balance: '残高', observedAt: '残高確認日時', amount: '金額', usedOn: '利用日', merchant: '利用先', description: '補足',
     merchantOverride: '表示名', statedTotal: '請求総額', paymentDate: '引落日', billingMonth: '請求月',
     name: '名称', displayName: '表示名', pattern: '一致文字列', patterns: '一致候補', mode: '一致方法',
@@ -1398,14 +1413,8 @@ const collisionLabel = {
     nisaCardRule: 'NISAのカード積立', payrollDepositAccount: '給与の入金先', payrollAutoPassphrase: '給与の自動取得設定',
     birthMonth: '生年月', mizuhoTransferPlan: 'みずほ送金予測',
 };
-function collisionValue(value) {
-    if (value === undefined || value === null || value === '')
-        return '未設定';
-    if (typeof value === 'number')
-        return value.toLocaleString('ja-JP');
-    if (typeof value === 'string')
-        return value.slice(0, 75);
-    return JSON.stringify(value).slice(0, 90);
+function collisionValue(value, field = '') {
+    return formatSettingsConflictValue(field, value, id => liveVault?.merchantCategories().find(c => c.id === id)?.name, id => cardDisplayName(id) ?? undefined);
 }
 async function confirmCloudConflicts(title, rows) {
     if (!liveVault?.unlocked || rows.length > 50)
@@ -1418,8 +1427,8 @@ async function confirmSettingsRecovery(review) {
     const valid = confirmationContext();
     if (!liveVault?.unlocked)
         return 'cancel';
-    const rows = review.domain === 'assets' ? (review.assets ?? []).map(item => ({ label: item.label, field: item.field, local: item.localValue, remote: item.remoteValue })) :
-        (review.rules ?? []).map(item => ({ label: item.ruleId.startsWith('category:') ? `カテゴリー ${item.ruleId.slice(9)}` : `利用先ルール ${item.ruleId.slice(0, 16)}`, field: item.field, local: collisionValue(item.local), remote: collisionValue(item.remote) }));
+    const rows = review.domain === 'assets' ? (review.assets ?? []).map(item => ({ label: item.label, field: collisionLabel[item.field] ? item.field : '設定内容', local: item.localValue, remote: item.remoteValue })) :
+        (review.rules ?? []).map(item => ({ label: item.label ?? '利用先・カテゴリー設定', field: item.field, local: item.localLabel ?? (item.field === 'cardId' && typeof item.local === 'string' ? cardDisplayName(item.local) ?? 'カード' : collisionValue(item.local, item.field)), remote: item.remoteLabel ?? (item.field === 'cardId' && typeof item.remote === 'string' ? cardDisplayName(item.remote) ?? 'カード' : collisionValue(item.remote, item.field)) }));
     const details = rows.map(item => `・${item.label} / ${collisionLabel[item.field] ?? item.field}\n  この端末：${item.local}\n  OneDrive：${item.remote}`).join('\n');
     const canRetry = review.canRetry && rows.length <= 50;
     const message = (details && rows.length <= 50 ? details + '\n\n' : '') + (canRetry
@@ -1473,12 +1482,12 @@ async function startCloud() {
             const authAccountId = activeMicrosoftAccountId();
             liveVaultRememberContext = authAccountId ? { clientId: clientIdForTab(), homeAccountId: authAccountId } : null;
             const resolverVault = liveVault;
-            liveVault.setAssetConflictResolver((collisions, details = []) => resolverVault === liveVault && confirmCloudConflicts('資産設定に同時編集があります', collisions.map((item, i) => ({ label: details[i]?.label ?? item.itemId, field: item.field,
+            liveVault.setAssetConflictResolver((collisions, details = []) => resolverVault === liveVault && confirmCloudConflicts('資産設定に同時編集があります', collisions.map((item, i) => ({ label: details[i]?.label ?? '資産設定', field: collisionLabel[item.field] ? item.field : '設定内容',
                 local: details[i]?.localValue ?? '変更あり', remote: details[i]?.remoteValue ?? '別端末で変更あり' }))));
             liveVault.setStatementConflictResolver(collisions => resolverVault === liveVault && confirmCloudConflicts('カード明細に同時編集があります', collisions.map(item => ({ label: `明細 ${item.recordId.slice(0, 12)} / ${item.path.replace(/^record\.statement\./, '')}`,
                 field: item.path.split('.').at(-1) ?? item.path, local: collisionValue(item.local), remote: collisionValue(item.remote) }))));
-            liveVault.setRuleConflictResolver(collisions => resolverVault === liveVault && confirmCloudConflicts('利用先ルール・カテゴリーに同時編集があります', collisions.map(item => ({ label: item.ruleId.startsWith('category:') ? `カテゴリー ${item.ruleId.slice(9)}` : `利用先ルール ${item.ruleId.slice(0, 16)}`,
-                field: item.field, local: collisionValue(item.local), remote: collisionValue(item.remote) }))));
+            liveVault.setRuleConflictResolver(collisions => resolverVault === liveVault && confirmCloudConflicts('利用先ルール・カテゴリーに同時編集があります', collisions.map(item => ({ label: item.label ?? '利用先・カテゴリー設定',
+                field: item.field, local: item.localLabel ?? (item.field === 'cardId' && typeof item.local === 'string' ? cardDisplayName(item.local) ?? 'カード' : collisionValue(item.local, item.field)), remote: item.remoteLabel ?? (item.field === 'cardId' && typeof item.remote === 'string' ? cardDisplayName(item.remote) ?? 'カード' : collisionValue(item.remote, item.field)) }))));
             assetsUi?.render();
             futureUi?.render();
             cardSettingsUi?.render();
@@ -1570,6 +1579,14 @@ async function startCloud() {
         }
     });
 }
+function preserveSettingsRecoveryDrafts(vault) {
+    assetsUi?.preserveRecoveryDrafts();
+    cardSettingsUi?.preserveRecoveryDrafts();
+    if (ruleFormHasChanges() && !ruleRecoveryBase)
+        ruleRecoveryBase = vault.captureRuleEditBase();
+    if (categoryDraft && !categoryRecoveryBase)
+        categoryRecoveryBase = vault.captureRuleEditBase();
+}
 async function refreshCloud(interactive = true) {
     return traceFinanceOperation('refresh', async () => {
         if (cloudStartupRunning || currentModal !== null)
@@ -1584,17 +1601,23 @@ async function refreshCloud(interactive = true) {
         if (!liveVault.unlocked) {
             if (!await askVault('unlock'))
                 throw new Error('既存保管庫のロック解除をキャンセルしました。');
-            return;
+            return false;
         }
         assertRefreshSafe(refreshInterruptionState());
         cloudRefreshing = true;
         try {
-            const current = liveVault;
-            const fresh = current.hasSettingsWriteRecovery
+            const current = liveVault, recovering = current.hasSettingsWriteRecovery;
+            let recoveryOutcome = 'pending';
+            if (recovering)
+                preserveSettingsRecoveryDrafts(current);
+            const fresh = recovering
                 ? await current.refreshSettingsDraft(() => {
                     const state = refreshInterruptionState();
-                    return liveVault === current && current.unlocked && !state.unsaved.length && state.busy.every(reason => reason === 'OneDriveの更新');
-                }, interactive ? confirmSettingsRecovery : undefined)
+                    const safe = liveVault === current && current.unlocked && !state.unsaved.length && state.busy.every(reason => reason === 'OneDriveの更新');
+                    if (safe)
+                        preserveSettingsRecoveryDrafts(current);
+                    return safe;
+                }, interactive ? confirmSettingsRecovery : undefined, outcome => { recoveryOutcome = outcome; })
                 : await current.refresh();
             // Never overwrite local state if a different vault has been connected.
             if (current !== liveVault || !current.unlocked)
@@ -1609,8 +1632,11 @@ async function refreshCloud(interactive = true) {
             lastCloudCheckAt = Date.now();
             void assetsUi?.refreshPayroll(payrollHint);
             updateCloudStatus(current.hasSettingsWriteRecovery ? '明細を更新しました。設定の保存結果は未確認です。' : 'OneDriveから最新の明細を取得しました。');
-            if (current.hasSettingsWriteRecovery && interactive)
-                operationResult('設定の保存結果は未確認です。入力を保持しています。', 'warn');
+            if (recovering && interactive) {
+                const messages = { committed: '保存済みであることを確認しました。新しい入力は保持しています。', remote: '最新データを採用しました。送信後の入力は保持しています。', unchanged: '未保存であることを確認しました。入力を保持しています。再試行できます。', retried: '送信時の内容を保存しました。', pending: '設定の保存結果は未確認です。入力を保持しています。' };
+                operationResult(messages[recoveryOutcome], recoveryOutcome === 'pending' ? 'warn' : 'good');
+            }
+            return recovering;
         }
         finally {
             cloudRefreshing = false;
@@ -1964,6 +1990,8 @@ function showView(view) {
     }
     if (view !== 'import')
         closeImportAddDialog();
+    if (view !== 'import' && view !== 'manage')
+        closeManualZeroDialog();
     $('manage-back-summary').classList.toggle('hidden', view !== 'manage' || !manageReturnToSummary);
     $('manage-back-analysis').classList.toggle('hidden', view !== 'manage' || !activeAnalysisDrilldown || fromHome || manageReturnToSummary);
     $('manage-back-home').classList.toggle('hidden', view !== 'manage' || returnToHome !== 'manage');
@@ -2131,7 +2159,7 @@ function updateManagerEditState(s) {
     $('manage-points').querySelector('strong').textContent = s.cardId && !displayIssues(s).length ? formatPoints(statementPoints(s, liveVault?.unlocked ? liveVault.assetSettings().cardPreferences : undefined)) : '—';
     $('manage-save').disabled = batchBusy || filesBusy || !hasUnsavedChanges(s);
     const errors = displayIssues(s);
-    $('manage-validation').textContent = errors.length ? `要修正：${errors.join(' / ')}` : cardSelectionPending(s) ? 'カード選択待ち' : hasUnsavedChanges(s) ? '変更は保存ボタンを押すまで反映されません。' : isZeroUsage(s) ? '請求0円・取引なし（PDF確認済み）' : s.confirmation === 'unknown' ? '金額照合OK・確定状態不明。カード会社で請求確定を確認してください。' : s.confirmation === 'provisional' ? '金額照合OK・暫定明細。カード会社で請求確定を確認してください。' : '確定明細・照合OK。';
+    $('manage-validation').textContent = errors.length ? `要修正：${errors.join(' / ')}` : cardSelectionPending(s) ? 'カード選択待ち' : hasUnsavedChanges(s) ? '変更は保存ボタンを押すまで反映されません。' : isZeroUsage(s) ? (s.sourceKind === 'manual' ? '請求0円・取引なし（手動登録）' : '請求0円・取引なし（PDF確認済み）') : s.confirmation === 'unknown' ? '金額照合OK・確定状態不明。カード会社で請求確定を確認してください。' : s.confirmation === 'provisional' ? '金額照合OK・暫定明細。カード会社で請求確定を確認してください。' : '確定明細・照合OK。';
     const confirm = $('manage-confirm-statement');
     confirm.classList.toggle('hidden', !canConfirmManagedStatement(s));
     confirm.disabled = batchBusy || filesBusy || cloudRefreshing || revisionBusy;
@@ -2141,7 +2169,7 @@ function updateManagerEditState(s) {
         const state = errors.length ? 'review' : cardSelectionPending(s) ? 'selection' : s.confirmation !== 'confirmed' ? 'provisional' : 'verified';
         selected.className = `statement-card ${state} selected`;
         flag.className = `statement-flag ${state}`;
-        flag.textContent = s.sourceKind === 'csv' && !s.paymentDate ? '引落日未設定' : state === 'review' ? '要確認' : state === 'selection' ? 'カード選択待ち' : s.confirmation === 'unknown' ? '確定状態不明' : state === 'provisional' ? '暫定明細' : isZeroUsage(s) ? '利用なし確認済み' : '照合OK';
+        flag.textContent = s.sourceKind === 'csv' && !s.paymentDate ? '引落日未設定' : state === 'review' ? '要確認' : state === 'selection' ? 'カード選択待ち' : s.confirmation === 'unknown' ? '確定状態不明' : state === 'provisional' ? '暫定明細' : isZeroUsage(s) ? s.sourceKind === 'manual' ? '請求なし（手動）' : '利用なし確認済み' : '照合OK';
     }
 }
 function updateManagerMerchantMetadata(control, row, meta) {
@@ -2203,10 +2231,12 @@ function renderManager() {
     }
     renderCardOptions(s);
     const yearConflict = conflictStorageYears.has(s);
-    $('manage-card').disabled = yearConflict;
+    $('manage-card').disabled = yearConflict || s.sourceKind === 'manual';
     const recoveryButton = $('manage-resolve-year');
     recoveryButton.classList.toggle('hidden', !yearConflict);
     recoveryButton.disabled = batchBusy || filesBusy || cloudRefreshing || revisionBusy || !!liveVault?.hasPendingYearBatch;
+    $('manage-month').previousElementSibling.textContent = s.sourceKind === 'manual' ? '支払月' : '請求月';
+    $('manage-month').setAttribute('aria-label', `${s.sourceKind === 'manual' ? '支払月' : '請求月'}（登録後は変更不可）`);
     $('manage-month').textContent = formatMonth(s.billingMonth, '未取得');
     $('manage-payment').textContent = isZeroUsage(s) ? '引落なし' : dateDisplay(s.paymentDate);
     const originalButton = $('manage-original-download');
@@ -2231,7 +2261,7 @@ function renderManager() {
     if (isZeroUsage(s)) {
         const tr = document.createElement('tr'), td = document.createElement('td');
         td.colSpan = 5;
-        td.textContent = '請求0円・取引なし（PDF確認済み）';
+        td.textContent = (s.sourceKind === 'manual' ? '請求0円・取引なし（手動登録）' : '請求0円・取引なし（PDF確認済み）');
         tr.append(td);
         body.append(tr);
         return;
@@ -2357,7 +2387,10 @@ function fillRuleCategoryOptions() {
         option.style.color = color?.hex ?? '';
         select.add(option);
     }
-    select.value = categories().some(category => category.id === selected) ? selected : '';
+    if (selected && ruleRecoveryBase && !categories().some(category => category.id === selected)) {
+        select.add(new Option(listCategories(ruleRecoveryBase.document).find(category => category.id === selected)?.name ?? '更新前のカテゴリー', selected));
+    }
+    select.value = [...select.options].some(option => option.value === selected) ? selected : '';
     updateRuleCategoryVisual();
 }
 function syncRuleModeRadios() {
@@ -2455,6 +2488,7 @@ function ruleFormFingerprint() {
 }
 function ruleFormHasChanges() { return ruleEditorBaseline !== null && ruleFormFingerprint() !== ruleEditorBaseline; }
 function resetRuleEditor() {
+    ruleRecoveryBase = undefined;
     editingRuleId = null;
     pickedMerchant = null;
     $('rules-editor-title').textContent = '新しいルール';
@@ -2485,6 +2519,7 @@ async function editRuleWithGuard(rule) {
     populateRuleEditor(rule);
 }
 function populateRuleEditor(rule, fixed, sourceKey, isNew = false) {
+    ruleRecoveryBase = undefined;
     editingRuleId = isNew ? null : rule.id;
     pickedMerchant = null;
     $('rules-editor-title').textContent = isNew ? '新しいルール' : 'ルールの編集';
@@ -2601,6 +2636,7 @@ function renderRules() {
 function openCategoryDialog() {
     if (!liveVault?.unlocked || rulesBusy)
         return;
+    categoryRecoveryBase = undefined;
     categoryBaseline = categories().map(item => ({ ...item }));
     categoryDraft = categoryBaseline.map(item => ({ ...item }));
     $('rules-category-name').value = '';
@@ -2709,6 +2745,7 @@ async function closeCategoryDialog() {
     }
     categoryDraft = null;
     categoryBaseline = [];
+    categoryRecoveryBase = undefined;
     $('categories-dialog').close();
 }
 async function saveCategoryDialog() {
@@ -2724,7 +2761,7 @@ async function saveCategoryDialog() {
     }
     if (!categoryBatchChanged(changes))
         return;
-    const vault = liveVault, draft = categoryDraft, valid = confirmationContext();
+    const vault = liveVault, originalBaseline = categoryBaseline, valid = confirmationContext();
     const fingerprint = () => JSON.stringify([categoryDraft, categoryBaseline, $('rules-category-name').value]);
     const submitted = fingerprint();
     categorySaving = true;
@@ -2733,9 +2770,10 @@ async function saveCategoryDialog() {
     $('rules-category-status').textContent = '';
     showActivity('カテゴリーを保存中…', 'working');
     try {
-        await vault.applyCategoryBatch(changes);
+        await vault.applyCategoryBatch(changes, categoryRecoveryBase);
         categoryDraft = null;
         categoryBaseline = [];
+        categoryRecoveryBase = undefined;
         $('categories-dialog').close();
         operationResult('カテゴリーをまとめてOneDriveに保存しました。');
         render();
@@ -2743,15 +2781,18 @@ async function saveCategoryDialog() {
     catch (error) {
         const status = $('rules-category-status');
         const unknown = error instanceof CloudWriteUncertainError;
-        const draftValid = () => valid() && categoryDraft === draft && fingerprint() === submitted && !$('rules-category-name').value.trim();
+        const draftValid = () => valid() && categoryBaseline === originalBaseline && !!categoryDraft && fingerprint() === submitted && !$('rules-category-name').value.trim();
         let removeRecovery = () => { };
-        if (unknown && vault.registerSettingsDraftRecovery(error, 'rules', 'カテゴリー編集', draftValid, outcome => {
+        if (unknown && vault.registerSettingsDraftRecovery(error, 'rules', 'カテゴリー編集', draftValid, () => {
             categoryDraft = null;
             categoryBaseline = [];
+            categoryRecoveryBase = undefined;
             $('categories-dialog').close();
-            operationResult(outcome === 'remote' ? '最新のカテゴリーを採用しました。' : 'カテゴリーの保存を確認しました。');
-        }, () => removeRecovery()))
-            removeRecovery = offerSettingsDraftRecovery(status, draftValid);
+        }, (_outcome, confirmedBase) => { removeRecovery(); if (confirmedBase && valid() && categoryBaseline === originalBaseline && categoryDraft) {
+            categoryRecoveryBase = confirmedBase;
+            categoryBaseline = listCategories(categoryRecoveryBase.document);
+        } }))
+            removeRecovery = offerSettingsDraftRecovery(status);
         status.textContent = `${unknown ? '保存結果未確認' : '保存失敗'}：${error instanceof Error ? error.message : '通信エラー'}。編集内容は残っています。`;
         status.classList.add('bad');
         operationResult(unknown ? 'カテゴリーが保存済みの可能性があります。最新データを取得して確認してください。' : 'カテゴリーの一括保存に失敗しました。編集内容は保持しています。', unknown ? 'warn' : 'bad');
@@ -2829,7 +2870,7 @@ async function saveRule(rule, submittedFromEditor = false) {
     $('rules-sync-status').textContent = '';
     showActivity('利用先ルールを保存中…', 'working');
     try {
-        await vault.upsertMerchantRule(rule);
+        await vault.upsertMerchantRule(rule, submittedFromEditor ? ruleRecoveryBase : undefined);
         if (editingRuleId === rule.id)
             resetRuleEditor();
         $('rules-sync-status').textContent = '';
@@ -2840,11 +2881,21 @@ async function saveRule(rule, submittedFromEditor = false) {
         const unknown = error instanceof CloudWriteUncertainError;
         const draftValid = () => valid() && editingRuleId === editor && ruleFormFingerprint() === submitted;
         let removeRecovery = () => { };
-        if (unknown && submittedFromEditor && editor === rule.id && vault.registerSettingsDraftRecovery(error, 'rules', '利用先ルール', draftValid, outcome => {
+        if (unknown && submittedFromEditor && editor === rule.id && vault.registerSettingsDraftRecovery(error, 'rules', '利用先ルール', draftValid, () => {
             resetRuleEditor();
-            operationResult(outcome === 'remote' ? '最新の利用先ルールを採用しました。' : '利用先ルールの保存を確認しました。');
-        }, () => removeRecovery()))
-            removeRecovery = offerSettingsDraftRecovery($('rules-sync-status'), draftValid);
+        }, (_outcome, confirmedBase) => {
+            removeRecovery();
+            if (confirmedBase && valid() && editingRuleId === editor) {
+                ruleRecoveryBase = confirmedBase;
+                const acknowledged = ruleRecoveryBase.document.rules.find(x => x.id === editor);
+                if (acknowledged) {
+                    fixedRuleDraft = acknowledged.fixedCost;
+                    fixedDraftKey = acknowledged.fixedCost ? fixedRuleKey(acknowledged) : undefined;
+                    ruleEditorBaseline = submitted;
+                }
+            }
+        }))
+            removeRecovery = offerSettingsDraftRecovery($('rules-sync-status'));
         operationResult(`利用先ルールの${unknown ? '保存結果未確認' : '保存失敗'}：${error instanceof Error ? error.message : '不明なエラー'}。${unknown ? '最新データを取得して確認してください。' : '編集内容を保持しています。'}`, unknown ? 'warn' : 'bad');
     }
     finally {
@@ -3304,8 +3355,8 @@ function confirmStatementRevision(old, newStatement, diff) {
         ok.disabled = needsAck;
         const label = cardDisplayName(newStatement.cardId) ?? 'カード';
         $('import-revision-summary').textContent =
-            `${label}　${formatMonth(newStatement.billingMonth, '年月未取得')}分\n既存（${old.confirmation === 'provisional' ? '暫定' : old.confirmation === 'confirmed' ? '確定' : '確定状態不明'}）：${old.sourceKind === 'paste' ? 'テキスト' : old.sourceKind.toUpperCase()} ${yen(old.statedTotal)}（${old.rows.length}件）\n` +
-                `新規（${newStatement.confirmation === 'provisional' ? '暫定' : newStatement.confirmation === 'confirmed' ? '確定' : '確定状態不明'}）：${newStatement.sourceKind === 'paste' ? 'テキスト' : newStatement.sourceKind.toUpperCase()} ${yen(newStatement.statedTotal)}（${newStatement.rows.length}件）`;
+            `${label}　${formatMonth(newStatement.billingMonth, '年月未取得')}分\n既存（${old.confirmation === 'provisional' ? '暫定' : old.confirmation === 'confirmed' ? '確定' : '確定状態不明'}）：${old.sourceKind === 'manual' ? '手動登録' : old.sourceKind === 'paste' ? 'テキスト' : old.sourceKind.toUpperCase()} ${yen(old.statedTotal)}（${old.rows.length}件）\n` +
+                `新規（${newStatement.confirmation === 'provisional' ? '暫定' : newStatement.confirmation === 'confirmed' ? '確定' : '確定状態不明'}）：${newStatement.sourceKind === 'manual' ? '手動登録' : newStatement.sourceKind === 'paste' ? 'テキスト' : newStatement.sourceKind.toUpperCase()} ${yen(newStatement.statedTotal)}（${newStatement.rows.length}件）`;
         const stats = $('import-revision-stats');
         stats.replaceChildren();
         stats.classList.toggle('hidden', confirmationOnly);
@@ -3510,14 +3561,14 @@ async function acceptStatement(s, source, queued) {
 function canConfirmUnclassifiedPdfDraft(s) {
     return s.sourceKind === 'pdf' && s.confirmation === 'unknown' && !!s.cardId && !!s.billingMonth &&
         importStaged.has(s) && !savedIds.has(s) && pendingSources.has(s) && !importErrors(s, true).length &&
-        statements.filter(old => old !== s && old.cardId === s.cardId && old.billingMonth === s.billingMonth).length === 1 &&
-        statements.some(old => old !== s && savedIds.has(old) && old.cardId === s.cardId && old.billingMonth === s.billingMonth && old.confirmation !== 'confirmed');
+        statements.filter(old => old !== s && statementMonthsConflict(old, s)).length === 1 &&
+        statements.some(old => old !== s && savedIds.has(old) && statementMonthsConflict(old, s) && (old.confirmation !== 'confirmed' || old.sourceKind === 'manual'));
 }
 async function confirmUnclassifiedPdfDraft(s) {
     if (!canConfirmUnclassifiedPdfDraft(s) || batchBusy || filesBusy || revisionBusy || liveVault?.hasPendingYearBatch || confirmationPending())
         return;
     const valid = confirmationContext(), baseline = JSON.stringify(s), source = pendingSources.get(s);
-    const old = statements.find(other => other !== s && other.cardId === s.cardId && other.billingMonth === s.billingMonth);
+    const old = statements.find(other => other !== s && statementMonthsConflict(other, s));
     const oldBaseline = JSON.stringify(old);
     if (!await requestConfirmation({ owner: ordinaryConfirmationOwner, title: '確定明細ですか？', message: '自動判定では確定を確認できませんでした。カード会社の公式画面・PDF原本で、このカードと請求月の請求金額が確定済みであることを確認した場合だけ進んでください。暫定明細のままなら取り消してください。', acceptLabel: '確定済みを確認した', cancelLabel: '取り消す' }))
         return;
@@ -3541,11 +3592,92 @@ async function confirmUnclassifiedPdfDraft(s) {
         }
     }
 }
+/** Shared entry point: manual zero is a normal import draft, saved by the existing batch action. */
+function closeManualZeroDialog() {
+    const dialog = document.getElementById('manual-zero-dialog');
+    if (dialog?.open)
+        dialog.close();
+    if (dialog) {
+        for (const id of ['manual-zero-card', 'manual-zero-year', 'manual-zero-period'])
+            $(id).replaceChildren();
+        $('manual-zero-error').textContent = '';
+        $('manual-zero-error').classList.add('hidden');
+    }
+}
+function bindManualZeroDialog() {
+    const dialog = $('manual-zero-dialog'), card = $('manual-zero-card'), year = $('manual-zero-year'), period = $('manual-zero-period'), error = $('manual-zero-error');
+    const submit = dialog.querySelector('button[type="submit"]');
+    const busy = () => batchBusy || filesBusy || revisionBusy || cloudRefreshing || !!liveVault?.hasPendingYearBatch || !liveVault?.unlocked || liveVault.recoveryOnly;
+    const currentMonth = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 7);
+    const occupied = (s) => statements.some(other => statementMonthsConflict(other, s));
+    let preferred = '';
+    const clearError = () => { error.textContent = ''; error.classList.add('hidden'); };
+    const renderPeriods = () => {
+        const now = currentMonth();
+        const options = [];
+        if (card.value && year.value) {
+            for (let m = 12; m >= 1; m--) {
+                const value = `${year.value}-${String(m).padStart(2, '0')}`;
+                if (value <= now && !occupied(createManualZeroStatement(card.value, value, now)))
+                    options.push(new Option(`${m}月`, value));
+            }
+        }
+        const placeholder = new Option(!card.value ? 'カードを選択' : options.length ? '月を選択' : '登録できる月がありません', '');
+        placeholder.disabled = true;
+        period.replaceChildren(placeholder, ...options);
+        period.value = options.some(option => option.value === preferred) ? preferred : '';
+        period.disabled = !options.length;
+        submit.disabled = !period.value;
+    };
+    const open = (fromManager) => {
+        if (busy() || document.querySelector('dialog[open]'))
+            return;
+        card.replaceChildren(new Option('カードを選択', ''), ...CARDS.map(c => new Option(cardDisplayName(c.id) ?? c.name, c.id)));
+        const now = currentMonth();
+        preferred = fromManager && manageYear !== 'all' && manageMonth !== 'all' ? `${manageYear}-${manageMonth}` : now;
+        if (preferred > now)
+            preferred = now;
+        const currentYear = Number(now.slice(0, 4));
+        year.replaceChildren(...Array.from({ length: currentYear - 1899 }, (_, i) => new Option(`${currentYear - i}年`, String(currentYear - i))));
+        year.value = preferred.slice(0, 4);
+        clearError();
+        renderPeriods();
+        dialog.showModal();
+        card.focus();
+    };
+    card.addEventListener('change', () => { clearError(); renderPeriods(); });
+    year.addEventListener('change', () => { clearError(); preferred = ''; renderPeriods(); });
+    period.addEventListener('change', () => { clearError(); preferred = period.value; submit.disabled = !period.value; });
+    $('import-manual-zero-open').addEventListener('click', () => open(false));
+    $('manage-manual-zero-open').addEventListener('click', () => open(true));
+    $('manual-zero-close').addEventListener('click', closeManualZeroDialog);
+    $('manual-zero-cancel').addEventListener('click', closeManualZeroDialog);
+    bindModalDismiss(dialog, closeManualZeroDialog);
+    $('manual-zero-form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!dialog.open || busy())
+            return;
+        try {
+            const s = createManualZeroStatement(card.value, period.value);
+            if (occupied(s)) {
+                renderPeriods();
+                throw new Error('同じカード・支払月の明細が既にあります。明細管理または取込待ちをご確認ください。');
+            }
+            closeManualZeroDialog();
+            void acceptStatement(s).then(accepted => { if (accepted && liveVault?.unlocked && !$('manage-view').classList.contains('hidden'))
+                showView('import'); }).catch(e => operationResult(e instanceof Error ? e.message : '請求なしを追加できませんでした。', 'bad'));
+        }
+        catch (e) {
+            error.textContent = e instanceof Error ? e.message : '請求なしを登録できませんでした。';
+            error.classList.remove('hidden');
+        }
+    });
+}
 /** Explicit selection resolves a previously ambiguous issuer without re-reading the PDF. */
 async function resolveSelectedImport(s) {
     if (batchBusy || filesBusy || revisionBusy || liveVault?.hasPendingYearBatch || !importStaged.has(s) || savedIds.has(s) || !s.cardId || !s.billingMonth)
         return;
-    if (!statements.some(other => other !== s && other.cardId === s.cardId && other.billingMonth === s.billingMonth))
+    if (!statements.some(other => other !== s && statementMonthsConflict(other, s)))
         return;
     const epoch = lockSequence, vault = liveVault;
     try {
@@ -3562,7 +3694,7 @@ function bindImportCardChoices() {
         if (!(input instanceof HTMLInputElement) || input.type !== 'radio')
             return;
         const s = importActive();
-        if (!s || s.provider !== 'rakuten' || !['rakuten-etc', 'rakuten-mizuho'].includes(input.value))
+        if (!s || s.sourceKind === 'manual' || s.provider !== 'rakuten' || !['rakuten-etc', 'rakuten-mizuho'].includes(input.value))
             return;
         if (batchBusy || filesBusy || revisionBusy || liveVault?.hasPendingYearBatch || savedIds.has(s))
             return;
@@ -3575,7 +3707,7 @@ function bindImportCardChoices() {
         if (!(input instanceof HTMLInputElement) || input.type !== 'radio')
             return;
         const s = importActive();
-        if (!s || s.provider !== 'smbc' || s.sourceKind === 'csv' || !['smbc-nl', 'amazon'].includes(input.value))
+        if (!s || s.sourceKind === 'manual' || s.provider !== 'smbc' || s.sourceKind === 'csv' || !['smbc-nl', 'amazon'].includes(input.value))
             return;
         if (batchBusy || filesBusy || revisionBusy || liveVault?.hasPendingYearBatch || savedIds.has(s))
             return;
@@ -3863,7 +3995,7 @@ function init() {
             return null;
         return { records: liveVault.readonlyRecords(), rules: liveVault.merchantRules(),
             categories: liveVault.merchantCategories(), assets: liveVault.assetSettings(), fixedCostMigrations: liveVault.fixedCostMigrations(),
-            payroll: assetsUi?.payrollSnapshot() ?? { ready: false, syncedAt: null, entries: [] }, currentDay: new Date().toLocaleDateString('sv-SE') };
+            settingsUnconfirmed: liveVault.hasUnconfirmedSettings, payroll: assetsUi?.payrollSnapshot() ?? { ready: false, syncedAt: null, entries: [] }, currentDay: new Date().toLocaleDateString('sv-SE') };
     };
     analysisSourceProvider = homeSource;
     const openCardSettings = () => { showView('settings'); const panel = document.getElementById('settings-card-disclosure'); if (panel) {
@@ -3932,7 +4064,7 @@ function init() {
     summaryUi = initMonthlySummary({
         source: homeSource,
         openCardSettings,
-        refreshCardData: refreshCloud,
+        refreshCardData: async () => { await refreshCloud(); },
         saveCardNoUseMonth: async (period, confirmed) => { if (!liveVault?.unlocked)
             throw new Error('保管庫を解除してください。'); await liveVault.setCardNoUseMonth(period, confirmed); homeUi?.render(); },
         openReport: (period) => { reportsUi?.openPeriod(period); showView('reports'); },
@@ -4070,7 +4202,7 @@ function init() {
             }
         },
         confirmationContext,
-        onRecoverSaveLock: async (approve) => {
+        onRecoverSaveLock: async (approve, purpose) => {
             const vault = liveVault, valid = confirmationContext();
             if (!vault?.unlocked)
                 throw new Error('先に保管庫を解除してください。');
@@ -4084,17 +4216,21 @@ function init() {
             if (state.busy.length || state.unsaved.length || currentModal !== null) {
                 updateCloudStatus();
                 render();
+                if (purpose === 'settings')
+                    throw new Error('実行中の操作または未保存の明細があるため確認できません。');
                 return result;
             }
             try {
                 await refreshCloud();
                 return valid() && !vault.hasSettingsWriteRecovery ? 'refreshed' : result;
             }
-            catch {
+            catch (error) {
                 if (valid()) {
                     updateCloudStatus();
                     render();
                 }
+                if (purpose === 'settings')
+                    throw error;
                 return 'refresh-failed';
             }
         },
@@ -4172,8 +4308,8 @@ function init() {
         },
         onRefresh: refreshCloud,
         onMigration: migrateLegacy,
-        onLock: async () => {
-            if (!await confirmInterruption('ロック'))
+        onLock: async (label = 'ロック', auth = () => true) => {
+            if (!await confirmInterruption(label, label !== 'ロック') || !auth())
                 return false;
             try {
                 broadcastVaultLock();
@@ -4295,14 +4431,15 @@ function init() {
         void (async () => {
             $('rules-sync-status').textContent = '';
             try {
-                await refreshCloud();
-                showActivity('OneDriveから最新のルールを取得しました。', 'good');
+                if (!await refreshCloud())
+                    showActivity('OneDriveから最新のルールを取得しました。', 'good');
             }
             catch (error) {
                 showActivity(`更新失敗：${error instanceof Error ? error.message : '通信エラー'}`, 'bad');
             }
         })();
     });
+    bindManualZeroDialog();
     $('import-add-open').addEventListener('click', openImportAddDialog);
     const dismissImportAdd = async () => {
         const dialog = $('import-add-dialog');
@@ -4410,7 +4547,7 @@ function init() {
     });
     $('manage-card').addEventListener('change', event => {
         const s = active();
-        if (!s)
+        if (!s || s.sourceKind === 'manual')
             return;
         s.cardId = event.target.value || null;
         const chosen = getCard(s.cardId);

@@ -1,7 +1,6 @@
 import { incomeMetricBreakdown } from './income-breakdown.js';
 import { CardNoUseRefreshRequired } from '../cloud/live-vault.js';
 import { observeChartWidth } from './chart-layout.js';
-import { statementPeriod } from '../models/types.js';
 import { requestConfirmation, confirmationPending, cancelConfirmation } from './modal.js';
 import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatSignedYen, formatMonth, formatDate, formatShortDate, formatDateTime } from './formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './period-navigator.js';
@@ -56,7 +55,7 @@ function cardRows(root, items, open) {
         return;
     }
     for (const item of items) {
-        const title = `${item.name} · ${item.paymentDate ? formatDate(item.paymentDate) : '利用なし確認済み'}（請求月 ${item.billingMonth ?? '不明'}）${item.confirmation === 'provisional' ? ' · 暫定' : item.confirmation === 'unknown' ? ' · 確定状態不明' : ''}`;
+        const title = `${item.name} · ${item.paymentDate ? formatDate(item.paymentDate) : item.manualZero ? '請求なし（手動登録）' : '利用なし確認済み'}（${item.manualZero ? '支払月' : '請求月'} ${item.billingMonth ?? '不明'}）${item.confirmation === 'provisional' ? ' · 暫定' : item.confirmation === 'unknown' ? ' · 確定状態不明' : ''}`;
         line(root, title, yen(item.amount), () => open(item.id));
     }
 }
@@ -309,16 +308,16 @@ export function initMonthlySummary(deps) {
             warning.setAttribute('role', 'alert');
             alert.append(warning);
         }
-        if (deps.saveCardNoUseMonth && period <= localPeriod() && (report.cardOutflow === null && report.cardLines.length === 0 || report.cardNoUseConfirmed) && report.issues.every(issue => issue.month !== period)) {
+        if (deps.saveCardNoUseMonth && period <= localPeriod() && report.cardNoUseConfirmed && report.issues.every(issue => issue.month !== period)) {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'secondary-action';
-            button.textContent = report.cardNoUseConfirmed ? '「カード利用なし」を取り消す' : 'この月はカード利用なしと確認';
+            button.textContent = '「カード利用なし」を取り消す';
             button.disabled = cardCheckBusy;
             button.addEventListener('click', async () => {
                 if (cardCheckBusy || confirmationPending())
                     return;
-                const target = report.period, started = epoch, confirmed = report.cardNoUseConfirmed;
+                const target = report.period, started = epoch;
                 // The selected month is pinned, and fresh data must still permit the action.
                 const eligible = () => {
                     const latest = deps.source();
@@ -326,9 +325,7 @@ export function initMonthlySummary(deps) {
                         return false;
                     try {
                         const current = monthlyReport(target, latest);
-                        return current.cardNoUseConfirmed === confirmed && (current.cardOutflow === null || current.cardNoUseConfirmed) &&
-                            current.issues.every(issue => issue.month !== target) &&
-                            (!confirmed ? !latest.records.some(record => statementPeriod(record.statement) === target) : true);
+                        return current.cardNoUseConfirmed && current.issues.every(issue => issue.month !== target);
                     }
                     catch {
                         return false;
@@ -336,9 +333,9 @@ export function initMonthlySummary(deps) {
                 };
                 if (!eligible())
                     return;
-                if (!await requestConfirmation({ owner: confirmationOwner, title: confirmed ? 'カード利用なし確認を取り消しますか？' : 'カード利用なしと確認しますか？',
-                    message: confirmed ? `${formatMonth(target)}の利用なし確認を取り消します。` : `${formatMonth(target)}の全カードについて、利用・引落がなかったことを確認しましたか？`,
-                    acceptLabel: confirmed ? '取り消す' : '確認を記録', destructive: confirmed }))
+                if (!await requestConfirmation({ owner: confirmationOwner, title: 'カード利用なし確認を取り消しますか？',
+                    message: `${formatMonth(target)}の利用なし確認を取り消します。`,
+                    acceptLabel: '取り消す', destructive: true }))
                     return;
                 if (started !== epoch || cardCheckBusy || !deps.source())
                     return;
@@ -354,7 +351,7 @@ export function initMonthlySummary(deps) {
                 cardCheckRefresh = false;
                 render();
                 try {
-                    await deps.saveCardNoUseMonth(target, !confirmed);
+                    await deps.saveCardNoUseMonth(target, false);
                 }
                 catch (error) {
                     if (started === epoch) {

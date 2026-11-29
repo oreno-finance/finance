@@ -194,7 +194,7 @@ export function initMonthlyReports(deps) {
                     if (!source)
                         throw new Error('現在の集計データを確認できません。');
                     // Check again at the write boundary, even if an older button was enabled.
-                    if (source.payroll.loading) {
+                    if (source.payroll.loading || source.settingsUnconfirmed) {
                         finishActivity('月次レポート');
                         return;
                     }
@@ -326,12 +326,12 @@ export function initMonthlyReports(deps) {
     }
     function updateLiveControls(submit, status, error, source, preview) {
         const loading = source?.payroll.loading === true;
-        status.textContent = loading ? '給与を読み込み中…' : !source?.payroll.ready ? 'Payroll未同期' : !source.payroll.entries.some(entry => entry.paidOn.slice(0, 7) === selected) ? '給与実績なし' : '';
+        status.textContent = !source ? '集計データを取得できません。' : source.settingsUnconfirmed ? '設定の保存結果未確認：確認前の設定を使用しています。' : loading ? '給与を読み込み中…' : !source.payroll.ready ? 'Payroll未同期' : !source.payroll.entries.some(entry => entry.paidOn.slice(0, 7) === selected) ? '給与実績なし' : '';
         status.hidden = !status.textContent;
         error.textContent = preview.error ? 'プレビューを算出できません。集計データを確認してください。' : '';
         error.hidden = !preview.error;
         error.className = preview.error ? 'reports-preview-error reports-feedback-error' : 'reports-preview-error';
-        submit.disabled = busy || loadFailed || draftConflict || loading || (!archive && !preview.snapshot);
+        submit.disabled = busy || loadFailed || draftConflict || loading || !source || !!source.settingsUnconfirmed || preview.error || (!archive && !preview.snapshot);
     }
     function reportParts(snapshot, revision) {
         const before = [], after = [];
@@ -383,7 +383,7 @@ export function initMonthlyReports(deps) {
             render();
             return;
         }
-        const source = liveSource(), preview = archive ? { snapshot: null, error: false } : livePreview(source);
+        const source = liveSource(), preview = livePreview(source);
         updateLiveControls(submit, status, error, source, preview);
         if (!archive) {
             const wasOpen = container.querySelector('details.reports-live-preview')?.open ?? false;
@@ -409,7 +409,7 @@ export function initMonthlyReports(deps) {
         const choosePeriod = (period) => { if (selectPeriod(period))
             void fetch(); };
         const nav = monthNavigator(selected, choosePeriod, { label: 'レポート対象年月', min: '1900-02', max: '2199-12', today: today() });
-        const refresh = button('最新を取得', () => { if (refresh.isConnected)
+        const refresh = button(busy && !saving && loadedPeriod !== selected ? '取得中…' : '最新を取得', () => { if (refresh.isConnected)
             void fetch(); });
         refresh.disabled = busy;
         if (saving)
@@ -537,7 +537,7 @@ export function initMonthlyReports(deps) {
         control.body.append(memo);
         const source = liveSource();
         const revision = chosenRevision ? archive?.history.find(item => item.id === chosenRevision) ?? state : state;
-        const preview = revision ? { snapshot: null, error: false } : livePreview(source);
+        const preview = livePreview(source);
         const submit = button(state ? 'レポートを更新' : 'レポートを作成', () => { void save(); }, 'save-action');
         control.body.append(submit);
         const status = el('p', 'reports-muted reports-payroll-status');

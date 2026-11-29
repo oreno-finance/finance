@@ -46,13 +46,15 @@ export function initCardSettings(getVault, onSaved) {
     if (!form || !list || !save || !status)
         throw new Error('カード設定画面を表示できません。');
     let owner = null, busy = false, dirty = false, selectedCardId = CARDS[0].id;
-    let configurationBaseline = '', epoch = 0;
+    let configurationBaseline = '', epoch = 0, recoveryBase;
     const confirmationOwner = {};
     const discard = make('button', 'secondary-action', '編集内容を破棄');
     discard.type = 'button';
     discard.hidden = true;
     save.after(discard);
-    const fingerprint = () => JSON.stringify([...rows.values()].map(row => Array.from(row.panel.querySelectorAll('input,select'), field => field.value)));
+    const fields = (row) => ({ name: row.name, debit: row.debit, mode: row.mode, month: row.month, day: row.day, paymentMonth: row.paymentMonth, paymentDay: row.paymentDay, rate: row.rate, effectiveOn: row.effectiveOn, rateMode: row.rateMode });
+    const values = () => Object.fromEntries([...rows].map(([id, row]) => [id, Object.fromEntries(Object.entries(fields(row)).flatMap(([key, control]) => control ? [[key, control.value]] : []))]));
+    const fingerprint = () => JSON.stringify(values());
     discard.addEventListener('click', async () => {
         const vault = getVault(), revision = epoch, draft = fingerprint();
         if (!vault?.unlocked || busy || !dirty || confirmationPending())
@@ -66,16 +68,17 @@ export function initCardSettings(getVault, onSaved) {
         render();
     });
     const rows = new Map();
-    function render() {
+    function render(base) {
         const vault = getVault();
         if (owner === vault && dirty)
             return;
         owner = vault;
         dirty = false;
+        recoveryBase = base;
         discard.hidden = true;
-        const prefs = vault?.unlocked ? vault.assetSettings().cardPreferences ?? {} : {};
-        const debitAccounts = vault?.unlocked ? vault.assetSettings().cardDebitAccounts ?? {} : {};
-        configurationBaseline = JSON.stringify([prefs, debitAccounts, vault?.unlocked ? vault.assetSettings().cardDebitAccountHistory ?? {} : {}]);
+        const settings = vault?.unlocked ? (base?.document ?? vault.assetSettings()) : undefined;
+        const prefs = settings?.cardPreferences ?? {}, debitAccounts = settings?.cardDebitAccounts ?? {};
+        configurationBaseline = JSON.stringify([prefs, debitAccounts, settings?.cardDebitAccountHistory ?? {}]);
         list.replaceChildren();
         rows.clear();
         const picker = make('div', 'settings-card-picker');
@@ -248,9 +251,9 @@ export function initCardSettings(getVault, onSaved) {
                 simpleActivity('保管庫を解除してください。', true);
                 return;
             }
-            const submitted = fingerprint();
+            const submittedValues = values(), submitted = JSON.stringify(submittedValues);
             try {
-                const settings = vault.assetSettings(), prior = settings.cardPreferences ?? {};
+                const settings = recoveryBase?.document ?? vault.assetSettings(), prior = settings.cardPreferences ?? {};
                 if (JSON.stringify([prior, settings.cardDebitAccounts ?? {}, settings.cardDebitAccountHistory ?? {}]) !== configurationBaseline)
                     throw new Error('カード設定が更新されました。最新情報を確認して編集し直してください。');
                 const next = {};
@@ -300,7 +303,7 @@ export function initCardSettings(getVault, onSaved) {
                 save.disabled = true;
                 status.textContent = '';
                 showActivity('カード設定を保存中…', 'working');
-                await vault.setCardConfiguration(next, nextDebit);
+                await vault.setCardConfiguration(next, nextDebit, recoveryBase);
                 if (revision !== epoch || getVault() !== vault || !vault.unlocked)
                     return;
                 dirty = false;
@@ -314,13 +317,41 @@ export function initCardSettings(getVault, onSaved) {
                     return;
                 const valid = () => revision === epoch && getVault() === vault && vault.unlocked && dirty && fingerprint() === submitted;
                 let removeRecovery = () => { };
-                if (error instanceof CloudWriteUncertainError && vault.registerSettingsDraftRecovery(error, 'assets', 'カード設定', valid, outcome => {
+                if (error instanceof CloudWriteUncertainError && vault.registerSettingsDraftRecovery(error, 'assets', 'カード設定', valid, () => {
                     dirty = false;
                     status.textContent = '';
                     render();
-                    showActivity(outcome === 'remote' ? '最新のカード設定を採用しました。' : 'カード設定の保存を確認しました。', 'good');
-                }, () => removeRecovery()))
-                    removeRecovery = offerSettingsDraftRecovery(status, valid);
+                }, (_outcome, confirmedBase) => {
+                    removeRecovery();
+                    if (confirmedBase && revision === epoch && getVault() === vault && dirty) {
+                        const latestInput = values();
+                        dirty = false;
+                        render(confirmedBase);
+                        // Rebuild the history controls from the acknowledged submission, then restore only later edits.
+                        for (const [id, row] of rows) {
+                            const before = submittedValues[id] ?? {}, after = latestInput[id] ?? {}, controls = fields(row);
+                            for (const key of ['mode', 'rateMode']) {
+                                const control = controls[key];
+                                if (control && after[key] !== before[key] && after[key] !== undefined && Array.from(control.options).some(o => o.value === after[key])) {
+                                    control.value = after[key];
+                                    control.dispatchEvent(new Event('change'));
+                                }
+                            }
+                            for (const [key, control] of Object.entries(controls)) {
+                                if (!control || key === 'mode' || key === 'rateMode' || after[key] === before[key] || after[key] === undefined)
+                                    continue;
+                                control.value = after[key];
+                            }
+                            // Editing the newly confirmed future rate defaults to revising it, not appending it twice.
+                            if (row.rateMode && after.rateMode === before.rateMode && after.rate !== before.rate && after.effectiveOn === before.effectiveOn && row.expectedFuture)
+                                row.effectiveOn.value = row.expectedFuture;
+                        }
+                        dirty = true;
+                        discard.hidden = false;
+                        status.textContent = '';
+                    }
+                }))
+                    removeRecovery = offerSettingsDraftRecovery(status);
                 status.textContent = '';
                 simpleActivity(error instanceof CloudWriteUncertainError ? '保存結果を確認できません。最新データを取得してください。' : error instanceof Error ? error.message : '保存できませんでした。', true);
             }
@@ -331,5 +362,6 @@ export function initCardSettings(getVault, onSaved) {
         })();
     });
     render();
-    return { render, reset: () => { epoch++; cancelConfirmation(confirmationOwner); dirty = false; status.textContent = ''; render(); }, isDirty: () => dirty, isBusy: () => busy || confirmationPending(confirmationOwner) };
+    return { render, preserveRecoveryDrafts: () => { const vault = getVault(); if (dirty && vault?.unlocked && !recoveryBase)
+            recoveryBase = vault.captureAssetEditBase(); }, reset: () => { epoch++; cancelConfirmation(confirmationOwner); dirty = false; status.textContent = ''; render(); }, isDirty: () => dirty, isBusy: () => busy || confirmationPending(confirmationOwner) };
 }

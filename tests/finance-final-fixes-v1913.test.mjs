@@ -53,7 +53,7 @@ test('Vpass card choice UI matches Rakuten selectable cards and is wired to impo
   const css=source('public/styles/layout-v1911.css');
   assert.match(html,/id="import-smbc-choice"[^>]+class="import-rakuten-choice hidden"/);
   for(const id of ['smbc-nl','amazon'])assert.match(html,new RegExp('name="import-smbc-card" value="'+id+'"'));
-  assert.match(main,/smbcChoice\.classList\.toggle\('hidden',s\.provider!=='smbc'\|\|s\.sourceKind==='csv'\)/);
+  assert.match(main,/smbcChoice\.classList\.toggle\('hidden',s\.provider!=='smbc'\|\|s\.sourceKind==='csv'\|\|s\.sourceKind==='manual'\)/);
   assert.match(main,/\$\('import-smbc-choice'\)\.addEventListener\('change'/);
   assert.match(main,/s\.cardId=input\.value;\s*markDirty\(s\)/);
   assert.match(css,/\.import-rakuten-choice label\.card-setting-choice:has\(input:checked\)/);

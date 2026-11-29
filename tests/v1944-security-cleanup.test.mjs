@@ -136,7 +136,7 @@ test('settings and lock notification controls are present in source',()=>{
   for(const id of ['cloud-cleanup-scan','cloud-cleanup-originals','cloud-cleanup-versions','cloud-cleanup-backup','cloud-cleanup-delete'])
     assert.ok(html.includes(`id="${id}"`),id);
   assert.match(main,/addEventListener\('storage',[\s\S]*CROSS_TAB_LOCK_KEY/);
-  assert.match(main,/onLock:async\(\)=>\{[\s\S]*broadcastVaultLock\(\)/);
+  assert.match(main,/onLock:async\(label=.*?\)=>\{[\s\S]*broadcastVaultLock\(\)/);
 });
 
 test('old v1 and backups are only deleted by explicit selection, not by other cleanup choices',async()=>{
