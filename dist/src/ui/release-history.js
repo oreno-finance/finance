@@ -46,7 +46,7 @@ function releaseArticle(entry, latest) {
     return article;
 }
 /** Independent read-only UI. Fetch only on demand; failure never gates startup or storage. */
-export function initReleaseHistory() {
+export function initReleaseHistory(beforeOpen) {
     const opener = document.getElementById('release-history-open');
     if (!opener)
         return;
@@ -64,6 +64,7 @@ export function initReleaseHistory() {
     opener.addEventListener('click', () => {
         if (dialog.open)
             return;
+        beforeOpen();
         dialog.showModal();
         dialog.scrollTop = 0;
         if (loaded || loading)

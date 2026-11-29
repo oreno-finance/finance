@@ -147,11 +147,13 @@ function interruptionState():InterruptionSnapshot {
   if(ruleFormHasChanges())unsaved.push('利用先ルール');
   return {busy,unsaved};
 }
-function refreshInterruptionState():InterruptionSnapshot {
+function refreshInterruptionState(allowCardDrafts=false):InterruptionSnapshot {
   const state=interruptionState();
   // Report drafts are session-local and refreshCloud never resets reportsUi.
   const recoverable=liveVault?.recoverableSettingsDraft;
-  return {...state,unsaved:state.unsaved.filter(reason=>reason!=='月次レポートのメモ'&&reason!=='結果未確認の設定保存'&&reason!==recoverable&&!(liveVault?.hasSettingsWriteRecovery&&['口座設定','カード設定','固定費の編集','カテゴリー編集','利用先ルール'].includes(reason)))};
+  // Only an explicit settings reconciliation can leave card drafts in place.
+  const keepCardDrafts=allowCardDrafts&&liveVault?.hasSettingsWriteRecovery&&!liveVault.hasPendingYearBatch;
+  return {...state,unsaved:state.unsaved.filter(reason=>reason!=='月次レポートのメモ'&&reason!=='結果未確認の設定保存'&&reason!==recoverable&&!(keepCardDrafts&&reason==='カード明細')&&!(liveVault?.hasSettingsWriteRecovery&&['口座設定','カード設定','固定費の編集','カテゴリー編集','利用先ルール'].includes(reason)))};
 }
 function assertRefreshSafe(state=interruptionState()):void {
   if(state.busy.length)throw new Error(`${state.busy.join('・')}が完了してから更新してください。`);
@@ -1243,7 +1245,7 @@ function preserveSettingsRecoveryDrafts(vault:LiveVault):void {
 async function refreshCloud(interactive=true):Promise<boolean> {
     return traceFinanceOperation('refresh',async()=>{
   if(cloudStartupRunning||currentModal!==null)throw new Error('保管庫を確認中です。完了後に操作してください。');
-  assertRefreshSafe(refreshInterruptionState());
+  assertRefreshSafe(refreshInterruptionState(interactive));
   if(!liveVault||!vaultDiscoveryCompleted)await startCloud();
   if(!liveVault||!vaultDiscoveryCompleted)throw new Error('Microsoftアカウントの認証と保管庫の確認を完了してください。');
   if(!liveVault.exists)throw new Error('このMicrosoftアカウントのアプリ領域に保管庫がありません。接続先アカウントとClient IDを確認してください。新規作成は実行していません。');
@@ -1251,36 +1253,40 @@ async function refreshCloud(interactive=true):Promise<boolean> {
     if(!await askVault('unlock'))throw new Error('既存保管庫のロック解除をキャンセルしました。');
     return false;
   }
-  assertRefreshSafe(refreshInterruptionState());
+  assertRefreshSafe(refreshInterruptionState(interactive));
   cloudRefreshing=true;
   try {
     const current=liveVault,recovering=current.hasSettingsWriteRecovery;
+    // Do not advance the year merge base beneath an edited/replacement statement.
+    const keepStatementBaseline=!!recovering&&interactive&&interruptionState().unsaved.includes('カード明細');
     let recoveryOutcome:SettingsRecoveryOutcome='pending';
     if(recovering)preserveSettingsRecoveryDrafts(current);
     const fresh=recovering
       ?await current.refreshSettingsDraft(()=>{
-        const state=refreshInterruptionState();
+        const state=refreshInterruptionState(keepStatementBaseline);
         const safe=liveVault===current&&current.unlocked&&!state.unsaved.length&&state.busy.every(reason=>reason==='OneDriveの更新');
         if(safe)preserveSettingsRecoveryDrafts(current);
         return safe;
-      },interactive?confirmSettingsRecovery:undefined,outcome=>{recoveryOutcome=outcome;})
+      },interactive?confirmSettingsRecovery:undefined,outcome=>{recoveryOutcome=outcome;},keepStatementBaseline)
       :await current.refresh();
     // Never overwrite local state if a different vault has been connected.
     if(current!==liveVault||!current.unlocked)throw new Error('更新中に保管庫が変更されました。');
     const payrollHint=current.payrollCredentialHint();
-    replaceCloudRecords(fresh);
+    if(keepStatementBaseline)render();else replaceCloudRecords(fresh);
     // Assets also owns the NISA/Payroll controls on the settings page.
     if(!$('assets-page').classList.contains('hidden')||!$('settings-view').classList.contains('hidden'))assetsUi?.render();
     if(!$('settings-view').classList.contains('hidden'))cardSettingsUi?.render();
     lastCloudCheckAt=Date.now();
     void assetsUi?.refreshPayroll(payrollHint);
-    updateCloudStatus(current.hasSettingsWriteRecovery?'明細を更新しました。設定の保存結果は未確認です。':'OneDriveから最新の明細を取得しました。');
+    updateCloudStatus(keepStatementBaseline
+      ?current.hasSettingsWriteRecovery?'設定の保存結果は未確認です。明細の下書きは保持しています。':'設定の保存結果を確認しました。明細の下書きは保持しています。'
+      :current.hasSettingsWriteRecovery?'明細を更新しました。設定の保存結果は未確認です。':'OneDriveから最新の明細を取得しました。');
     if(recovering&&interactive){
       const messages:Record<SettingsRecoveryOutcome,string>={committed:'保存済みであることを確認しました。新しい入力は保持しています。',remote:'最新データを採用しました。送信後の入力は保持しています。',unchanged:'未保存であることを確認しました。入力を保持しています。再試行できます。',retried:'送信時の内容を保存しました。',pending:'設定の保存結果は未確認です。入力を保持しています。'};
       operationResult(messages[recoveryOutcome],recoveryOutcome==='pending'?'warn':'good');
     }
     return recovering;
-  } finally { cloudRefreshing=false; }
+  } finally { cloudRefreshing=false; if(!$('import-view').classList.contains('hidden'))updateBatchStatus(); }
     });
   }
 async function migrateLegacy():Promise<void> {
@@ -1513,6 +1519,15 @@ function setMobileMenuOpen(requested:boolean):void {
     toggle.title=expanded?'メニューを閉じる':'メニューを開く';
   }
   if(panel)panel.inert=isMobile&&!expanded;
+}
+
+function initReleaseHistoryNavigation():void {
+  initReleaseHistory(()=>{
+    if(!window.matchMedia('(max-width: 800px)').matches)return;
+    setMobileMenuOpen(false);
+    // Native dialog focus restoration must target the visible menu toggle.
+    document.getElementById('mobile-nav-toggle')?.focus({preventScroll:true});
+  });
 }
 
 function showView(view: FinanceView): void {
@@ -2862,7 +2877,7 @@ function init(): void {
   $('import-payment-settings').addEventListener('click',()=>showView('settings'));
   initCloudActionControls();
   initActivityLog();
-  initReleaseHistory();
+  initReleaseHistoryNavigation();
   // storage events fire only in *other* tabs of this origin, never the sender.
   window.addEventListener('storage',event=>{
     if(event.key!==CROSS_TAB_LOCK_KEY||!event.newValue)return;
@@ -3101,7 +3116,7 @@ function init(): void {
       if(busy().length)throw new Error('実行中の操作が完了してから復旧してください。');
       const result=await vault.recoverSaveLock(approve,()=>valid()&&!busy().length);
       if(!valid()||result==='cancelled')return result;
-      const state=refreshInterruptionState();
+      const state=refreshInterruptionState(true);
       if(state.busy.length||state.unsaved.length||currentModal!==null){
         updateCloudStatus();render();if(purpose==='settings')throw new Error('実行中の操作または未保存の明細があるため確認できません。');return result;
       }

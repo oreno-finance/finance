@@ -5,8 +5,9 @@ import {readFileSync} from 'node:fs';
 import {LiveVault} from './helpers/coordinated-vault.mjs';
 import {GraphError,UploadChunkTimeoutError,OneDriveTestClient} from '../dist/src/cloud/onedrive-api.js';
 import {emptyAssets} from '../dist/src/cloud/assets.js';
+import {emptyDocument} from '../dist/src/cloud/merge.js';
 import {emptyIndex} from '../dist/src/cloud/layout.js';
-import {deriveCloudKey,encryptIndex,encryptAssets,decryptAssets,encryptRules,decryptRules,freshSalt} from '../dist/src/cloud/cloud-crypto.js';
+import {deriveCloudKey,encryptDocument,decryptDocument,parseEnvelope,encryptIndex,encryptAssets,decryptAssets,encryptRules,decryptRules,freshSalt} from '../dist/src/cloud/cloud-crypto.js';
 import {financePerformanceReport,clearFinancePerformance} from '../dist/src/cloud/performance-diagnostics.js';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
@@ -355,4 +356,41 @@ test('acknowledged card history is the edit base for a later edit, not the old E
  await vault.setCardConfiguration({'rakuten-mizuho':pref(earlier,1.2)}, {},base);
  const saved=await decryptAssets(state.assetCipher,key,salt);assert.equal(saved.cardPreferences['rakuten-mizuho'].pointRatePercent,1.2);
  assert.equal(saved.cardPreferences.amazon.name,'別端末の設定');assert.equal(saved.birthMonth,'2000-01');assert.equal(state.writes,3);
+});
+
+test('settings reconciliation preserves the year edit base and a rejected card save does not create a pending batch',async()=>{
+ for(const committed of [true,false]){
+  const {vault,driver,state,key,salt}=await vaultDriver();
+  const id=crypto.randomUUID();
+  const statement={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-10',paymentDate:'2026-11-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:'2026-10-05',merchant:'SHOP',amount:100}]};
+  const document={...emptyDocument(),records:[{id,statement}]};
+  state.index=await encryptIndex({...emptyIndex(),years:['2026']},key,salt);
+  let file={id:'year-id',etag:'"1"',text:await encryptDocument(document,key,salt)},yearWrites=0;
+  driver.listYearFiles=async()=>[{year:'2026',id:file.id,etag:file.etag}];
+  driver.readYearVault=async()=>file;
+  driver.writeYearVault=async(year,text,ref)=>{assert.equal(year,'2026');assert.equal(ref.etag,file.etag);yearWrites++;return file={id:file.id,etag:'"'+(yearWrites+2)+'"',text};};
+  await vault.refresh();
+  const write=driver.writeAssetSettings.bind(driver);
+  driver.writeAssetSettings=async(...args)=>{if(committed)await write(...args);throw Error('fixture lost response');};
+  let failed;try{await vault.addBalanceSnapshot({id:'fixture-balance',accountId:'rakuten-bank',balance:1000,observedAt:'2026-11-28T00:00:00Z'});}catch(e){failed=e;}
+  assert.equal(vault.registerSettingsDraftRecovery(failed,'assets','口座設定',()=>true,()=>{}),true);
+  const draft=structuredClone(statement);draft.rows[0].merchantOverride='LOCAL';
+  const added={...statement,cardId:'rakuten-etc',rows:[{...statement.rows[0],merchant:'NEW'}]};
+  await assert.rejects(vault.saveBatch([{statement:added}]),e=>e.name==='CloudEditCancelledError');
+  assert.equal(vault.hasPendingYearBatch,false);assert.equal(yearWrites,0);
+  const remote=structuredClone(document);remote.records[0].statement.rows[0].merchantOverride='REMOTE';
+  file={...file,etag:'"2"',text:await encryptDocument(remote,key,salt)};
+  driver.writeAssetSettings=write;
+  let outcome;await vault.refreshSettingsDraft(()=>true,undefined,value=>outcome=value,true);
+  assert.equal(outcome,committed?'committed':'unchanged');assert.equal(vault.hasSettingsWriteRecovery,false);
+  assert.equal(state.writes,committed?1:0);assert.equal(vault.records()[0].statement.rows[0].merchantOverride,undefined);
+  let collisions=0;vault.setStatementConflictResolver(items=>{collisions+=items.length;return false;});
+  await assert.rejects(vault.saveBatch([{id,statement:draft}]),e=>e.name==='CloudEditCancelledError');
+  assert.ok(collisions>0);assert.equal(yearWrites,0);assert.equal(vault.hasPendingYearBatch,false);
+  vault.setStatementConflictResolver(()=>true);
+  await vault.saveBatch([{id,statement:draft}]);
+  await vault.saveBatch([{statement:added}]);
+  const result=await decryptDocument(parseEnvelope(file.text),key);
+  assert.equal(result.records.length,2);assert.equal(result.records.find(r=>r.id===id).statement.rows[0].merchantOverride,'LOCAL');
+ }
 });
