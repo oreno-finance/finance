@@ -1,7 +1,7 @@
 import { formatSettingsConflictValue, settingsConflictLabels } from './cloud/assets.js';
 import { ruleFixedCharge, prepareCardFixedRule, editRuleFixedDraft, ruleFixedState } from './fixed-costs/rule-fixed-costs.js';
 import { bindModalDismiss, requestConfirmation, confirmationPending, cancelAllConfirmations } from './ui/modal.js';
-import { formatYen, formatDate, formatMonth, formatPoints, formatNumber } from './ui/formatters.js';
+import { formatYen, formatDate, formatMonth, formatPoints, formatNumber, categoryChip } from './ui/formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './ui/period-navigator.js';
 import { CARDS, calculatedTotal, getCard, isZeroUsage, createManualZeroStatement } from './models/types.js';
 import { parseStatementText } from './importers/statement-parser.js';
@@ -242,15 +242,6 @@ function refreshCardOptionLabels() {
                 option.textContent = cardDisplayName(option.value);
     }
 }
-function categoryChip(meta) {
-    const chip = document.createElement('span');
-    chip.className = 'category-chip';
-    chip.style.setProperty('--category-color', meta.hex);
-    const dot = div('category-dot');
-    dot.setAttribute('aria-hidden', 'true');
-    chip.append(dot, document.createTextNode(meta.name));
-    return chip;
-}
 /** One snapshot and one match per row, shared by all labels in this draw. */
 function merchantPresentation(ordered = sortedRules(rules()), definitions = categories()) {
     return (row, s) => {
@@ -458,6 +449,7 @@ function clearUnlockedFinanceViews() {
     $('recent-merchants-list').replaceChildren();
     $('recent-merchants-count').textContent = '';
     $('recent-merchants-search').value = '';
+    $('recent-merchants-uncategorized').checked = false;
     currentUploadFailures.splice(0);
     importUploadFeedback = '';
     $('rules-list').replaceChildren();
@@ -3014,7 +3006,10 @@ function renderRecentMerchants() {
         return;
     }
     const card = $('recent-merchants-card').value;
-    const candidates = recentMerchants(statements.filter(s => savedIds.has(s) && !importStaged.has(s)), { cardId: card, rules: rules() });
+    const uncategorizedOnly = $('recent-merchants-uncategorized').checked;
+    const candidates = recentMerchants(statements.filter(s => savedIds.has(s) && !importStaged.has(s)), { cardId: card, rules: rules(), uncategorizedOnly });
+    const note = $('recent-merchants-dialog').querySelector('.recent-merchants-note');
+    note.textContent = uncategorizedOnly ? 'カテゴリーが付いていない利用先を表示します。' : '未登録の利用先を表示します。';
     const search = normalizeMerchant($('recent-merchants-search').value);
     const filtered = candidates.filter(item => !search || normalizeMerchant(item.merchant).includes(search));
     const list = $('recent-merchants-list');
@@ -3034,6 +3029,15 @@ function renderRecentMerchants() {
                 return;
             let target = historyPatternTarget;
             const primary = $('rule-pattern');
+            // Reuse a matching category-less rule only in a fresh editor.
+            if (uncategorizedOnly && target === primary && editingRuleId === null && !ruleFormHasChanges()) {
+                const matched = matchingSortedRule(item.merchant, card || item.cardId, sortedRules(rules()));
+                if (matched && !matched.categoryId) {
+                    $('recent-merchants-dialog').close();
+                    populateRuleEditor(matched);
+                    return;
+                }
+            }
             // Preserve the existing new-route behavior for a saved fixed-cost contract.
             // Selecting an alternative must never replace the rule or its other predicates.
             if (target === primary && editingRuleId !== null && rules().some(rule => rule.id === editingRuleId && rule.fixedCost && normalizeMerchant(rule.pattern) !== normalizeMerchant(item.merchant))) {
@@ -4090,6 +4094,7 @@ function bindMerchantRuleControls() {
     bindModalDismiss($('recent-merchants-dialog'), () => $('recent-merchants-dialog').close());
     $('recent-merchants-card').addEventListener('change', renderRecentMerchants);
     $('recent-merchants-search').addEventListener('input', renderRecentMerchants);
+    $('recent-merchants-uncategorized').addEventListener('change', renderRecentMerchants);
     $('rule-category').addEventListener('change', updateRuleCategoryVisual);
     $('rule-reset').addEventListener('click', () => { void (async () => { if (await allowRuleReplacement())
         resetRuleEditor(); })(); });

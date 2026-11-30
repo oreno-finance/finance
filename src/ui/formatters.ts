@@ -58,3 +58,11 @@ export function formatRateList(label:string):string {
   if(!parts.length||parts.some(value=>!/^\d+(?:\.\d+)?%$/.test(value)||Number(value.slice(0,-1))>100))return missing;
   return parts.map(value=>formatRate(Number(value.slice(0,-1)))).join(' / ');
 }
+
+/** Shared category badge for transaction and fixed-cost views. */
+export function categoryChip(meta:{name:string;hex:string}):HTMLSpanElement {
+  const chip=document.createElement('span');chip.className='category-chip';
+  chip.style.setProperty('--category-color',meta.hex);
+  const dot=document.createElement('div');dot.className='category-dot';dot.setAttribute('aria-hidden','true');
+  chip.append(dot,document.createTextNode(meta.name));return chip;
+}
