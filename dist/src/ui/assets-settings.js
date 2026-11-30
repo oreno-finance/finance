@@ -10,7 +10,7 @@ import { forecastBankBalances, prepareBankForecast } from '../cloud/salary-proje
 import { reconcileBalance } from '../cloud/balance-reconciliation.js';
 import { estimateMizuhoTransferAmount, manualMizuhoFundingEntries, mizuhoFundingWindow, mizuhoTransferForBill } from '../cloud/mizuho-transfer.js';
 import { DEFAULT_MIZUHO_PLAN, BALANCE_WARNING_ACCOUNTS, validateBalanceWarningLimits } from '../cloud/assets.js'; /* finance-v148 */
-import { PayrollReadSession } from '../cloud/payroll-bridge.js';
+import { PayrollReadSession, PayrollWriteBusyError } from '../cloud/payroll-bridge.js';
 import { recurringSalaryRole, payrollRole } from '../cloud/payroll-income.js';
 import { simpleActivity } from './activity-feedback.js';
 import { offerSettingsDraftRecovery } from '../cloud/cloud-settings.js';
@@ -1079,7 +1079,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             element.disabled = !!payrollBusy;
         const haveLast = payrollOwner === vault && payrollSyncedAt > 0;
         $('assets-payroll-count').textContent = haveLast ? `${payrollIncome.length}件` : payrollBusy ? '—' : '0件';
-        $('assets-payroll-last').textContent = haveLast ? `${formatDateTime(payrollSyncedAt)}${payrollStale ? '（更新失敗・古いデータ）' : ''}` : payrollBusy ? '読み込み中…' : '未同期';
+        $('assets-payroll-last').textContent = haveLast ? `${formatDateTime(payrollSyncedAt)}${payrollStale ? '（更新失敗・古いデータ）' : payrollBusy === 'automatic' || payrollBusy === 'manual' ? '（更新中）' : ''}` : payrollBusy ? '読み込み中…' : '未同期';
         const staleBox = $('assets-payroll-stale');
         staleBox.classList.toggle('hidden', !payrollStale || !haveLast);
         $('assets-payroll-use-stale').checked = payrollUseStale;
@@ -1152,7 +1152,34 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 const secret = entered || saved;
                 status($('assets-payroll-status'), automatic ? 'Payrollの収入を自動同期しています…' : 'Payrollの給与明細から収入を取得・検証しています…');
                 const existing = !entered && payrollOwner === vault ? payrollSession : null;
-                const { session, items } = existing ? { session: existing, items: await existing.refresh() } : await PayrollReadSession.connectAndRefresh(vault.payrollReadClient(), secret, guard);
+                const read = async () => existing ? { session: existing, items: await existing.refresh() } : PayrollReadSession.connectAndRefresh(vault.payrollReadClient(), secret, guard);
+                const { session, items } = await (async () => {
+                    // Only a confirmed Payroll writer is retryable here. Keep the last
+                    // verified projection until this bounded read succeeds or finally fails.
+                    const delays = [5000, 10000];
+                    for (let attempt = 0;; attempt++) {
+                        guard();
+                        try {
+                            return await read();
+                        }
+                        catch (error) {
+                            guard();
+                            const delay = delays[attempt];
+                            if (!(error instanceof PayrollWriteBusyError) || delay === undefined)
+                                throw error;
+                            if (attempt === 0)
+                                status($('assets-payroll-status'), 'Payrollの保存完了を待っています。自動で再取得します。');
+                            await new Promise(resolve => window.setTimeout(resolve, delay));
+                            guard();
+                            const latest = await vault.readPayrollCredential();
+                            guard();
+                            if (latest !== saved) {
+                                observeVerifiedPayroll(latest);
+                                throw new Error('Payroll連携設定が変更されました。最新の設定で再同期してください。');
+                            }
+                        }
+                    }
+                })();
                 guard();
                 const verified = await vault.readPayrollCredential();
                 guard();

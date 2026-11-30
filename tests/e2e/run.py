@@ -3651,6 +3651,80 @@ window.financeImportTest={
                     self.assertFalse(errors,errors)
                 finally:context.close()
 
+    def test_payroll_writer_busy_retries_without_discarding_income(self):
+        html=self.offline_document()
+        for width,mobile in ((1100,False),(390,True)):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=mobile,has_touch=mobile)
+                try:
+                    page=context.new_page();errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate('''async()=>{
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
+                      const {PayrollReadSession,PayrollWriteBusyError}=await import('finance-fixture/cloud/payroll-bridge.js');
+                      const data=emptyAssets();data.payrollAutoPassphrase='synthetic-credential';
+                      let remote=data.payrollAutoPassphrase,revision=0,task,reads=0,plan=[],waiting=null;
+                      const delays=[];
+                      // Only virtualize the two retry delays; other UI timers are real.
+                      const timeout=window.setTimeout.bind(window),now=Date.now.bind(Date);let offset=0;
+                      Date.now=()=>now()+offset;
+                      window.setTimeout=(callback,delay,...args)=>{
+                        if(delay===5000||delay===10000){delays.push(delay);waiting=()=>{waiting=null;callback(...args);};return 0;}
+                        return timeout(callback,delay,...args);
+                      };
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
+                        payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
+                        async readPayrollCredential(){return remote;},payrollReadClient(){return {};}};
+                      const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
+                      const session={async refresh(){reads++;const next=plan.shift();if(next==='busy')throw new PayrollWriteBusyError();if(next==='error')throw Error('synthetic failure');return [{...result,netPay:next??200000}];}};
+                      PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{const items=await session.refresh();guard();return {session,items};};
+                      const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{});ui.render();
+                      window.writerRetry={start(next){offset+=11*60*1000;plan=[...next];task=ui.refreshPayroll();},settled:()=>task,
+                        waiting:()=>!!waiting,fire:()=>waiting(),reads:()=>reads,delays,snapshot:()=>ui.payrollSnapshot(),
+                        remote(value){remote=value;},lock(){revision++;vault.unlocked=false;ui.reset();vault.unlocked=true;ui.render();}};
+                    }''')
+                    page.evaluate('writerRetry.start([200000]);writerRetry.settled()')
+                    self.assertEqual(page.evaluate('writerRetry.snapshot().entries[0].netPay'),200000)
+                    page.evaluate("writerRetry.start(['busy','busy',210000])")
+                    page.wait_for_function('writerRetry.waiting()')
+                    self.assertTrue(page.evaluate('writerRetry.snapshot().ready && writerRetry.snapshot().loading'))
+                    self.assertEqual(page.evaluate('writerRetry.snapshot().entries[0].netPay'),200000)
+                    self.assertIn('更新中',page.locator('#assets-payroll-last').text_content())
+                    page.evaluate('writerRetry.fire()');page.wait_for_function('writerRetry.waiting()')
+                    self.assertEqual(page.evaluate('writerRetry.delays'),[5000,10000])
+                    self.assertEqual(page.evaluate('writerRetry.snapshot().entries[0].netPay'),200000)
+                    page.evaluate('writerRetry.fire();writerRetry.settled()')
+                    self.assertEqual(page.evaluate('writerRetry.snapshot().entries[0].netPay'),210000)
+                    self.assertFalse(page.evaluate('!!writerRetry.snapshot().loading'))
+                    # Exhaustion falls back to the existing stale-data policy, not another retry.
+                    page.evaluate("writerRetry.start(['busy','busy','busy',999999])")
+                    page.wait_for_function('writerRetry.waiting()');page.evaluate('writerRetry.fire()')
+                    page.wait_for_function('writerRetry.waiting()');page.evaluate('writerRetry.fire();writerRetry.settled()')
+                    self.assertFalse(page.evaluate('writerRetry.snapshot().ready || writerRetry.waiting()'))
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),7)
+                    self.assertIn('更新失敗',page.locator('#assets-payroll-last').text_content())
+                    # Authentication/format/network failures do not use this retry path.
+                    page.evaluate("writerRetry.start(['error']);writerRetry.settled()")
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),8)
+                    self.assertEqual(page.evaluate('writerRetry.delays'),[5000,10000,5000,10000])
+                    # Revocation while waiting prevents any subsequent Payroll read.
+                    page.evaluate('writerRetry.start([220000]);writerRetry.settled()')
+                    page.evaluate("writerRetry.start(['busy',999999])");page.wait_for_function('writerRetry.waiting()')
+                    page.evaluate('writerRetry.remote(null);writerRetry.fire();writerRetry.settled()')
+                    self.assertFalse(page.evaluate('writerRetry.snapshot().ready'))
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),10)
+                    # A lock/reopen during the delay invalidates the old operation.
+                    page.evaluate("writerRetry.remote('synthetic-credential');writerRetry.start(['busy',999999])")
+                    page.wait_for_function('writerRetry.waiting()')
+                    page.evaluate('writerRetry.lock();writerRetry.fire();writerRetry.settled()')
+                    self.assertFalse(page.evaluate('writerRetry.snapshot().ready || writerRetry.snapshot().loading'))
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),11)
+                    self.assertTrue(page.locator('#assets-payroll-connect input').is_enabled())
+                    self.assertFalse(errors,errors)
+                finally:context.close()
+
     def test_performance_auto_console_switch(self):
         # Load the compiled diagnostic module in an isolated blank page. No
         # Graph calls, authentication, or actual vault are involved.

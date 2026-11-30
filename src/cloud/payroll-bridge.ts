@@ -131,6 +131,10 @@ export function combineAnnualProjections(groups:readonly AnnualProjection[][]):P
  }
  return combinePayrollIncome([...byYear].map(([year,records])=>adaptPayrollSource({format:'payroll-income-v1',year,records})));
 }
+/** An observed Payroll writer is a temporary condition, not a failed authentication. */
+export class PayrollWriteBusyError extends Error {
+ constructor(){super('Payrollの保存処理中です。完了後に再取得してください。');this.name='PayrollWriteBusyError';}
+}
 /** Key is non-extractable and lives in memory until Finance is locked/closed. */
 export class PayrollReadSession {
  private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string,private readonly generation:string|undefined){}
@@ -160,7 +164,7 @@ export class PayrollReadSession {
   return this.readIncome(file,ix);
  }
  private async readIncome(file:{id:string;etag:string},ix:PayrollIndex):Promise<PayrollIncomeEntry[]>{
-  if(await this.client.readPayrollWriteLockMetadata())throw Error('Payrollの保存処理中です。完了後に再取得してください。');
+  if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
   const paths=ix.generation?['versions',ix.generation,'statements']:['statements'];
   const groups:AnnualProjection[][]=[];
   const versions:Array<{name:string;id:string;etag:string}>=[];
@@ -186,7 +190,7 @@ export class PayrollReadSession {
   }
   if(!unchanged(file,await this.client.readPayrollPublishedMetadata([],'index.enc')))
    throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
-  if(await this.client.readPayrollWriteLockMetadata())throw Error('Payrollの保存処理中です。完了後に再取得してください。');
+  if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
   return combineAnnualProjections(groups);
  }
 }

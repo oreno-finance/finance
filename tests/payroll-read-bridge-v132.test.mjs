@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PayrollReadSession,adaptPayrollSource,projectPayrollAnnual,combineAnnualProjections} from '../dist/src/cloud/payroll-bridge.js';
+import {PayrollWriteBusyError,PayrollReadSession,adaptPayrollSource,projectPayrollAnnual,combineAnnualProjections} from '../dist/src/cloud/payroll-bridge.js';
 import {forecastAssets} from '../dist/src/cloud/asset-projection.js';
 import {emptyAssets,mergeAssets,validateAssets} from '../dist/src/cloud/assets.js';
 const crypto=globalThis.crypto,enc=new TextEncoder();
@@ -130,7 +130,7 @@ test('Phase 8: v2 index does not read retired income; v1 uses exactly the same d
  }
 });
 test('Phase 8: observed writer lock blocks before reading or before publishing',async()=>{
- for(const lockAt of [1,2]){const graph=await client({lockAt});await assert.rejects(PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{}),/保存処理中/);if(lockAt===1)assert.equal(graph.calls.length,1);}
+ for(const lockAt of [1,2]){const graph=await client({lockAt});await assert.rejects(PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{}),PayrollWriteBusyError);if(lockAt===1)assert.equal(graph.calls.length,1);}
 });
 test('Phase 8: fiscal year, payment year, employer, bonus, tombstone and latest revision match public projection',()=>{
  const moved=record(10,'2027-01-25',500,{targetMonth:'2026-12',grossPaymentYen:600,taxablePaymentYen:0,revision:3,employerId:'emp_'+'a'.repeat(32)});
