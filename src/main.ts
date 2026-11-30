@@ -362,6 +362,7 @@ function clearUnlockedFinanceViews():void {
   if(recentDialog.open)recentDialog.close();
   $('recent-merchants-list').replaceChildren();$('recent-merchants-count').textContent='';
   $<HTMLInputElement>('recent-merchants-search').value='';
+  $<HTMLInputElement>('recent-merchants-uncategorized').checked=false;
   currentUploadFailures.splice(0);importUploadFeedback='';
   $('rules-list').replaceChildren();$('rules-list-count').textContent='';
   $('rules-category-list').replaceChildren();
@@ -2265,7 +2266,10 @@ async function saveCategoryDialog():Promise<void> {
 function renderRecentMerchants():void {
   if(!liveVault?.unlocked){$('recent-merchants-list').replaceChildren();$('recent-merchants-count').textContent='';return;}
   const card=$<HTMLSelectElement>('recent-merchants-card').value;
-  const candidates=recentMerchants(statements.filter(s=>savedIds.has(s)&&!importStaged.has(s)),{cardId:card,rules:rules()});
+  const uncategorizedOnly=$<HTMLInputElement>('recent-merchants-uncategorized').checked;
+  const candidates=recentMerchants(statements.filter(s=>savedIds.has(s)&&!importStaged.has(s)),{cardId:card,rules:rules(),uncategorizedOnly});
+  const note=$('recent-merchants-dialog').querySelector('.recent-merchants-note')!;
+  note.textContent=uncategorizedOnly?'カテゴリーが付いていない利用先を表示します。':'未登録の利用先を表示します。';
   const search=normalizeMerchant($<HTMLInputElement>('recent-merchants-search').value);
   const filtered=candidates.filter(item=>!search||normalizeMerchant(item.merchant).includes(search));
   const list=$('recent-merchants-list');list.replaceChildren();
@@ -2280,6 +2284,14 @@ function renderRecentMerchants():void {
       if(!liveVault?.unlocked||rulesBusy||!$<HTMLDialogElement>('recent-merchants-dialog').open||!isRulePatternInput(historyPatternTarget))return;
       let target=historyPatternTarget;
       const primary=$<HTMLInputElement>('rule-pattern');
+      // Reuse a matching category-less rule only in a fresh editor.
+      if(uncategorizedOnly&&target===primary&&editingRuleId===null&&!ruleFormHasChanges()){
+        const matched=matchingSortedRule(item.merchant,card||item.cardId,sortedRules(rules()));
+        if(matched&&!matched.categoryId){
+          $<HTMLDialogElement>('recent-merchants-dialog').close();
+          populateRuleEditor(matched);return;
+        }
+      }
       // Preserve the existing new-route behavior for a saved fixed-cost contract.
       // Selecting an alternative must never replace the rule or its other predicates.
       if(target===primary&&editingRuleId!==null&&rules().some(rule=>rule.id===editingRuleId&&rule.fixedCost&&normalizeMerchant(rule.pattern)!==normalizeMerchant(item.merchant))){
@@ -3003,6 +3015,7 @@ function bindMerchantRuleControls():void {
   bindModalDismiss($<HTMLDialogElement>('recent-merchants-dialog'),()=>$<HTMLDialogElement>('recent-merchants-dialog').close());
   $<HTMLSelectElement>('recent-merchants-card').addEventListener('change',renderRecentMerchants);
   $<HTMLInputElement>('recent-merchants-search').addEventListener('input',renderRecentMerchants);
+  $<HTMLInputElement>('recent-merchants-uncategorized').addEventListener('change',renderRecentMerchants);
   $<HTMLSelectElement>('rule-category').addEventListener('change',updateRuleCategoryVisual);
   $('rule-reset').addEventListener('click',()=>{void (async()=>{if(await allowRuleReplacement())resetRuleEditor();})();});
   document.querySelectorAll<HTMLInputElement>('input[name="rule-mode-choice"]').forEach(radio=>radio.addEventListener('change',()=>{

@@ -1,10 +1,10 @@
-import { matchingRule, normalizeMerchant } from '../cloud/merchant-rules.js';
-/** Raw issuer names, grouped across cards after excluding registered predicates in their own card scope. */
+import { matchingSortedRule, sortedRules, normalizeMerchant } from '../cloud/merchant-rules.js';
+/** Raw issuer names, grouped across cards after filtering each card scope. */
 export function recentMerchants(statements, options = {}) {
     const names = new Map();
     const covered = new Map(), coveredNames = new Set();
     // Disabled rules are also registered; they can be edited in the existing list.
-    const rules = (options.rules ?? []).map(rule => rule.enabled ? rule : { ...rule, enabled: true });
+    const rules = sortedRules((options.rules ?? []).map(rule => options.uncategorizedOnly || rule.enabled ? rule : { ...rule, enabled: true }));
     for (const statement of statements) {
         if (options.cardId && statement.cardId !== options.cardId)
             continue;
@@ -13,8 +13,10 @@ export function recentMerchants(statements, options = {}) {
             if (!key || (options.merchant && key !== options.merchant))
                 continue;
             const scope = `${statement.cardId ?? 'unknown'}\u0000${key}`;
-            if (!covered.has(scope))
-                covered.set(scope, !!matchingRule(merchant, statement.cardId, rules));
+            if (!covered.has(scope)) {
+                const matched = matchingSortedRule(merchant, statement.cardId, rules);
+                covered.set(scope, options.uncategorizedOnly ? !!matched?.categoryId : !!matched);
+            }
             if (covered.get(scope)) {
                 coveredNames.add(key);
                 continue;

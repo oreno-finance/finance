@@ -2737,6 +2737,44 @@ window.financeImportTest={
                     self.assertEqual(errors,[])
                 finally:context.close()
 
+    def test_recent_merchant_picker_uncategorized_filter(self):
+        html=self.offline_document(import_workspace=True)
+        for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
+            with self.subTest(width=width,theme=theme):
+                context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme=theme,has_touch=width<600)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const record=(id,cardId,names)=>({id,statement:{cardId,billingMonth:'2026-11',rows:names.map(merchant=>({merchant,usedOn:'2026-11-20',amount:100}))}});
+                      const records=[record('a','smbc-nl',['NEW SHOP','NAME ONLY','CLASSIFIED','MIXED SHOP']),record('b','recruit-jcb',['MIXED SHOP'])];
+                      const rule=(id,pattern,categoryId,cardId=null)=>({id,pattern,cardId,mode:'exact',displayName:pattern,priority:100,enabled:true,categoryId});
+                      financeImportTest.rulesPicker(records,[rule('name-only','NAME ONLY',null),rule('classified','CLASSIFIED','food'),rule('mixed','MIXED SHOP','food','smbc-nl')]);
+                    }""")
+                    page.locator('#rules-pick-merchant').click();picker=page.locator('#recent-merchants-dialog')
+                    items=picker.locator('.recent-merchant-item');toggle=picker.locator('#recent-merchants-uncategorized')
+                    self.assertFalse(toggle.is_checked());self.assertEqual(items.count(),2)
+                    toggle.check();self.assertEqual(items.count(),3)
+                    self.assertEqual(items.filter(has_text='CLASSIFIED').count(),0)
+                    picker.locator('#recent-merchants-card').select_option('smbc-nl');self.assertEqual(items.count(),2)
+                    picker.locator('#recent-merchants-search').fill('NAME');self.assertEqual(items.count(),1)
+                    self.assertTrue(picker.evaluate('e=>e.scrollWidth<=e.clientWidth+2'))
+                    items.filter(has_text='NAME ONLY').click()
+                    self.assertEqual(page.locator('#rules-editor-title').inner_text(),'ルールの編集')
+                    self.assertEqual(page.locator('#rule-pattern').input_value(),'NAME ONLY')
+                    page.locator('#rule-category').select_option('food');page.locator('#rule-save').click()
+                    page.wait_for_function('ruleFixture.state().ruleWrites===1')
+                    saved=page.evaluate('ruleFixture.state().registered')
+                    self.assertEqual(len(saved),3);self.assertEqual(next(r for r in saved if r['id']=='name-only')['categoryId'],'food')
+                    page.locator('#rules-pick-merchant').click();self.assertTrue(toggle.is_checked())
+                    self.assertEqual(items.filter(has_text='NAME ONLY').count(),0)
+                    picker.locator('#recent-merchants-search').fill('does not exist');self.assertEqual(items.count(),0)
+                    self.assertIn('該当する利用先がありません',picker.inner_text())
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
     def test_recent_merchant_picker_focused_predicate_and_original_title(self):
         html=self.offline_document(import_workspace=True)
         for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
@@ -2784,6 +2822,42 @@ window.financeImportTest={
                     pick('HISTORY D');self.assertEqual(primary.input_value(),'HISTORY D')
                     self.assertTrue(primary.evaluate('e=>document.activeElement===e'))
                     self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_registered_rule_names_single_line(self):
+        html=self.offline_document(import_workspace=True)
+        for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
+            with self.subTest(width=width,theme=theme):
+                context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme=theme)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const rule={id:'short',pattern:'SHOP',patterns:[],mode:'exact',displayName:'短い名前',cardId:null,enabled:true,priority:100,categoryId:'food'};
+                      const patterns=Array.from({length:15},(_,i)=>'LONG MERCHANT '+i+' '+ '取引先名称'.repeat(4));
+                      financeImportTest.rulesPicker([],[rule,{...rule,id:'long-source',pattern:'LONG SHOP',patterns,displayName:'複数の利用先'},
+                        {...rule,id:'long-name',pattern:'ORIGINAL SHOP',patterns,displayName:''}]);
+                    }""")
+                    rows=page.locator('#rules-list .rules-item')
+                    self.assertEqual(rows.count(),3)
+                    layouts=rows.evaluate_all("""rows=>rows.map(row=>{
+                      const name=row.querySelector('.rules-item-name'),source=row.querySelector('.rules-item-source'),heading=row.querySelector('.rules-item-heading');
+                      const n=name.getBoundingClientRect(),s=source.getBoundingClientRect(),h=heading.getBoundingClientRect();
+                      const style=e=>getComputedStyle(e);
+                      return {height:row.getBoundingClientRect().height,heading:h.height,oneLine:style(heading).flexWrap==='nowrap'&&Math.abs(n.bottom-s.bottom)<5,
+                        contained:n.width>0&&s.width>0&&s.right<=h.right+1&&row.scrollWidth<=row.clientWidth+1,
+                        ellipsis:[name,source].every(e=>style(e).whiteSpace==='nowrap'&&style(e).textOverflow==='ellipsis'),
+                        nameClipped:name.scrollWidth>name.clientWidth,sourceClipped:source.scrollWidth>source.clientWidth};
+                    })""")
+                    self.assertTrue(all(x['oneLine'] and x['contained'] and x['ellipsis'] for x in layouts),layouts)
+                    self.assertLessEqual(max(x['height'] for x in layouts)-min(x['height'] for x in layouts),1,layouts)
+                    self.assertLessEqual(max(x['heading'] for x in layouts)-min(x['heading'] for x in layouts),1,layouts)
+                    self.assertTrue(any(x['nameClipped'] for x in layouts),layouts)
+                    self.assertTrue(any(x['sourceClipped'] for x in layouts),layouts)
+                    row=rows.filter(has_text='ORIGINAL SHOP');row.get_by_role('button',name='編集').click()
+                    self.assertEqual(page.locator('#rule-pattern').input_value(),'ORIGINAL SHOP')
+                    self.assertEqual(page.locator('input[data-rule-alternative]').count(),15)
                 finally:context.close()
 
     def test_unsaved_rule_only_confirms_actual_replacement(self):

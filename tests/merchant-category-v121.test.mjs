@@ -76,6 +76,20 @@ test('recent merchant picker groups issuer names across cards, preserves latest 
   const ambiguous=[...statements,fake('amazon','2026-11',[{merchant:'Amazon',usedOn:'2026-11-14',amount:999}])];
   assert.equal(recentMerchants(ambiguous)[0].amount,null);
 });
+test('recent merchant category filter follows the effective enabled rule per card',()=>{
+  const row=merchant=>({merchant,usedOn:'2026-11-20',amount:100});
+  const statements=[{cardId:'amazon',rows:['NO RULE','NO CATEGORY','LEGACY','CLASSIFIED','DISABLED','MIXED','OVERRIDE','ALTERNATIVE'].map(row)},
+    {cardId:'recruit-jcb',rows:[row('MIXED')]}];
+  const make=(pattern,categoryId,extra={})=>({...rule(pattern,categoryId),pattern,mode:'exact',...extra});
+  const rules=[make('NO CATEGORY',null),make('LEGACY',undefined),make('CLASSIFIED','food'),make('DISABLED','food',{enabled:false}),
+    make('MIXED','food',{cardId:'amazon'}),make('OVERRIDE','food',{priority:10}),make('OVERRIDE',null,{id:'higher',priority:200}),make('OTHER','food',{patterns:['ALTERNATIVE']})];
+  const names=options=>recentMerchants(statements,{rules,...options}).map(x=>x.merchant).sort();
+  assert.deepEqual(names({}),['MIXED','NO RULE']);
+  assert.deepEqual(names({uncategorizedOnly:true}),['DISABLED','LEGACY','MIXED','NO CATEGORY','NO RULE','OVERRIDE']);
+  assert.deepEqual(names({uncategorizedOnly:true,cardId:'amazon'}),['DISABLED','LEGACY','NO CATEGORY','NO RULE','OVERRIDE']);
+  const mixed=recentMerchants(statements,{rules,uncategorizedOnly:true}).find(x=>x.merchant==='MIXED');
+  assert.equal(mixed.cardId,'recruit-jcb');assert.equal(mixed.count,1);assert.equal(mixed.partiallyRegistered,true);
+});
 class FakeGraph {
   constructor(store){this.store=store;}
   async readFinanceIndex(){return this.read('index');}
