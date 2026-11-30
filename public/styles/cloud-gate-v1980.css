@@ -170,9 +170,9 @@ body dialog .finance-modal-x:focus-visible{outline:2px solid var(--accent);outli
 @media(max-width:480px){.fixed-cost-registered-item{padding:12px;gap:6px 8px}.fixed-cost-registered-item .fixed-cost-item-price>strong{font-size:14px}}
 
 /* Acceptance 2: compact, consistent form geometry and action alignment. */
-.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) auto;align-items:end;gap:12px}
+.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:end;gap:12px}
 .settings-nisa-panel .assets-nisa-fields>.rules-field{margin:0}
-.settings-nisa-panel .assets-nisa-fields>#assets-nisa-save{width:auto;white-space:nowrap;min-width:0;margin:0;height:var(--finance-action-height);align-self:end}
+.settings-nisa-panel .assets-nisa-actions>#assets-nisa-save{width:auto;white-space:nowrap;min-width:0;margin:0;height:var(--finance-action-height)}
 .settings-nisa-panel .assets-nisa-actions{justify-content:flex-end;margin-top:8px}
 .future-panel .future-planner{align-items:stretch;min-width:0}
 .future-panel #future-scenario-accordion{grid-column:1/-1;width:100%;min-width:0;box-sizing:border-box;margin:0}
@@ -202,7 +202,7 @@ body dialog .finance-modal-x:focus-visible{outline:2px solid var(--accent);outli
 .card-setting-rate-edit{display:grid;gap:8px}
 .card-setting-rate-edit>.card-setting-field{max-width:none}
 .settings-view .cloud-advanced-content>.cloud-cleanup-panel{margin:12px 0;min-width:0}
-@media(max-width:630px){.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.settings-nisa-panel .assets-nisa-fields>#assets-nisa-save{grid-column:1/-1;justify-self:end}.future-panel .future-step[aria-label="予測する年齢"]{min-height:120px}}
+@media(max-width:630px){.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.future-panel .future-step[aria-label="予測する年齢"]{min-height:120px}}
 @media(max-width:360px){.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr)}}
 
 @media(min-width:1000px){.future-panel .future-planner{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -285,3 +285,16 @@ body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height
  #manage-view .manage-toolbar-actions>button:not(:disabled):hover{background:var(--bg);color:var(--ink)}
  #manage-view .manage-editor #manage-rows .manage-row-delete:not(:disabled):hover{color:var(--action-danger-ink);background:var(--action-danger-hover);border-color:var(--action-danger-border)}
 }
+
+/* Keep the NISA label separate from the preceding fields, and compact rule controls. */
+.settings-nisa-panel .assets-nisa-fields+label.rules-field{margin-top:12px}
+.rules-form-panel .rule-pattern-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+.rules-form-panel .rule-pattern-header>label{min-width:0}
+.rules-form-panel .rule-pattern-actions #rule-pattern-add{align-self:auto;min-height:34px;min-width:34px;padding:0 7px;font-size:18px;line-height:1}
+.rules-form-panel .rule-pattern-actions #rules-pick-merchant{min-height:34px}
+.rules-form-panel .rule-fixed-settings [hidden],.rules-form-panel #rule-fixed-state-choice[hidden]{display:none!important}
+.rules-form-panel .rules-advanced .rule-mode-fieldset{min-width:0;margin:0 0 8px}
+.rules-form-panel .rule-fixed-settings #rule-history-evidence{margin:8px 0 0}
+#rules-form>.rules-form-pair>.rules-field:only-child,#rule-fixed-fields>.rules-form-pair>.rules-field:only-child{grid-column:1/-1}
+#rule-fixed-route .rules-form-pair:not(:has(>.rules-field:not([hidden]))){display:none}
+#rule-fixed-route .rules-form-pair:has(>.rules-field[hidden])>.rules-field:not([hidden]){grid-column:1/-1}

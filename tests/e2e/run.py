@@ -13,6 +13,8 @@ from urllib.parse import urlsplit, unquote
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+# Offline HTML embeds the compiled module graph; allow the standard 30 s load
+# budget independently of the 6 s interaction timeout in individual tests.
 
 
 class OfflineFixtureMarkup(HTMLParser):
@@ -201,8 +203,8 @@ class FinanceBrowserTests(unittest.TestCase):
 window.financeImportTest={
   initReleaseHistory(){initReleaseHistoryNavigation();setMobileMenuOpen(false);},
   openReleaseMenu(){setMobileMenuOpen(true);},
-  prepare(records,allowNew=false){
-    liveVault={unlocked:true,records:()=>structuredClone(records),readonlyRecords:()=>structuredClone(records),assetSettings:()=>({}),cardPreferenceName:()=>undefined,merchantRules:()=>[],fixedCostMigrations:()=>[],merchantCategories:()=>[],takeMutationWarning:()=>null,
+  prepare(records,allowNew=false,registered=[]){
+    liveVault={unlocked:true,records:()=>structuredClone(records),readonlyRecords:()=>structuredClone(records),assetSettings:()=>({}),cardPreferenceName:()=>undefined,merchantRules:()=>structuredClone(registered),fixedCostMigrations:()=>[],merchantCategories:()=>[],takeMutationWarning:()=>null,
       async saveBatch(items){for(const item of items){const old=records.find(r=>r.id===item.id);if(item.source)throw Error('manual confirmation must preserve original');if(!old){if(!allowNew||item.statement.sourceKind!=='manual')throw Error('missing fixture record');records.push({id:item.id,statement:structuredClone(item.statement)});}else old.statement=structuredClone(item.statement);}return items.map(item=>item.id);}};
     for(const record of records){const s=structuredClone(record.statement);statements.push(s);savedIds.set(s,record.id);originalSaved.add(s);savedFingerprints.set(s,statementWorkingFingerprint(s));importedSignatures.set(s,statementSignature(s));}
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='import-view');
@@ -242,7 +244,8 @@ window.financeImportTest={
   manage(id){
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
     manageYear='all';manageMonth='all';activeIndex=statements.findIndex(s=>savedIds.get(s)===id);
-    document.getElementById('manage-confirm-statement').onclick=()=>{void confirmManagedStatement();};render();
+    document.getElementById('manage-confirm-statement').onclick=()=>{void confirmManagedStatement();};
+    $('manage-save').onclick=()=>{const statement=active();if(statement)void saveEditedStatement(statement,true);};render();
   },
   all(){return liveVault.readonlyRecords();},
   addStatement(s){return acceptStatement(s);},
@@ -253,16 +256,28 @@ window.financeImportTest={
     renderManager();
   },
   rulesPicker(records,registered,source=null){
-    const definitions=listCategories({});let categoryWrites=0,ruleWrites=0,failCategory=false;
-    liveVault={unlocked:true,merchantRules:()=>structuredClone(registered),merchantCategories:()=>structuredClone(definitions),assetSettings:()=>({}),cardPreferenceName:()=>undefined,takeMutationWarning:()=>null,
-      async upsertMerchantRule(rule){const {validateRule}=await import('finance-fixture/cloud/merchant-rules.js');const valid=validateRule(rule);const i=registered.findIndex(r=>r.id===valid.id);if(i<0)registered.push(valid);else registered[i]=valid;ruleWrites++;},
-      async applyCategoryBatch(changes){if(failCategory)throw Error('fixture rejected');for(const id of changes.removeIds){const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);}for(const c of changes.upserts){const i=definitions.findIndex(x=>x.id===c.id);if(i<0)definitions.push(c);else definitions[i]=c;}categoryWrites++;}};
+    const definitions=listCategories({});let categoryWrites=0,ruleWrites=0,failCategory=false,lastEditBase=null,ruleGate=null,categoryAttempt=null,lastCategoryBase=null;
+    const deletedCategories=[];
+    const documentSnapshot=()=>({format:'finance-merchant-rules-v1',rules:structuredClone(registered),deleted:[],conflicts:[],categoryDefinitions:structuredClone(definitions),deletedCategories:[...deletedCategories]});
+    liveVault={unlocked:true,merchantRules:()=>structuredClone(registered),merchantCategories:()=>structuredClone(definitions),assetSettings:()=>({}),readonlyRecords:()=>structuredClone(records),cardPreferenceName:()=>undefined,takeMutationWarning:()=>null,
+      captureRuleEditBase(){return {owner:this,document:documentSnapshot(),ref:null,guard:()=>{}};},
+      async upsertMerchantRule(rule,editor){
+        if(ruleGate)await new Promise((resolve,reject)=>{ruleGate={resolve,reject};});
+        const {validateRule,mergeRules,detectRuleEditCollisions}=await import('finance-fixture/cloud/merchant-rules.js');
+        const valid=validateRule(rule),remote=documentSnapshot(),base=editor?.document??remote,local=structuredClone(base);
+        if(editor&&editor.owner!==this)throw Error('fixture edit owner changed');
+        lastEditBase=editor?structuredClone(editor.document):null;
+        const i=local.rules.findIndex(r=>r.id===valid.id);if(i<0)local.rules.push(valid);else local.rules[i]=valid;
+        if(detectRuleEditCollisions(base,local,remote).length)throw Error('fixture concurrent edit');
+        const merged=mergeRules(base,local,remote);registered.splice(0,registered.length,...JSON.parse(JSON.stringify(merged.rules)));ruleWrites++;
+      },
+      async applyCategoryBatch(changes,editor){lastCategoryBase=editor?structuredClone(editor.document):null;categoryAttempt=structuredClone(changes);if(failCategory)throw Error('fixture rejected');for(const id of changes.removeIds){const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);}for(const c of changes.upserts){const i=definitions.findIndex(x=>x.id===c.id);if(i<0)definitions.push(c);else definitions[i]=c;}categoryWrites++;}};
     if(source)analysisSourceProvider=()=>source;
     for(const record of records){statements.push(record.statement);savedIds.set(record.statement,record.id);}
     if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=> 'synthetic-rule-'+String(++n).padStart(6,'0');}
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='rules-view');
     bindMerchantRuleControls();resetRuleEditor();renderRules();
-    window.ruleFixture={dirty:()=>ruleFormHasChanges(),view:v=>showView(v),openFixed:id=>openCardFixedRule({rule:registered.find(r=>r.id===id)}),removeCategory(id){const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);for(const r of registered)if(r.categoryId===id)r.categoryId=null;renderRules();},state:()=>({registered:structuredClone(registered),definitions:structuredClone(definitions),ruleWrites,categoryWrites}),failCategory(v){failCategory=v;},candidate(rule,fixed){populateRuleEditor(rule,fixed,fixedRuleKey(rule),true);},presentation(row,cardId){return merchantPresentation()(row,{cardId});}};
+    window.ruleFixture={dirty:()=>ruleFormHasChanges(),view:v=>showView(v),openFixed:id=>openCardFixedRule({rule:registered.find(r=>r.id===id)}),refreshRule(id,changes){Object.assign(registered.find(r=>r.id===id),changes);renderRules();},removeCategory(id){deletedCategories.push(id);const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);for(const r of registered)if(r.categoryId===id)r.categoryId=null;renderRules();},state:()=>({registered:structuredClone(registered),definitions:structuredClone(definitions),ruleWrites,categoryWrites,lastEditBase:structuredClone(lastEditBase),editBase:ruleRecoveryBase?structuredClone(ruleRecoveryBase.document):null}),failCategory(v){failCategory=v;},categoryAttempt:()=>structuredClone(categoryAttempt),categoryBase:()=>structuredClone(lastCategoryBase),pauseRule(){ruleGate={};},finishRule(fail=false){const gate=ruleGate;ruleGate=null;fail?gate.reject(Error('fixture rejected')):gate.resolve();},rulePending:()=>!!ruleGate?.resolve,candidate(rule,fixed){populateRuleEditor(rule,fixed,fixedRuleKey(rule),true);},presentation(row,cardId){return merchantPresentation()(row,{cardId});}};
   },
   stored(id){return liveVault.readonlyRecords().find(r=>r.id===id)},
   openUploader(){openImportAddDialog();},
@@ -606,7 +621,7 @@ window.financeImportTest={
                       const data=emptyAssets(),writes=[];
                       data.snapshots=[{id:'balance-r',accountId:'rakuten-bank',balance:190000,observedAt:date.toISOString()}];
                       data.oneTime=[{id:'direct-expense',date:localDay(tomorrow),name:'銀行引落',amount:150000,kind:'expense',status:'planned',fromAccountId:'rakuten-bank',toAccountId:null}];
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async setBalanceWarningLimits(value){writes.push(value);data.balanceWarningLimits=structuredClone(value);}};
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async setBalanceWarningLimits(value){writes.push(value);data.balanceWarningLimits=structuredClone(value);}};
                       const source=()=>vault.unlocked?{assets:vault.assetSettings(),records:[],rules:[],categories:[],payroll:{ready:false,entries:[],syncedAt:null}}:null;
                       const assets=initAssetsSettings(()=>vault,()=>[],()=>{});
                       const show=id=>{for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!==id);};
@@ -820,7 +835,7 @@ window.financeImportTest={
                       const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
                       const {initHome}=await import('finance-fixture/ui/home.js');
                       await import('finance-fixture/main.js');
-                      const assets=emptyAssets(),vault={unlocked:true,assetSettings:()=>assets,merchantRules:()=>[],readonlyRecords:()=>[],fixedCostMigrations:()=>[]};
+                      const assets=emptyAssets(),vault={unlocked:true,assetSettings:()=>assets,captureAssetEditBase(){return {owner:this,document:structuredClone(assets),ref:null,guard:()=>{}};},merchantRules:()=>[],readonlyRecords:()=>[],fixedCostMigrations:()=>[]};
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{});
                       const now=new Date(),period=now.toLocaleDateString('sv-SE').slice(0,7);
                       const records=[{id:'synthetic-card',statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:period,paymentDate:period+'-27',statedTotal:12000,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:period+'-01',merchant:'SAMPLE',amount:12000}]}}];
@@ -968,13 +983,13 @@ window.financeImportTest={
                 try:
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets,validateSnapshot}=await import('finance-fixture/cloud/assets.js');
                       const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
                       let id=0;if(!crypto.randomUUID)Object.defineProperty(crypto,'randomUUID',{value:()=>`synthetic-balance-${++id}`});
                       const data=emptyAssets(),writes=[];let fail=false;
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async addBalanceSnapshots(items){if(fail)throw Error('synthetic write failure');writes.push(structuredClone(items));data.snapshots.push(...items.map(validateSnapshot));}};
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async addBalanceSnapshots(items){if(fail)throw Error('synthetic write failure');writes.push(structuredClone(items));data.snapshots.push(...items.map(validateSnapshot));}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{});ui.render();
                       window.balanceTest={writes,fail:()=>{fail=true},recover:()=>{fail=false},dirty:()=>ui.isDirty()};
@@ -1017,7 +1032,7 @@ window.financeImportTest={
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
                     page.route('**/*',lambda route:route.abort())
-                    page.set_content(html)
+                    page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets,validateRecurring,validateAssets,validateOneTime}=await import('finance-fixture/cloud/assets.js');
                       const {applyContractEdit}=await import('finance-fixture/fixed-costs/contract-edit.js');
@@ -1035,7 +1050,7 @@ window.financeImportTest={
                         amount:1300,pricing:[{effectiveOn:start,amount:1000},{effectiveOn:future,amount:1300}],pauses:[],priceKind:'fixed',note:'元のメモ'},
                         {id:'income-demo',kind:'income',name:'定期入金テスト',fromAccountId:null,toAccountId:'rakuten-bank',frequency:'monthly',dayOfMonth:20,monthOfYear:null,weekday:null,startOn:start,endOn:null,categoryId:null,enabled:true,amount:4000}];
                       const writes=[];window.financePhase2={data,writes,start,future,today:day(now.getFullYear(),now.getMonth()+1,now.getDate())};
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         async deleteRecurring(id){data.recurring=data.recurring.filter(x=>x.id!==id);writes.push({type:'delete-bank',id});},
                         async deleteFixedCost(id){data.fixedCosts=(data.fixedCosts??[]).filter(x=>x.id!==id);writes.push({type:'delete-contract',id});},
                         async upsertOneTime(entry){const valid=validateOneTime(entry);data.oneTime=(data.oneTime??[]).filter(x=>x.id!==entry.id).concat(valid);writes.push({type:'once',entry:structuredClone(valid)});},
@@ -1306,7 +1321,7 @@ window.financeImportTest={
                       data.mizuhoTransferPlan={enabled:true,leadDays:3,extraForSmallBills:true};data.cardDebitAccounts={'rakuten-mizuho':'mizuho-bank'};
                       const bill={id:'bill-previous',statement:{provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'synthetic',
                         paymentDate:previous+'-27',billingMonth:before,statedTotal:1000,confirmation:'confirmed',warnings:[],rows:[{id:'row-a',usedOn:before+'-08',merchant:'SAMPLE',amount:1000}]}};
-                      const records=[bill];const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>structuredClone(records),
+                      const records=[bill];const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>structuredClone(records),
                         async deleteRecurring(id){writes.push(['recurring',id]);data.recurring=data.recurring.filter(x=>x.id!==id);},
                         async deleteBalanceSnapshot(id){writes.push(['balance',id]);data.snapshots=data.snapshots.filter(x=>x.id!==id);}};
                       const source=()=>vault.unlocked?{assets:vault.assetSettings(),records:vault.readonlyRecords(),rules:[],categories:[],payroll:{ready:false,entries:[],syncedAt:null}}:null;
@@ -1490,7 +1505,7 @@ window.financeImportTest={
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
                     page.clock.set_fixed_time(datetime(2026,11,26,3,tzinfo=timezone.utc))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets,validateOneTime}=await import('finance-fixture/cloud/assets.js');
                       const {initHome}=await import('finance-fixture/ui/home.js');
@@ -1501,7 +1516,7 @@ window.financeImportTest={
                       const records=[{id:'sample-invoice',statement:{provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'synthetic',billingMonth:'2026-11',paymentDate:'2026-11-27',statedTotal:24245,confirmation:'confirmed',warnings:[],rows:[{id:'row-sample',usedOn:'2026-10-10',merchant:'SAMPLE',amount:24245}]}}];
                       const writes=[];let fail=false;
                       const source={records,rules:[],categories:[],assets:data,payroll:{ready:false,syncedAt:null,entries:[]}};
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>records,
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>records,
                         async upsertOneTime(entry,snapshot){if(fail)throw Error('synthetic write failure');const valid=validateOneTime(entry);data.oneTime=(data.oneTime??[]).filter(e=>e.id!==valid.id).concat(valid);writes.push({entry:valid,snapshot});}};
                       const show=id=>{for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!==id);};
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{});ui.render();
@@ -1762,7 +1777,7 @@ window.financeImportTest={
         html=(ROOT/'dist/index.html').read_text(encoding='utf-8')
         css=(ROOT/'dist/styles/app.css').read_text(encoding='utf-8')
         aside=re.search(r'<aside id="finance-sidebar".*?</aside>',html,re.S).group(0)
-        for width,height,mobile in ((1280,600,False),(390,640,True),(320,480,True)):
+        for width,height,mobile in ((1280,600,False),(801,640,False),(800,640,True),(390,640,True),(320,480,True)):
             with self.subTest(width=width,height=height):
                 context=self.browser.new_context(viewport={'width':width,'height':height},is_mobile=mobile,has_touch=mobile,reduced_motion='reduce')
                 try:
@@ -1784,6 +1799,10 @@ window.financeImportTest={
                             self.assertEqual(result['stroke'],result['color'])
                             self.assertEqual(result['fill'],'none')
                             self.assertTrue(all(0<=v<=24 for v in result['bounds']),result)
+                    # The actual visual order must match the DOM, even in the mobile flex layout.
+                    rules=page.locator('#nav-rules');settings=page.locator('#nav-settings')
+                    self.assertTrue(rules.is_visible());self.assertTrue(settings.is_visible())
+                    self.assertLess(rules.bounding_box()['y'],settings.bounding_box()['y'])
                     page.locator('#nav-settings').scroll_into_view_if_needed()
                     self.assertTrue(page.locator('#nav-settings').evaluate('e=>{const r=e.getBoundingClientRect();return r.bottom<=innerHeight+1&&r.top>=0}'))
                     self.assertTrue(page.locator('#nav-settings').is_visible())
@@ -2575,7 +2594,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets,cardRecurringKey}=await import('finance-fixture/cloud/assets.js');
                       if(!crypto.randomUUID)Object.defineProperty(crypto,'randomUUID',{value:()=> 'synthetic-candidate-contract-id'});
@@ -2594,7 +2613,7 @@ window.financeImportTest={
                       {id:'future-cost',name:'将来契約',payment:'cash',cardId:null,merchantKey:null,categoryId:null,frequency:'yearly',dayOfMonth:yesterday.getDate(),monthOfYear:yesterday.getMonth()+1,weekday:null,startOn:past,endOn:null,amount:3000,priceKind:'fixed',pricing:[{effectiveOn:past,amount:2000},{effectiveOn:tomorrow,amount:3000}],pauses:[],note:'',updatedAt:new Date().toISOString()}];
                       data.cardPreferences={'rakuten-mizuho':{name:'テストカード',pointRatePercent:1,pointRateHistory:[{effectiveOn:'1900-01-01',ratePercent:2},{effectiveOn:next,ratePercent:1}]}};
                       data.cardRecurringDecisions={'rakuten-mizuho|test-merchant':{cardId:'rakuten-mizuho',merchant:'test-merchant',label:'対象外テスト',amount:1000,frequency:'monthly',state:'ignored',updatedAt:new Date().toISOString()}};
-                      const records=[];const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>structuredClone(records),
+                      const records=[];const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>structuredClone(records),
                         async upsertFixedCost(entry,decision){data.fixedCosts.push(structuredClone(entry));if(decision)data.cardRecurringDecisions[cardRecurringKey(decision.cardId,decision.merchant)]=structuredClone(decision);}};
                       const source=()=>vault.unlocked?{assets:vault.assetSettings(),records:vault.readonlyRecords(),rules:[],categories:[],payroll:{ready:false,entries:[],syncedAt:null}}:null;
                       const show=id=>{for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"],#assets-page'))node.classList.toggle('hidden',node.id!==id);document.getElementById(id).classList.remove('hidden');};
@@ -2675,12 +2694,16 @@ window.financeImportTest={
                     page.evaluate("polish3.show('settings-view');document.querySelector('.settings-card-disclosure').open=true")
                     page.locator('#settings-nisa-panel summary').click()
                     self.assertTrue(page.locator('#assets-nisa-link-form').evaluate('e=>e.scrollWidth<=e.clientWidth+2'))
-                    nisa=page.locator('.assets-nisa-fields').evaluate("""e=>{const r=id=>{const t=document.getElementById(id).getBoundingClientRect();return {top:t.top,bottom:t.bottom,right:t.right,height:t.height}};return {card:r('assets-nisa-card'),merchant:r('assets-nisa-merchant'),save:r('assets-nisa-save'),width:e.clientWidth,scroll:e.scrollWidth}}""")
+                    page.evaluate('polish3.accounts.render()')
+                    self.assertEqual(page.locator('#assets-nisa-card option[value="rakuten-mizuho"]').text_content(),'テストカード')
+                    nisa=page.locator('.assets-nisa-fields').evaluate("""e=>{const r=id=>{const t=document.getElementById(id).getBoundingClientRect();return {top:t.top,bottom:t.bottom,right:t.right,height:t.height}};return {card:r('assets-nisa-card'),merchant:r('assets-nisa-merchant'),save:r('assets-nisa-save'),funding:r('assets-nisa-funding'),disable:r('assets-nisa-disable'),width:e.clientWidth,scroll:e.scrollWidth}}""")
                     self.assertLessEqual(nisa['scroll'],nisa['width']+2)
+                    self.assertGreaterEqual(page.locator('#assets-nisa-link-form').evaluate("e=>e.querySelector('label[for=assets-nisa-funding]').getBoundingClientRect().top-e.querySelector('.assets-nisa-fields').getBoundingClientRect().bottom"),8)
                     self.assertAlmostEqual(nisa['save']['height'],nisa['merchant']['height'],delta=2)
+                    self.assertGreaterEqual(nisa['save']['top'],nisa['funding']['bottom'])
+                    self.assertGreater(nisa['save']['right'],nisa['disable']['right'])
                     if width==1100:
-                        self.assertAlmostEqual(nisa['card']['bottom'],nisa['merchant']['bottom'],delta=2);self.assertAlmostEqual(nisa['save']['bottom'],nisa['merchant']['bottom'],delta=2)
-                        self.assertAlmostEqual(nisa['save']['height'],nisa['merchant']['height'],delta=2)
+                        self.assertAlmostEqual(nisa['card']['bottom'],nisa['merchant']['bottom'],delta=2)
                     page.locator('#settings-payroll-disclosure summary').click()
                     for theme in ['light','dark']:
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
@@ -2690,7 +2713,7 @@ window.financeImportTest={
                         self.assertTrue(page.locator('#assets-birth-save').evaluate("e=>e.classList.contains('save-action')&&document.querySelector('#settings-card-save').classList.contains('save-action')"))
                     page.evaluate("document.documentElement.dataset.theme='light'")
 
-                    self.assertTrue(page.locator('#assets-nisa-disable').evaluate('e=>Math.abs(e.getBoundingClientRect().right-e.parentElement.getBoundingClientRect().right)<3'))
+                    self.assertTrue(page.locator('#assets-nisa-save').evaluate('e=>Math.abs(e.getBoundingClientRect().right-e.parentElement.getBoundingClientRect().right)<3'))
                     management=page.locator('#cloud-advanced');self.assertTrue(page.locator('#cloud-rotate-form').is_visible());self.assertFalse(management.locator('#cloud-cleanup-scan').is_visible());management.locator('summary').first.click();self.assertTrue(management.locator('#cloud-cleanup-scan').is_visible())
                     self.assertIn('旧版のタブを閉じてください',management.inner_text())
                     page.locator('input[name="card-setting-selected"][value="rakuten-mizuho"]').check()
@@ -2713,27 +2736,40 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       await import('finance-fixture/main.js');
-                      const record=(id,cardId,rows)=>({id,statement:{cardId,billingMonth:'2026-11',rows}});
-                      const row=(merchant,usedOn,amount)=>({merchant,usedOn,amount});
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const {listCategories}=await import('finance-fixture/cloud/merchant-rules.js');
+                      const now=new Date(),period=new Date(now.getFullYear(),now.getMonth()-1,1).toLocaleDateString('sv-SE').slice(0,7);
+                      let rowId=0;
+                      const record=(id,cardId,rows)=>({id,statement:{cardId,provider:cardId==='recruit-jcb'?'jcb':'smbc',sourceKind:'paste',sourceName:'synthetic',billingMonth:period,paymentDate:period+'-27',confirmation:'confirmed',warnings:[],statedTotal:rows.reduce((sum,r)=>sum+r.amount,0),rows}});
+                      const row=(merchant,usedOn,amount)=>({id:'fixture-row-'+(++rowId),merchant,usedOn:period+usedOn.slice(-3),amount});
                       const records=[record('a','smbc-nl',[row('DEMO SHOP','2026-11-20',1200),row('DEMO SHOP','2026-11-10',1100),row('REGISTERED SHOP','2026-11-20',300),row('PARTIAL SHOP','2026-11-20',900)]),record('b','recruit-jcb',[row('ＤＥＭＯ ＳＨＯＰ','2026-11-15',800),row('PARTIAL SHOP','2026-11-18',650)])];
                       const rule=(id,pattern,cardId)=>({id,pattern,cardId,mode:'exact',displayName:pattern,priority:100,enabled:true,categoryId:null});
-                      financeImportTest.rulesPicker(records,[rule('r1','REGISTERED SHOP',null),rule('r2','PARTIAL SHOP','smbc-nl')]);
+                      const rules=[rule('r1','REGISTERED SHOP',null),rule('r2','PARTIAL SHOP','smbc-nl')];
+                      // Fixed-cost evidence requires valid confirmed records, not just history rows.
+                      financeImportTest.rulesPicker(records,rules,{assets:emptyAssets(),rules,records,categories:listCategories({}),payroll:{ready:false,syncedAt:null,entries:[]}});
+                      window.ruleEvidencePeriod=period;
                     }''')
                     page.locator('#rules-pick-merchant').click();picker=page.locator('#recent-merchants-dialog')
                     items=picker.locator('.recent-merchant-item');self.assertEqual(items.count(),2)
-                    self.assertEqual(items.filter(has_text='DEMO SHOP').inner_text(),'DEMO SHOP\n2026/11/20 他2件')
+                    self.assertEqual(items.filter(has_text='DEMO SHOP').inner_text(),'DEMO SHOP\n'+page.evaluate('ruleEvidencePeriod').replace('-','/')+'/20 他2件')
                     self.assertEqual(items.filter(has_text='REGISTERED SHOP').count(),0)
                     items.filter(has_text='DEMO SHOP').click();evidence=page.locator('#rule-history-evidence')
                     self.assertTrue(evidence.is_visible());self.assertIn('1,200円',evidence.inner_text());self.assertFalse(page.locator('#rule-fixed-cost').is_checked())
                     page.locator('#rule-card').select_option('recruit-jcb');self.assertIn('800円',evidence.inner_text())
                     page.locator('#rule-fixed-cost').check();self.assertTrue(evidence.is_visible());self.assertIn('800円',evidence.inner_text())
+                    self.assertIn('直近の利用実績',evidence.inner_text());self.assertEqual(page.locator('#rules-form .rule-fixed-evidence').count(),1)
+                    # Two charges in one month are not a unique fixed-cost price.
+                    page.locator('#rule-card').select_option('smbc-nl');self.assertIn('照合不可',evidence.inner_text());self.assertNotIn('1,200円',evidence.inner_text())
+                    page.locator('#rule-fixed-cost').uncheck();self.assertIn('1,200円',evidence.inner_text())
+                    page.locator('#rule-card').select_option('recruit-jcb');page.locator('#rule-fixed-cost').check();self.assertIn('800円',evidence.inner_text())
                     page.locator('#rule-reset').click();page.locator('.finance-confirm-dialog').get_by_role('button',name='破棄する').click();self.assertFalse(evidence.is_visible())
                     page.locator('#rules-pick-merchant').click();items.filter(has_text='PARTIAL SHOP').click();self.assertEqual(page.locator('#rule-card').input_value(),'recruit-jcb');self.assertIn('650円',evidence.inner_text())
                     page.locator('#rule-pattern').fill('OTHER');self.assertFalse(evidence.is_visible())
-                    self.assertTrue(page.locator('.rules-list-tools').evaluate('e=>{const a=e.querySelector("button").getBoundingClientRect(),b=e.querySelector("span").getBoundingClientRect();return a.right<=b.left&&Math.abs(a.top+a.height/2-b.top-b.height/2)<3&&e.scrollWidth<=e.clientWidth+2}'))
+                    self.assertEqual(page.locator('#rules-reload').count(),0)
+                    self.assertTrue(page.locator('#rules-search').evaluate('e=>{const a=e.getBoundingClientRect(),b=e.closest(".panel").getBoundingClientRect();return a.width>0&&a.left>=b.left&&a.right<=b.right+1}'))
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -2745,13 +2781,13 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("""async()=>{
                       await import('finance-fixture/main.js');
                       const record=(id,cardId,names)=>({id,statement:{cardId,billingMonth:'2026-11',rows:names.map(merchant=>({merchant,usedOn:'2026-11-20',amount:100}))}});
                       const records=[record('a','smbc-nl',['NEW SHOP','NAME ONLY','CLASSIFIED','MIXED SHOP']),record('b','recruit-jcb',['MIXED SHOP'])];
                       const rule=(id,pattern,categoryId,cardId=null)=>({id,pattern,cardId,mode:'exact',displayName:pattern,priority:100,enabled:true,categoryId});
-                      financeImportTest.rulesPicker(records,[rule('name-only','NAME ONLY',null),rule('classified','CLASSIFIED','food'),rule('mixed','MIXED SHOP','food','smbc-nl')]);
+                      financeImportTest.rulesPicker(records,[rule('name-only','NAME ONLY',null),rule('classified','CLASSIFIED','food'),rule('mixed-rule','MIXED SHOP','food','smbc-nl')]);
                     }""")
                     page.locator('#rules-pick-merchant').click();picker=page.locator('#recent-merchants-dialog')
                     items=picker.locator('.recent-merchant-item');toggle=picker.locator('#recent-merchants-uncategorized')
@@ -2764,10 +2800,18 @@ window.financeImportTest={
                     items.filter(has_text='NAME ONLY').click()
                     self.assertEqual(page.locator('#rules-editor-title').inner_text(),'ルールの編集')
                     self.assertEqual(page.locator('#rule-pattern').input_value(),'NAME ONLY')
+                    self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    self.assertEqual(page.evaluate("ruleFixture.state().editBase.rules.find(r=>r.id==='name-only').priority"),100)
+                    # Simulate a refresh arriving before the first keystroke.
+                    page.evaluate("ruleFixture.refreshRule('name-only',{priority:250})")
+                    self.assertEqual(page.locator('#rule-priority').input_value(),'100')
                     page.locator('#rule-category').select_option('food');page.locator('#rule-save').click()
                     page.wait_for_function('ruleFixture.state().ruleWrites===1')
-                    saved=page.evaluate('ruleFixture.state().registered')
-                    self.assertEqual(len(saved),3);self.assertEqual(next(r for r in saved if r['id']=='name-only')['categoryId'],'food')
+                    state=page.evaluate('ruleFixture.state()');saved=state['registered']
+                    self.assertEqual(len(saved),3);edited=next(r for r in saved if r['id']=='name-only')
+                    self.assertEqual(edited['categoryId'],'food');self.assertEqual(edited['priority'],250)
+                    self.assertEqual(next(r for r in state['lastEditBase']['rules'] if r['id']=='name-only')['priority'],100)
+                    self.assertIsNone(state['editBase'])
                     page.locator('#rules-pick-merchant').click();self.assertTrue(toggle.is_checked())
                     self.assertEqual(items.filter(has_text='NAME ONLY').count(),0)
                     picker.locator('#recent-merchants-search').fill('does not exist');self.assertEqual(items.count(),0)
@@ -2783,7 +2827,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("""async()=>{
                       await import('finance-fixture/main.js');
                       const rows=['HISTORY A','HISTORY B','HISTORY C','HISTORY D'].map(merchant=>({merchant,usedOn:'2026-11-20',amount:123}));
@@ -2793,7 +2837,8 @@ window.financeImportTest={
                     }""")
                     original=page.locator('.rules-item').filter(has_text='PRIMARY SHOP')
                     self.assertEqual(original.locator('.rules-item-name').inner_text(),'PRIMARY SHOP / SECOND SHOP / THIRD SHOP')
-                    self.assertEqual(original.locator('.rules-item-source').inner_text(),'完全一致')
+                    self.assertEqual(original.locator('.rules-item-source').count(),0)
+                    self.assertNotIn('完全一致',original.inner_text())
                     self.assertEqual(page.locator('.rules-item').filter(has_text='CUSTOM SHOP').locator('.rules-item-name').inner_text(),'独自の表示名')
                     original.get_by_role('button',name='編集').click()
                     primary=page.locator('#rule-pattern');alternatives=page.locator('input[data-rule-alternative]')
@@ -2831,33 +2876,59 @@ window.financeImportTest={
                 context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme=theme)
                 try:
                     page=context.new_page();page.set_default_timeout(6000)
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("""async()=>{
                       await import('finance-fixture/main.js');
                       const rule={id:'short',pattern:'SHOP',patterns:[],mode:'exact',displayName:'短い名前',cardId:null,enabled:true,priority:100,categoryId:'food'};
                       const patterns=Array.from({length:15},(_,i)=>'LONG MERCHANT '+i+' '+ '取引先名称'.repeat(4));
-                      financeImportTest.rulesPicker([],[rule,{...rule,id:'long-source',pattern:'LONG SHOP',patterns,displayName:'複数の利用先'},
+                      financeImportTest.rulesPicker([],[rule,{...rule,id:'long-source',pattern:'LONG SHOP',patterns,displayName:'複数の利用先',enabled:false,cardId:'smbc-nl',mode:'contains',priority:200,fixedCost:{frequency:'monthly',state:'active',startOn:'2026-01-01'}},
                         {...rule,id:'long-name',pattern:'ORIGINAL SHOP',patterns,displayName:''}]);
                     }""")
                     rows=page.locator('#rules-list .rules-item')
                     self.assertEqual(rows.count(),3)
                     layouts=rows.evaluate_all("""rows=>rows.map(row=>{
                       const name=row.querySelector('.rules-item-name'),source=row.querySelector('.rules-item-source'),heading=row.querySelector('.rules-item-heading');
-                      const n=name.getBoundingClientRect(),s=source.getBoundingClientRect(),h=heading.getBoundingClientRect();
-                      const style=e=>getComputedStyle(e);
-                      return {height:row.getBoundingClientRect().height,heading:h.height,oneLine:style(heading).flexWrap==='nowrap'&&Math.abs(n.bottom-s.bottom)<5,
-                        contained:n.width>0&&s.width>0&&s.right<=h.right+1&&row.scrollWidth<=row.clientWidth+1,
-                        ellipsis:[name,source].every(e=>style(e).whiteSpace==='nowrap'&&style(e).textOverflow==='ellipsis'),
-                        nameClipped:name.scrollWidth>name.clientWidth,sourceClipped:source.scrollWidth>source.clientWidth};
+                      const n=name.getBoundingClientRect(),s=source?.getBoundingClientRect(),h=heading.getBoundingClientRect();
+                      const style=e=>getComputedStyle(e),meta=row.querySelector('.rules-item-meta-line'),actions=row.querySelector('.rules-item-actions');
+                      const bounds=e=>e.getBoundingClientRect();const actionRects=Array.from(actions.children,bounds);
+                      return {height:row.getBoundingClientRect().height,heading:h.height,oneLine:style(heading).flexWrap==='nowrap'&&(!s||Math.abs(n.bottom-s.bottom)<5),
+                        contained:n.width>0&&(!s||s.width>0&&s.right<=h.right+1)&&row.scrollWidth<=row.clientWidth+1,
+                        ellipsis:[name,...(source?[source]:[])].every(e=>style(e).whiteSpace==='nowrap'&&style(e).textOverflow==='ellipsis'),
+                        nameClipped:name.scrollWidth>name.clientWidth,sourceClipped:!!source&&source.scrollWidth>source.clientWidth,
+                        categoryFirst:meta.firstElementChild.classList.contains('category-chip')&&meta.children[1].classList.contains('rules-item-card'),
+                        actionLine:actionRects.every(r=>Math.abs((r.top+r.bottom)/2-(actionRects[0].top+actionRects[0].bottom)/2)<2),
+                        actionContained:actions.scrollWidth<=actions.clientWidth+1&&actionRects.every(r=>r.left>=bounds(row).left&&r.right<=bounds(row).right),
+                        mobileOrder:h.bottom<=bounds(meta).top+1&&bounds(meta).bottom<=bounds(actions).top+1,
+                        stateFirst:actions.firstElementChild.classList.contains('rules-tag'),text:row.innerText};
                     })""")
                     self.assertTrue(all(x['oneLine'] and x['contained'] and x['ellipsis'] for x in layouts),layouts)
-                    self.assertLessEqual(max(x['height'] for x in layouts)-min(x['height'] for x in layouts),1,layouts)
                     self.assertLessEqual(max(x['heading'] for x in layouts)-min(x['heading'] for x in layouts),1,layouts)
                     self.assertTrue(any(x['nameClipped'] for x in layouts),layouts)
                     self.assertTrue(any(x['sourceClipped'] for x in layouts),layouts)
+                    self.assertTrue(all(x['categoryFirst'] and x['actionLine'] and x['actionContained'] and x['stateFirst'] for x in layouts),layouts)
+                    self.assertTrue(all(not any(word in x['text'] for word in ('完全一致','前方一致','部分一致','優先 200')) for x in layouts),layouts)
+                    if width<=800:self.assertTrue(all(x['mobileOrder'] for x in layouts),layouts)
+                    self.assertEqual(rows.filter(has_text='LONG SHOP').locator('.rules-tag').inner_text(),'無効')
+                    self.assertIn('固定費',rows.filter(has_text='LONG SHOP').locator('.rules-item-meta-line').inner_text())
+                    self.assertEqual(rows.filter(has_text='ORIGINAL SHOP').locator('.rules-item-source').count(),0)
+                    page.locator('#rules-form .rules-advanced summary').click()
+                    alignment=page.evaluate("""()=>{const a=document.getElementById('rule-priority').getBoundingClientRect(),b=document.getElementById('rule-enabled').getBoundingClientRect();return {offset:Math.abs((a.top+a.bottom-b.top-b.bottom)/2),visible:b.width>0}}""")
+                    self.assertTrue(alignment['visible'],alignment)
+                    if width>800:self.assertLessEqual(alignment['offset'],2,alignment)
+                    page.locator('#rules-form .rules-advanced summary').click()
                     row=rows.filter(has_text='ORIGINAL SHOP');row.get_by_role('button',name='編集').click()
                     self.assertEqual(page.locator('#rule-pattern').input_value(),'ORIGINAL SHOP')
                     self.assertEqual(page.locator('input[data-rule-alternative]').count(),15)
+                    search=page.locator('#rules-search');draft=page.locator('#rule-pattern');draft.fill('UNSAVED DRAFT')
+                    search.fill('  ｓｈｏｐ  ');self.assertEqual(rows.count(),3)
+                    search.fill('LONG SHOP');self.assertEqual(rows.count(),1)
+                    self.assertEqual(page.locator('#rules-list-count').inner_text(),'1/3件')
+                    search.fill('ＬＯＮＧ ＭＥＲＣＨＡＮＴ １４');self.assertEqual(rows.count(),2)
+                    search.fill('短い名前');self.assertEqual(rows.count(),1)
+                    search.fill('NOT FOUND');self.assertEqual(rows.count(),0)
+                    self.assertIn('該当するルールがありません',page.locator('#rules-list').inner_text())
+                    search.fill('');self.assertEqual(rows.count(),3);self.assertEqual(page.locator('#rules-list-count').inner_text(),'3件')
+                    self.assertEqual(draft.input_value(),'UNSAVED DRAFT');self.assertTrue(page.evaluate('ruleFixture.dirty()'))
                 finally:context.close()
 
     def test_unsaved_rule_only_confirms_actual_replacement(self):
@@ -2868,7 +2939,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("""async()=>{
                       await import('finance-fixture/main.js');
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
@@ -2879,6 +2950,7 @@ window.financeImportTest={
                     confirm=page.locator('.finance-confirm-dialog');pattern=page.locator('#rule-pattern')
                     edit=lambda name:page.locator('.rules-item').filter(has_text=name).get_by_role('button',name='編集').click()
                     edit('SHOP A');self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    self.assertEqual(page.evaluate("ruleFixture.state().editBase.rules.find(r=>r.id==='rule-a').priority"),100)
                     page.locator('#rule-pattern-add').click();self.assertFalse(page.evaluate('ruleFixture.dirty()'))
                     page.locator('input[name="rule-display-choice"][value="custom"]').check()
                     page.locator('#rule-display-name').fill('Temporary')
@@ -2895,11 +2967,48 @@ window.financeImportTest={
                     pattern.fill('SHOP A');self.assertFalse(page.evaluate('ruleFixture.dirty()'))
                     edit('SHOP B');self.assertEqual(pattern.input_value(),'SHOP B');self.assertEqual(confirm.count(),0)
                     pattern.fill('UNSAVED');page.locator('#rule-reset').click();confirm.get_by_role('button',name='破棄する').click();self.assertEqual(pattern.input_value(),'')
-                    self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    self.assertFalse(page.evaluate('ruleFixture.dirty()'));self.assertIsNone(page.evaluate('ruleFixture.state().editBase'))
+                    page.evaluate("ruleFixture.openFixed('rule-a')")
+                    self.assertIsNotNone(page.evaluate('ruleFixture.state().editBase'))
+                    page.locator('#rule-reset').click();self.assertIsNone(page.evaluate('ruleFixture.state().editBase'))
                     page.evaluate("ruleFixture.view('import');document.getElementById('paste-pane').open=true");page.locator('#paste-input').fill('synthetic unsaved paste')
                     page.evaluate("ruleFixture.view('home');ruleFixture.view('import')")
                     self.assertEqual(page.locator('#paste-input').input_value(),'synthetic unsaved paste');self.assertEqual(confirm.count(),0)
                     self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_fixed_rule_return_and_explicit_contract_state(self):
+        from playwright.sync_api import expect
+        html=self.offline_document(import_workspace=True)
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},has_touch=width<600)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const rule={id:'fixed-rule-demo',pattern:'FIXED SHOP',mode:'exact',displayName:'',cardId:'smbc-nl',categoryId:'food',enabled:true,priority:100,fixedCost:{frequency:'monthly',state:'active',startOn:'2025-01-01'}};
+                      const rules=[rule];financeImportTest.rulesPicker([],rules,{assets:emptyAssets(),rules,records:[],categories:[]});
+                    }""")
+                    checkbox=page.locator('#rule-fixed-cost');state=page.locator('#rule-fixed-state');back=page.locator('#rule-back-fixed-costs');confirm=page.locator('.finance-confirm-dialog')
+                    self.assertTrue(back.is_hidden());self.assertTrue(checkbox.is_visible());self.assertTrue(state.is_hidden());self.assertTrue(page.locator('#rules-form .rules-advanced').evaluate('e=>!e.open'));self.assertTrue(page.locator('#rule-priority').is_hidden());self.assertTrue(page.locator('#rules-form .rules-advanced input[name=rule-mode-choice]').first.is_hidden());self.assertTrue(page.locator('#rules-form .rules-pattern-header').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1'));self.assertTrue(page.locator('#rule-pattern-add').evaluate("e=>e.parentElement===document.getElementById('rules-pick-merchant').parentElement&&e.textContent.trim()==='＋'"));self.assertTrue(state.locator('option[value="ended"]').evaluate('e=>e.disabled'))
+                    page.locator('.rules-item').filter(has_text='FIXED SHOP').get_by_role('button',name='編集').click()
+                    self.assertTrue(back.is_hidden());self.assertTrue(checkbox.is_hidden());self.assertTrue(checkbox.is_disabled());self.assertEqual(state.input_value(),'active')
+                    page.evaluate("ruleFixture.view('subscriptions');ruleFixture.openFixed('fixed-rule-demo')");expect(back).to_be_visible()
+                    self.assertEqual(state.locator('option').evaluate_all('xs=>xs.filter(x=>!x.disabled).map(x=>x.value)'),['active','paused','ended'])
+                    page.locator('#rules-form .rules-advanced').evaluate('e=>e.open=true');state.select_option('ended');back.click();confirm.get_by_role('button',name='編集を続ける').click();self.assertEqual(state.input_value(),'ended')
+                    back.click();confirm.get_by_role('button',name='破棄する').click();expect(page.locator('#subscriptions-view')).to_be_visible();self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0)
+                    page.evaluate("ruleFixture.openFixed('fixed-rule-demo')");expect(back).to_be_visible();self.assertEqual(state.input_value(),'active')
+                    page.locator('#rules-form .rules-advanced').evaluate('e=>e.open=true');state.select_option('ended');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===1');expect(page.locator('#subscriptions-view')).to_be_visible()
+                    saved=page.evaluate('ruleFixture.state().registered[0].fixedCost');self.assertEqual(saved['state'],'ended');self.assertEqual(saved['startOn'],'2025-01-01');self.assertTrue(saved['endOn'])
+                    page.evaluate("ruleFixture.openFixed('fixed-rule-demo')");expect(back).to_be_visible();self.assertEqual(state.input_value(),'ended');self.assertTrue(checkbox.is_hidden())
+                    page.locator('#rule-category').select_option('');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===2');expect(page.locator('#subscriptions-view')).to_be_visible()
+                    self.assertEqual(page.evaluate('ruleFixture.state().registered[0].fixedCost'),saved)
+                    page.evaluate("ruleFixture.openFixed('fixed-rule-demo')");expect(back).to_be_visible();page.locator('#rules-form .rules-advanced').evaluate('e=>e.open=true');state.select_option('active');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===3');expect(page.locator('#subscriptions-view')).to_be_visible()
+                    self.assertEqual(page.evaluate('ruleFixture.state().registered[0].fixedCost.state'),'active');self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_merchant_rule_save_original_names_and_category_palette(self):
@@ -2910,7 +3019,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       await import('finance-fixture/main.js');
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
@@ -2925,7 +3034,7 @@ window.financeImportTest={
                     # Legacy recurring metadata must not implicitly turn on the ordinary rule checkbox.
                     page.locator('.rules-item').filter(has_text='LEGACY SHOP').get_by_role('button',name='編集').click()
                     self.assertFalse(page.locator('#rule-fixed-cost').is_checked());self.assertEqual(page.locator('#rule-display-name').input_value(),'旧表示名')
-                    page.locator('#rule-card').select_option('');page.locator('input[name="rule-mode-choice"][value="contains"]').check()
+                    page.locator('#rule-card').select_option('');page.locator('#rules-form .rules-advanced').evaluate('e=>e.open=true');page.locator('input[name="rule-mode-choice"][value="contains"]').check()
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===1')
                     self.assertNotIn('fixedCost',next(r for r in state()['registered'] if r['id']=='saved-ordinary-rule'))
                     # Selecting an unregistered history item from a saved fixed-rule editor starts a new rule.
@@ -2936,7 +3045,7 @@ window.financeImportTest={
                     page.locator('#rule-category').select_option('food');page.locator('#rule-card').select_option('')
                     self.assertTrue(page.locator('.rules-category-select').evaluate('e=>{const a=e.querySelector("span").getBoundingClientRect(),b=e.querySelector("select").getBoundingClientRect();return a.right<=b.left&&b.width>0&&e.scrollWidth<=e.clientWidth+2}'))
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===2')
-                    history=next(r for r in state()['registered'] if r['pattern']=='HISTORY SHOP');self.assertEqual(history['displayName'],'');self.assertNotIn('fixedCost',history)
+                    self.assertIsNone(state()['lastEditBase']);history=next(r for r in state()['registered'] if r['pattern']=='HISTORY SHOP');self.assertEqual(history['displayName'],'');self.assertNotIn('fixedCost',history)
                     self.assertTrue(next(r for r in state()['registered'] if r['id']=='saved-fixed-rule')['fixedCost'])
                     self.assertEqual(page.evaluate('ruleFixture.presentation({merchant:"ＨＩＳＴＯＲＹ ＳＨＯＰ"},"smbc-nl").name'),'ＨＩＳＴＯＲＹ ＳＨＯＰ')
                     # Fixed-cost validation is still enforced when explicitly enabled.
@@ -2946,7 +3055,7 @@ window.financeImportTest={
                     # An unsaved fixed-cost candidate can become an ordinary rule without retaining phantom history.
                     page.evaluate("ruleFixture.candidate({id:'preview-rule',pattern:'CANDIDATE SHOP',mode:'exact',displayName:'',cardId:'smbc-nl',enabled:true,priority:100,categoryId:null},{frequency:'monthly',state:'active',startOn:'2026-01-01'})")
                     self.assertTrue(page.locator('#rule-fixed-cost').is_checked());page.locator('#rule-fixed-cost').uncheck()
-                    page.locator('#rule-card').select_option('');page.locator('input[name="rule-mode-choice"][value="prefix"]').check()
+                    page.locator('#rule-card').select_option('');page.locator('#rules-form .rules-advanced').evaluate('e=>e.open=true');page.locator('input[name="rule-mode-choice"][value="prefix"]').check()
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===4')
                     self.assertNotIn('fixedCost',next(r for r in state()['registered'] if r['pattern']=='CANDIDATE SHOP'))
                     # Explicitly enabled fixed cost with a valid exact single-card route remains supported.
@@ -2958,7 +3067,7 @@ window.financeImportTest={
                     page.locator('#rule-fixed-cost').check()
                     self.assertTrue(page.locator('#rule-fixed-route').is_visible())
                     self.assertEqual(page.locator('#rule-fixed-card').input_value(),'smbc-nl')
-                    self.assertEqual(page.locator('#rule-fixed-pattern').input_value(),'HISTORY SHOP')
+                    self.assertEqual(page.locator('#rule-fixed-pattern').input_value(),'HISTORY SHOP');self.assertTrue(page.locator('#rule-fixed-pattern').is_hidden());self.assertTrue(page.locator('#rule-history-evidence').is_visible());self.assertEqual(page.locator('#rules-form .rule-fixed-evidence').count(),1)
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===6')
                     matches=[r for r in state()['registered'] if r['pattern']=='HISTORY SHOP']
                     self.assertEqual(len(matches),2)
@@ -2978,7 +3087,7 @@ window.financeImportTest={
                     # Never guess the card when the same merchant appears on two cards.
                     page.locator('.rules-item').filter(has_text='MULTI SHOP').get_by_role('button',name='編集').click();page.locator('#rule-fixed-cost').check()
                     self.assertEqual(page.locator('#rule-fixed-card').input_value(),'');page.locator('#rule-save').click();self.assertEqual(state()['ruleWrites'],8)
-                    page.locator('#rule-fixed-card').select_option('recruit-jcb');self.assertEqual(page.locator('#rule-fixed-pattern').input_value(),'MULTI SHOP')
+                    page.locator('#rule-fixed-card').select_option('recruit-jcb');self.assertEqual(page.locator('#rule-fixed-pattern').input_value(),'MULTI SHOP');self.assertTrue(page.locator('#rule-fixed-pattern').is_hidden())
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===9')
                     self.assertEqual(next(r for r in state()['registered'] if r['id']=='saved-multi-rule')['cardId'],None)
                     self.assertEqual(next(r for r in state()['registered'] if r['pattern']=='MULTI SHOP' and r.get('fixedCost'))['cardId'],'recruit-jcb')
@@ -3007,6 +3116,285 @@ window.financeImportTest={
                     self.assertEqual(errors,[])
                 finally:context.close()
 
+    def test_explicit_original_merchant_override_roundtrip(self):
+        html=self.offline_document(import_workspace=True)
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850})
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const statement={provider:'rakuten',cardId:'rakuten-etc',sourceKind:'pdf',sourceName:'synthetic.pdf',billingMonth:'2026-10',paymentDate:'2026-10-27',statedTotal:2000,confirmation:'confirmed',warnings:[],rows:[{id:'row-1',usedOn:'2026-09-01',merchant:'ORIGINAL SHOP',amount:1000},{id:'row-2',usedOn:'2026-09-02',merchant:'ORIGINAL SHOP',amount:1000}]};
+                      const rule={id:'demo-rule',pattern:'ORIGINAL SHOP',mode:'exact',displayName:'Display shop',cardId:null,enabled:true,priority:100,categoryId:'food'};
+                      financeImportTest.prepare([{id:'saved-original',originalId:'synthetic-original',statement}],false,[rule]);financeImportTest.manage('saved-original');
+                    }""")
+                    fields=page.locator('#manage-rows input[aria-label="利用先"]');first=fields.first
+                    self.assertEqual(fields.evaluate_all('xs=>xs.map(x=>x.value)'),['Display shop','Display shop'])
+                    first.fill('ORIGINAL SHOP');first.press('Tab')
+                    self.assertEqual(first.input_value(),'ORIGINAL SHOP')
+                    page.locator('#manage-save').click()
+                    page.wait_for_function("financeImportTest.stored('saved-original').statement.rows[0].merchantOverride==='ORIGINAL SHOP'")
+                    page.evaluate("financeImportTest.manage('saved-original')")
+                    self.assertEqual(fields.evaluate_all('xs=>xs.map(x=>x.value)'),['ORIGINAL SHOP','Display shop'])
+                    saved=page.evaluate("financeImportTest.stored('saved-original').statement.rows")
+                    self.assertEqual(saved[0]['merchant'],'ORIGINAL SHOP');self.assertNotIn('merchantOverride',saved[1]);self.assertEqual(saved[0]['amount'],1000)
+                    # Explicitly selecting the rule name or clearing the field removes the override.
+                    first.fill('Display shop');first.press('Tab');page.locator('#manage-save').click()
+                    page.wait_for_function("!('merchantOverride' in financeImportTest.stored('saved-original').statement.rows[0])")
+                    first.fill('Personal label');first.press('Tab');page.locator('#manage-save').click()
+                    page.wait_for_function("financeImportTest.stored('saved-original').statement.rows[0].merchantOverride==='Personal label'")
+                    first.fill('');first.press('Tab');self.assertEqual(first.input_value(),'Display shop');page.locator('#manage-save').click()
+                    page.wait_for_function("!('merchantOverride' in financeImportTest.stored('saved-original').statement.rows[0])")
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_manager_category_chip_opens_and_saves_rules(self):
+        from playwright.sync_api import expect
+        html=self.offline_document(import_workspace=True)
+        for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
+            with self.subTest(width=width,theme=theme):
+                context=self.browser.new_context(viewport={'width':width,'height':850},has_touch=width<600,color_scheme=theme)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const statement={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'pdf',sourceName:'synthetic.pdf',billingMonth:'2026-10',paymentDate:'2026-10-27',statedTotal:3000,confirmation:'confirmed',warnings:[],rows:[{id:'row-1',usedOn:'2026-09-01',merchant:'NEW SHOP',merchantOverride:'Personal label',amount:1000},{id:'row-2',usedOn:'2026-09-02',merchant:'NAME ONLY',amount:1000},{id:'row-3',usedOn:'2026-09-03',merchant:'CLASSIFIED SHOP',amount:1000}]};
+                      const rule=(id,pattern,categoryId)=>({id,pattern,mode:'exact',displayName:'',cardId:null,enabled:true,priority:100,categoryId});
+                      financeImportTest.rulesPicker([{id:'manager-demo',statement}],[rule('name-only','NAME ONLY',null),rule('classified-rule','CLASSIFIED SHOP','food')]);financeImportTest.manage('manager-demo');
+                      document.documentElement.dataset.theme='THEME';
+                    }""".replace('THEME',theme))
+                    rows=page.locator('#manage-rows tr');chips=rows.locator('button.manage-rule-link');expect(chips).to_have_count(3)
+                    self.assertTrue(chips.evaluate_all("xs=>xs.every(x=>{const r=x.getBoundingClientRect(),c=x.closest('.manage-merchant-control').getBoundingClientRect();return r.left>=c.left-2&&r.right<=c.right+2&&r.height>=20})"))
+                    self.assertTrue(page.locator('body').evaluate('e=>e.scrollWidth<=window.innerWidth+2'))
+                    page.get_by_role('button',name='利用先ルールを設定：NEW SHOP').click()
+                    expect(page.locator('#rules-view')).to_be_visible();expect(page.locator('#rule-pattern')).to_have_value('NEW SHOP');expect(page.locator('#rule-card')).to_have_value('rakuten-mizuho');expect(page.locator('#rule-mode')).to_have_value('exact')
+                    expect(page.locator('#rule-display-name')).to_have_value('');expect(page.locator('#rule-back-fixed-costs')).to_have_text('明細管理に戻る')
+                    page.locator('#rule-category').select_option('food');page.locator('#rule-save').click()
+                    expect(page.locator('#manage-view')).to_be_visible();expect(page.get_by_role('button',name='利用先ルールを編集：NEW SHOP')).to_contain_text('食費')
+                    self.assertEqual(rows.first.locator('input[aria-label="利用先"]').input_value(),'Personal label')
+                    self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),1)
+                    page.get_by_role('button',name='利用先ルールを設定：NAME ONLY').click();expect(page.locator('#rules-editor-title')).to_have_text('ルールの編集');expect(page.locator('#rule-card')).to_have_value('')
+                    self.assertIsNotNone(page.evaluate('ruleFixture.state().editBase'))
+                    page.locator('#rule-category').select_option('food');page.locator('#rule-save').click();expect(page.locator('#manage-view')).to_be_visible()
+                    state=page.evaluate('ruleFixture.state()');self.assertEqual(len(state['registered']),3);self.assertEqual(next(r for r in state['registered'] if r['id']=='name-only')['categoryId'],'food')
+                    page.get_by_role('button',name='利用先ルールを編集：CLASSIFIED SHOP').click();expect(page.locator('#rule-category')).to_have_value('food')
+                    page.locator('#rule-back-fixed-costs').click();expect(page.locator('#manage-view')).to_be_visible();self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),2)
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_category_pending_input_saved_atomically_and_retried(self):
+        from playwright.sync_api import expect
+        html=self.offline_document(import_workspace=True)
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850})
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("async()=>{await import('finance-fixture/main.js');financeImportTest.rulesPicker([],[]);}")
+                    page.locator('#rules-category-jump').click();dialog=page.locator('#categories-dialog');name=dialog.locator('#rules-category-name');save=dialog.locator('#categories-dialog-save')
+                    expect(save).to_be_disabled();name.fill('新規分類テスト');expect(save).to_be_enabled()
+                    dialog.locator('#rules-category-color-picker').get_by_role('button',name='桃',exact=True).click()
+                    save.click();expect(dialog).not_to_be_visible()
+                    state=lambda:page.evaluate('ruleFixture.state()')
+                    self.assertEqual(state()['categoryWrites'],1);self.assertEqual(next(c for c in state()['definitions'] if c['name']=='新規分類テスト')['color'],'pink')
+                    self.assertFalse(any(c['name']=='新規分類テスト' for c in page.evaluate('ruleFixture.categoryBase().categoryDefinitions')))
+                    page.locator('#rules-category-jump').click()
+                    existing=dialog.get_by_role('combobox',name='新規分類テストの色');existing.select_option('green')
+                    name.fill('新規分類テスト');expect(save).to_be_disabled();self.assertEqual(state()['categoryWrites'],1)
+                    name.fill('一括分類テスト');expect(save).to_be_enabled();page.evaluate('ruleFixture.failCategory(true)');save.click()
+                    expect(dialog.locator('#rules-category-status')).to_contain_text('fixture rejected');expect(dialog).to_be_visible()
+                    attempt=page.evaluate('ruleFixture.categoryAttempt()');self.assertEqual(len(attempt['upserts']),2)
+                    self.assertEqual(dialog.get_by_role('textbox',name='一括分類テストの名前').input_value(),'一括分類テスト')
+                    expect(save).to_be_enabled();page.evaluate('ruleFixture.failCategory(false)');save.click();expect(dialog).not_to_be_visible()
+                    self.assertEqual(page.evaluate('ruleFixture.categoryAttempt()'),attempt)
+                    self.assertEqual(state()['categoryWrites'],2);self.assertEqual(next(c for c in state()['definitions'] if c['name']=='新規分類テスト')['color'],'green')
+                    self.assertEqual(len([c for c in state()['definitions'] if c['name']=='一括分類テスト']),1);self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_merchant_rule_inflight_form_protection(self):
+        html=self.offline_document(import_workspace=True)
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850})
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{await import('finance-fixture/main.js');financeImportTest.rulesPicker([],[{id:'rule-demo',pattern:'SHOP',mode:'exact',displayName:'',cardId:null,enabled:true,priority:100,categoryId:null}]);}""")
+                    page.locator('.rules-item').get_by_role('button',name='編集').click();field=page.locator('#rule-pattern');field.fill('UPDATED SHOP')
+                    for fail in (True,False):
+                        page.evaluate('ruleFixture.pauseRule()');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.rulePending()')
+                        self.assertTrue(page.locator('#rules-form').evaluate('e=>e.inert'))
+                        self.assertTrue(field.evaluate('e=>{e.focus();return document.activeElement!==e}'));page.keyboard.type('LATE')
+                        self.assertEqual(field.input_value(),'UPDATED SHOP')
+                        page.evaluate('fail=>ruleFixture.finishRule(fail)',fail)
+                        page.wait_for_function('!document.getElementById("rules-form").inert')
+                        if fail:self.assertEqual(field.input_value(),'UPDATED SHOP');self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0)
+                    self.assertEqual(page.evaluate('ruleFixture.state().registered[0].pattern'),'UPDATED SHOP');self.assertEqual(field.input_value(),'');self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_card_and_asset_inflight_form_protection(self):
+        from playwright.sync_api import expect
+        html=self.offline_document()
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850})
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{
+                      const {emptyAssets,validateRecurring,validateOneTime,validateCardPreferences}=await import('finance-fixture/cloud/assets.js');
+                      const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');const {initCardSettings}=await import('finance-fixture/ui/card-settings.js');
+                      let n=0;if(!crypto.randomUUID)Object.defineProperty(crypto,'randomUUID',{value:()=>`synthetic-save-${++n}`});
+                      const data=emptyAssets(),writes=[];let pending=null;
+                      const wait=()=>new Promise((resolve,reject)=>{pending={resolve,reject};});
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
+                        async setCardConfiguration(prefs,debits){await wait();data.cardPreferences=validateCardPreferences(prefs);data.cardDebitAccounts=debits;writes.push('card');},
+                        async upsertRecurring(entry){await wait();data.recurring.push(validateRecurring(entry));writes.push('recurring');},
+                        async upsertOneTime(entry){await wait();(data.oneTime??=[]).push(validateOneTime(entry));writes.push('once');}};
+                      const show=id=>{for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!==id);};
+                      show('settings-view');document.getElementById('settings-card-disclosure').open=true;
+                      const cards=initCardSettings(()=>vault,()=>{}),assets=initAssetsSettings(()=>vault,()=>[],()=>{});assets.render();
+                      window.saveFixture={data,writes,show,refresh:()=>assets.render(),pending:()=>!!pending,finish(fail){const gate=pending;pending=null;fail?gate.reject(Error('synthetic write failure')):gate.resolve();}};
+                    }""")
+                    def check_busy(form,field,save,after_fail=None):
+                        original=field.input_value()
+                        for fail in (True,False):
+                            save.click();page.wait_for_function('saveFixture.pending()');self.assertTrue(form.evaluate('e=>e.inert'))
+                            self.assertTrue(field.evaluate('e=>{e.focus();return document.activeElement!==e}'));page.keyboard.type('999')
+                            self.assertEqual(field.input_value(),original)
+                            if after_fail:after_fail()
+                            page.evaluate('fail=>saveFixture.finish(fail)',fail);page.wait_for_function('(id)=>!document.getElementById(id).inert',arg=form.get_attribute('id'))
+                            if fail:self.assertEqual(field.input_value(),original)
+                    card=page.locator('#settings-card-form');panel=card.locator('.card-setting-item:visible');field=panel.get_by_label('表示名');field.fill('編集カード')
+                    def card_switch_blocked():
+                        radios=card.locator('input[name="card-setting-selected"]');self.assertTrue(radios.evaluate_all('xs=>xs.filter(x=>!x.checked).every(x=>{x.focus();return document.activeElement!==x})'))
+                    check_busy(card,field,page.locator('#settings-card-save'),card_switch_blocked)
+                    self.assertEqual(page.evaluate('Object.values(saveFixture.data.cardPreferences).find(x=>x.name).name'),'編集カード')
+                    page.evaluate("saveFixture.show('assets-page');saveFixture.refresh()")
+                    recurring=page.locator('#assets-recurring-form');name=page.locator('#assets-recurring-name');name.fill('定期入金テスト');page.locator('#assets-recurring-amount').fill('1234')
+                    bank=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True)
+                    def unrelated_edit():
+                        self.assertFalse(bank.evaluate('e=>!!e.closest("[inert]")'));bank.fill('4567')
+                        self.assertFalse(page.locator('#assets-once-toggle').evaluate('e=>e.disabled'))
+                    check_busy(recurring,name,page.locator('#assets-recurring-save'),unrelated_edit)
+                    self.assertEqual(bank.input_value(),'4567');self.assertEqual(page.evaluate('saveFixture.data.recurring[0].amount'),1234);self.assertEqual(name.input_value(),'')
+                    page.locator('#assets-once-add').click();dialog=page.locator('#assets-once-dialog');once=page.locator('#assets-once-form');amount=page.locator('#assets-once-amount')
+                    page.locator('#assets-once-name').fill('単発振替テスト');amount.fill('2345')
+                    check_busy(once,amount,page.locator('#assets-once-save'));expect(dialog).not_to_be_visible()
+                    self.assertEqual(page.evaluate('saveFixture.data.oneTime[0].amount'),2345);self.assertEqual(page.evaluate('saveFixture.writes'),['card','recurring','once']);self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_once_quick_completion_preserves_record_and_draft(self):
+        from playwright.sync_api import expect
+        html=self.offline_document()
+        for width in (1100,390,320):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme='dark' if width==390 else 'light')
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate('''async()=>{
+                      const {emptyAssets,validateOneTime}=await import('finance-fixture/cloud/assets.js');
+                      const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
+                      const data=emptyAssets(),messages=[],writes=[];
+                      const plan={id:'synthetic-plan',name:'貯金口座への振替',date:'2026-11-27',amount:10000,kind:'transfer',status:'planned',fromAccountId:'rakuten-bank',toAccountId:'cash-savings',categoryId:null};
+                      data.oneTime=[structuredClone(plan),{...plan,id:'synthetic-done',name:'登録済み',status:'done'}];
+                      let pending=null;
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
+                        async completeOneTime(entry){writes.push(structuredClone(entry));await new Promise((resolve,reject)=>{pending={resolve,reject};});data.oneTime=data.oneTime.map(x=>x.id===entry.id?validateOneTime({...entry,status:'done'}):x);}};
+                      for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
+                      const ui=initAssetsSettings(()=>vault,()=>[],message=>messages.push(message));ui.render();
+                      window.quickOnce={data,plan,messages,writes,pending:()=>!!pending,finish(fail){const gate=pending;pending=null;fail?gate.reject(Error('synthetic write failure')):gate.resolve();}};
+                    }''')
+                    row=page.locator('.assets-once-item').filter(has_text='貯金口座への振替');done=page.locator('.assets-once-item').filter(has_text='登録済み')
+                    complete=row.get_by_role('button',name='実行済みにする',exact=True)
+                    expect(complete).to_be_visible();expect(done.get_by_role('button',name='実行済みにする')).to_have_count(0)
+                    self.assertTrue(row.evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+                    self.assertTrue(row.locator('.assets-once-item-action').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+                    for button in row.get_by_role('button').all():
+                        self.assertTrue(button.evaluate('e=>{const r=e.getBoundingClientRect(),p=e.closest(".assets-once-item").getBoundingClientRect();return r.left>=p.left-1&&r.right<=p.right+1;}'))
+                    draft=page.locator('#assets-recurring-name');draft.fill('未保存の定期入金')
+                    complete.click();page.wait_for_function('quickOnce.pending()');expect(complete).to_be_disabled()
+                    complete.evaluate('e=>e.click()');self.assertEqual(page.evaluate('quickOnce.writes.length'),1)
+                    expect(page.locator('#assets-once-dialog')).not_to_be_visible();expect(draft).to_have_value('未保存の定期入金')
+                    page.evaluate('quickOnce.finish(true)');expect(complete).to_be_enabled();self.assertEqual(page.evaluate('quickOnce.data.oneTime[0].status'),'planned')
+                    complete.click();page.wait_for_function('quickOnce.pending()');page.evaluate('quickOnce.finish(false)')
+                    expect(complete).to_have_count(0);expect(row.locator('small')).to_contain_text('実行済み');expect(draft).to_have_value('未保存の定期入金')
+                    self.assertTrue(page.evaluate("JSON.stringify(quickOnce.data.oneTime[0])===JSON.stringify({...quickOnce.plan,status:'done'})"))
+                    self.assertEqual(page.evaluate('quickOnce.data.oneTime.length'),2);self.assertEqual(page.evaluate('quickOnce.messages'),['入出金を実行済みにしました。'])
+                    expect(row.get_by_role('button',name='編集',exact=True)).to_be_visible();expect(row.get_by_role('button',name='削除',exact=True)).to_be_visible();self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_asset_new_account_defaults_and_mobile_recurring_scroll(self):
+        from playwright.sync_api import expect
+        html=self.offline_document()
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':760})
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
+                      const data=emptyAssets();
+                      data.recurring=[{id:'synthetic-recurring',name:'既存の定期入金',amount:1000,kind:'income',fromAccountId:null,toAccountId:'mizuho-bank',frequency:'monthly',dayOfMonth:20,monthOfYear:null,weekday:null,startOn:'2025-01-01',endOn:null,categoryId:null,enabled:true}];
+                      data.oneTime=[{id:'synthetic-once',name:'既存の入金',amount:1000,kind:'income',fromAccountId:null,toAccountId:'cash-savings',date:new Date().toLocaleDateString('sv-SE'),status:'done',categoryId:null}];
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async upsertRecurring(entry,base){window.recurringSubmitted={entry,base:base?.document};},async upsertOneTime(entry,_funding,base){window.onceSubmitted={entry,base:base?.document};}};
+                      for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
+                      const assets=initAssetsSettings(()=>vault,()=>[],()=>{});assets.render();window.assetEditFixture={data,render:()=>assets.render(),preserve:()=>assets.preserveRecoveryDrafts()};
+                      window.recurringScrollCalls=[];const original=Element.prototype.scrollIntoView;
+                      Element.prototype.scrollIntoView=function(options){if(this.id==='assets-recurring-form')recurringScrollCalls.push(options);return original.call(this,options);};
+                    }""")
+                    kind=page.locator('#assets-recurring-kind');source=page.locator('#assets-recurring-from');destination=page.locator('#assets-recurring-to')
+                    self.assertEqual(kind.input_value(),'income');self.assertEqual(destination.input_value(),'rakuten-bank')
+                    kind.select_option('transfer');self.assertEqual(source.input_value(),'rakuten-bank');self.assertEqual(destination.input_value(),'cash-savings')
+                    self.assertTrue(destination.locator('option[value="rakuten-bank"]').evaluate('e=>e.disabled'))
+                    source.select_option('cash-savings');self.assertEqual(destination.input_value(),'')
+                    self.assertTrue(destination.locator('option[value="cash-savings"]').evaluate('e=>e.disabled'));self.assertFalse(destination.locator('option[value="rakuten-bank"]').evaluate('e=>e.disabled'))
+                    self.assertFalse(destination.evaluate('e=>e.checkValidity()'));destination.select_option('mizuho-bank');self.assertTrue(destination.evaluate('e=>e.checkValidity()'))
+                    source.select_option('rakuten-bank');self.assertEqual(destination.input_value(),'mizuho-bank')
+                    kind.select_option('income');self.assertEqual(destination.input_value(),'rakuten-bank');self.assertFalse(destination.locator('option[value="rakuten-bank"]').evaluate('e=>e.disabled'))
+                    destination.select_option('cash-savings');page.locator('#assets-recurring-frequency').select_option('yearly');self.assertEqual(destination.input_value(),'cash-savings')
+                    page.locator('#assets-recurring-clear').click();page.locator('.finance-confirm-dialog').get_by_role('button',name='破棄する').click();self.assertEqual(destination.input_value(),'rakuten-bank')
+                    page.locator('#assets-recurring-list').get_by_role('button',name='編集').click();expect(destination).to_have_value('mizuho-bank')
+                    self.assertEqual(page.evaluate('recurringScrollCalls.length'),int(width<=800))
+                    if width<=800:self.assertEqual(page.evaluate('recurringScrollCalls[0].behavior'),'smooth')
+                    page.evaluate("assetEditFixture.data.recurring[0].amount=2000;assetEditFixture.render();assetEditFixture.preserve()")
+                    page.locator('#assets-recurring-frequency').select_option('weekly');self.assertEqual(destination.input_value(),'mizuho-bank')
+                    page.locator('#assets-recurring-save').click();page.wait_for_function('window.recurringSubmitted')
+                    self.assertEqual(page.evaluate('recurringSubmitted.base.recurring[0].amount'),1000)
+                    self.assertEqual(page.evaluate('recurringSubmitted.entry.amount'),1000)
+                    page.locator('#assets-once-add').click();once=page.locator('#assets-once-dialog');dest=once.locator('#assets-once-to');frm=once.locator('#assets-once-from')
+                    self.assertEqual(dest.input_value(),'cash-savings');self.assertEqual(frm.input_value(),'rakuten-bank')
+                    self.assertTrue(dest.locator('option[value="rakuten-bank"]').evaluate('e=>e.disabled'))
+                    frm.select_option('cash-savings');self.assertEqual(dest.input_value(),'');self.assertFalse(dest.evaluate('e=>e.checkValidity()'))
+                    self.assertTrue(dest.locator('option[value="cash-savings"]').evaluate('e=>e.disabled'));self.assertFalse(dest.locator('option[value="rakuten-bank"]').evaluate('e=>e.disabled'))
+                    dest.select_option('mizuho-bank');frm.select_option('rakuten-bank');self.assertEqual(dest.input_value(),'mizuho-bank')
+                    once.locator('input[name="assets-once-kind"][value="income"]').check();self.assertEqual(dest.input_value(),'rakuten-bank');self.assertFalse(dest.locator('option[value="rakuten-bank"]').evaluate('e=>e.disabled'))
+                    dest.select_option('mizuho-bank');once.locator('#assets-once-name').fill('一時入力');self.assertEqual(dest.input_value(),'mizuho-bank')
+                    once.locator('input[name="assets-once-kind"][value="expense"]').check();self.assertEqual(frm.input_value(),'rakuten-bank')
+                    once.locator('input[name="assets-once-kind"][value="transfer"]').check();self.assertEqual(dest.input_value(),'cash-savings')
+                    once.locator('#assets-once-cancel').click();page.locator('.finance-confirm-dialog').get_by_role('button',name='破棄する').click();expect(once).not_to_be_visible()
+                    page.locator('#assets-once-list').get_by_role('button',name='編集').click();expect(dest).to_have_value('cash-savings')
+                    page.evaluate("assetEditFixture.data.oneTime[0].amount=2000;assetEditFixture.render();assetEditFixture.preserve()")
+                    once.locator('#assets-once-name').fill('編集後の入金');once.locator('#assets-once-save').click();page.wait_for_function('window.onceSubmitted')
+                    self.assertEqual(page.evaluate('onceSubmitted.base.oneTime[0].amount'),1000)
+                    self.assertEqual(page.evaluate('onceSubmitted.entry.amount'),1000)
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
     def test_fixed_cost_payment_groups(self):
         html=self.offline_document()
         for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
@@ -3015,7 +3403,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('(theme)=>{document.documentElement.dataset.theme=theme;}',theme)
                     page.evaluate('''async()=>{
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
@@ -3084,7 +3472,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
                       const {initSubscriptions}=await import('finance-fixture/ui/subscriptions.js');
@@ -3120,7 +3508,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();page.set_default_timeout(6000);errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
                       const {initSubscriptions}=await import('finance-fixture/ui/subscriptions.js');
@@ -3155,7 +3543,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets,validateAssets}=await import('finance-fixture/cloud/assets.js');
                       const {applyContractEdit}=await import('finance-fixture/fixed-costs/contract-edit.js');
@@ -3164,7 +3552,7 @@ window.financeImportTest={
                       const now=new Date(),today=now.toLocaleDateString('sv-SE'),start=`${now.getFullYear()+1}-01-01`;
                       let data=emptyAssets();data.recurring=[{id:'future-contract-demo',kind:'expense',name:'開始前テスト',amount:1000,fromAccountId:'rakuten-bank',toAccountId:null,frequency:'monthly',dayOfMonth:5,monthOfYear:null,weekday:null,startOn:start,endOn:null,categoryId:null,enabled:true}];
                       const writes=[];let lost=false,recovery;
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],registerSettingsDraftRecovery(e,d,l,valid,committed,settled){recovery={valid,committed,settled};return true;},async editContract(expected,edit){
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],registerSettingsDraftRecovery(e,d,l,valid,committed,settled){recovery={valid,committed,settled};return true;},async editContract(expected,edit){
                         if(JSON.stringify(expected)!==JSON.stringify([...data.recurring,...(data.fixedCosts??[])].find(x=>x.id===expected.id)))throw Error('stale contract');
                         const entry=applyContractEdit(expected,edit,today);const next=structuredClone(data);
                         next.recurring=next.recurring.filter(x=>x.id!==entry.id);next.fixedCosts=(next.fixedCosts??[]).filter(x=>x.id!==entry.id);
@@ -3203,14 +3591,14 @@ window.financeImportTest={
                 try:
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {emptyAssets,validateCardPreferences}=await import('finance-fixture/cloud/assets.js');
                       const {initCardSettings}=await import('finance-fixture/ui/card-settings.js');
                       const {CloudWriteUncertainError}=await import('finance-fixture/cloud/live-vault.js');
                       const now=new Date(),future=`${now.getFullYear()+2}-01-01`,earlier=`${now.getFullYear()+1}-01-01`;
                       const data=emptyAssets();data.cardPreferences={'rakuten-mizuho':{pointRatePercent:1,pointRateHistory:[{effectiveOn:'1900-01-01',ratePercent:2},{effectiveOn:future,ratePercent:1}]}};
-                      const writes=[];let lost=false,recovery;const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],registerSettingsDraftRecovery(e,d,l,valid,committed,settled){recovery={valid,committed,settled};return true;},async setCardConfiguration(prefs,debits,base){if(base&&JSON.stringify(base.document.cardPreferences)!==JSON.stringify(data.cardPreferences))throw Error('stale rate base');data.cardPreferences=validateCardPreferences(prefs);data.cardDebitAccounts=debits;writes.push(structuredClone(data.cardPreferences));if(lost){lost=false;throw new CloudWriteUncertainError('synthetic lost response',null);}}};
+                      const writes=[];let lost=false,recovery;const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],registerSettingsDraftRecovery(e,d,l,valid,committed,settled){recovery={valid,committed,settled};return true;},async setCardConfiguration(prefs,debits,base){if(base&&JSON.stringify(base.document.cardPreferences)!==JSON.stringify(data.cardPreferences))throw Error('stale rate base');data.cardPreferences=validateCardPreferences(prefs);data.cardDebitAccounts=debits;writes.push(structuredClone(data.cardPreferences));if(lost){lost=false;throw new CloudWriteUncertainError('synthetic lost response',null);}}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"],#assets-page'))node.classList.toggle('hidden',node.id!=='settings-view');
                       document.getElementById('settings-card-disclosure').open=true;
                       const ui=initCardSettings(()=>vault,()=>{});window.pointSchedule={writes,future,earlier,ui,lose:()=>{lost=true;},recover:()=>{if(recovery.valid())recovery.committed();else recovery.settled('committed',{document:structuredClone(data),owner:vault,ref:null,guard:()=>{}});}};
@@ -3248,7 +3636,7 @@ window.financeImportTest={
                 try:
                     page=context.new_page();errors=[];page.set_default_timeout(6000)
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate('''async()=>{
                       const {initMonthlySummary}=await import('finance-fixture/ui/monthly-summary.js');
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
@@ -3724,7 +4112,7 @@ window.financeImportTest={
                       const data=emptyAssets();data.payrollAutoPassphrase='synthetic-credential-a';
                       let remote=data.payrollAutoPassphrase,revision=0,pending=null,changes=0;
                       const connects=[];
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
                         async readPayrollCredential(){return remote;},payrollReadClient(){return {};},loadArchivedReports:async()=>[[],null]};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
@@ -3817,7 +4205,7 @@ window.financeImportTest={
                         if(delay===5000||delay===10000){delays.push(delay);waiting=()=>{waiting=null;callback(...args);};return 0;}
                         return timeout(callback,delay,...args);
                       };
-                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
+                      const vault={unlocked:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
                         async readPayrollCredential(){return remote;},payrollReadClient(){return {};}};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};

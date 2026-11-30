@@ -32,12 +32,12 @@ test('only the floating bottom-right card owns global save and loading feedback'
  assert.match(css,/prefers-reduced-motion:reduce/);
  assert.match(main,/operationResult\([^)]*[\s\S]*?showActivity\(message,kind\)/);
  assert.doesNotMatch(main,/showActivity\([^\n]*明細を読み込み中/);
- assert.match(main,/operationResult\(`\$\{candidates.length\}件の明細をOneDriveへ暗号化保存中…`, 'working'\)/);
+ assert.match(main,/operationResult\(`\$\{candidates.length\}件の明細を保存中…`, 'working'\)/);
  assert.match(cards,/showActivity\('カード設定を保存中…','working'\)/);
  assert.match(assets,/simpleActivity\(message,error\)/);
  assert.match(cloud,/if\(text\)simpleActivity\(text,kind==='error'\)/);
  assert.match(reports,/showActivity\('月次レポートを保存中…','working'\)/);
-  assert.match(subs,/showActivity\('固定費の設定をOneDriveに保存中…','working'\)/);
+  assert.match(subs,/showActivity\('固定費を保存中…','working'\)/);
 });
 
 test('feedback state changes do not show fake success and unrelated completion does not hide a task',()=>{

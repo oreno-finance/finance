@@ -213,7 +213,7 @@ export function initSubscriptions(deps) {
         }
         busy = true;
         form.inert = true;
-        showActivity('固定費の削除をOneDriveに保存中…', 'working');
+        showActivity('固定費を削除中…', 'working');
         try {
             if (item.contract)
                 await vault.deleteFixedCost(item.contract.id);
@@ -552,7 +552,7 @@ export function initSubscriptions(deps) {
             busy = true;
             form.inert = true;
             save.disabled = true;
-            showActivity('固定費の設定をOneDriveに保存中…', 'working');
+            showActivity('固定費を保存中…', 'working');
             if (existing) {
                 const edit = { name, categoryId, priceKind, note };
                 const priceAction = get('priceAction');

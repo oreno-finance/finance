@@ -63,7 +63,6 @@
   .sidebar .sidebar-subnav{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0;padding:0;border:0}
   .sidebar .sidebar-subnav>.nav-entry{display:inline-flex!important;width:auto;min-height:35px;font-size:11px;padding:8px 11px!important}
   .sidebar #nav-summary{order:2}
-  .sidebar #nav-rules{order:3}
   .sidebar #nav-assets{order:4}
   .sidebar #nav-future{order:5}
   .sidebar .sidebar-bottom-actions{order:9;margin-top:0;width:100%;padding-top:10px;display:flex;

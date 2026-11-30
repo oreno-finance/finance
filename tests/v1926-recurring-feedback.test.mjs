@@ -14,7 +14,7 @@ test('a different recurring edit cannot discard the unsaved form without confirm
   assert.match(source,/actions\.append\(addButton\('編集',\(\)=>\{void openRecurringEditor\(item\);\}\)/);
   assert.match(source,/return openRecurringEditor\(match\)/);
   assert.match(source,/if\(recurringSwitchNeedsConfirmation\(recurringHasChanges\(\),editingId,item\.id\)\)\{[\s\S]*?!await requestConfirmation/);
-  assert.match(source,/if\(editingId===item\.id\)return true;/);
+  assert.match(source,/if\(editingId===item\.id&&recurringHasChanges\(\)\)\{scrollRecurringEditor\(\);return true;\}/);
   assert.match(source,/\('assets-recurring-clear'\)[\s\S]*?if\(recurringHasChanges\(\)\)\{[\s\S]*?!await requestConfirmation/);
 });
 

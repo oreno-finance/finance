@@ -33,7 +33,8 @@ test('settings use closed disclosures with one CSS chevron, NISA has footer warn
   assert.doesNotMatch(html,/settings-payroll-chevron|cloud-advanced-icon|class="cloud-chevron"/);
   const actions=html.indexOf('id="assets-nisa-save"');
   const warning=html.indexOf('同じ積立を銀行の定期振替にも登録している場合は、該当する予定を選択してください。');
-  assert.ok(warning>actions);
+  assert.ok(warning<actions);
+  assert.ok(html.indexOf('id="assets-nisa-funding"')<html.indexOf('id="assets-nisa-disable"')&&html.indexOf('id="assets-nisa-disable"')<actions);
   assert.match(html,/<label[^>]*for="assets-nisa-funding"[^>]*>銀行積立との関係<select id="assets-nisa-funding">/);
   assert.match(html,/id="assets-nisa-match-count"[^>]*\bhidden\b/);
   assert.doesNotMatch(assets,/保存済みの該当明細：/);

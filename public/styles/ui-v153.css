@@ -110,3 +110,10 @@
   .manage-editor .transaction-table tbody td:nth-child(5){align-items:flex-end}
   .manage-editor .manage-row-delete{border:1px solid var(--line);border-radius:7px;padding:6px 10px;min-height:29px}
 }
+
+/* Reuse the category chip as the rule action; no extra column or large button. */
+#manage-view .manage-editor #manage-rows button.manage-rule-link{max-width:100%;min-width:0;min-height:22px;line-height:1.25;cursor:pointer;overflow:hidden;text-overflow:ellipsis}
+#manage-view .manage-editor #manage-rows button.manage-rule-link>span:last-child{font-size:13px;line-height:1;flex:none;opacity:.8}
+#manage-view .manage-editor #manage-rows button.manage-rule-link:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#manage-view .manage-editor #manage-rows button.manage-rule-link:hover:not(:disabled){border-color:var(--accent)}
+@media(max-width:800px){#manage-view .manage-editor #manage-rows button.manage-rule-link{min-height:26px}}

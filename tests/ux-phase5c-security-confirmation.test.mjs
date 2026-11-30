@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync,readdirSync} from 'node:fs';
 const main=readFileSync(new URL('../dist/src/main.js',import.meta.url),'utf8');
-const start=main.indexOf('const securityConfirmationOwner ='),end=main.indexOf('const ruleModes =',start);
+const start=main.indexOf('const securityConfirmationOwner ='),end=main.indexOf('function rules()',start);
 assert.ok(start>=0&&end>start);
 function fixture(){
  let decide,prompts=0;
