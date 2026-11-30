@@ -1,5 +1,5 @@
 import { formatSettingsConflictValue, settingsConflictLabels } from './cloud/assets.js';
-import { legacyCardCostForRule, legacyRuleFixedCost, ruleFixedCharge, prepareCardFixedRule, editRuleFixedDraft, ruleFixedState } from './fixed-costs/rule-fixed-costs.js';
+import { ruleFixedCharge, prepareCardFixedRule, editRuleFixedDraft, ruleFixedState } from './fixed-costs/rule-fixed-costs.js';
 import { bindModalDismiss, requestConfirmation, confirmationPending, cancelAllConfirmations } from './ui/modal.js';
 import { formatYen, formatDate, formatMonth, formatPoints, formatNumber } from './ui/formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './ui/period-navigator.js';
@@ -66,6 +66,7 @@ const importStaged = new WeakSet();
 const savedFingerprints = new WeakMap();
 const pendingSources = new WeakMap();
 const originalSaved = new WeakSet();
+// A replacement or unresolved recovery may require saving even if the fields match.
 const dirty = new WeakSet();
 let liveVault = null;
 let liveVaultRememberContext = null;
@@ -232,7 +233,7 @@ function cardDisplayName(cardId) {
     return (cardId && liveVault?.unlocked ? liveVault.cardPreferenceName(cardId) : undefined) ?? getCard(cardId)?.name;
 }
 function refreshCardOptionLabels() {
-    for (const id of ['rule-card', 'recent-merchants-card', 'assets-nisa-card']) {
+    for (const id of ['rule-card', 'rule-fixed-card', 'recent-merchants-card', 'assets-nisa-card']) {
         const select = document.getElementById(id);
         if (!select)
             continue;
@@ -264,21 +265,20 @@ const previewContent = $('preview-content');
 const rowBody = $('transaction-rows');
 function active() { return statements[activeIndex]; }
 function statementWorkingFingerprint(s) {
-    // Issuer fingerprint remains raw for duplicate detection; overrides must be
-    // part of the edit fingerprint to avoid losing changes during async uploads.
-    return JSON.stringify([statementSignature(s), s.rows.map(r => [r.id, r.merchantOverride ?? null])]);
+    // Duplicate detection is intentionally normalized; editing must compare the
+    // exact saved fields (including card, source and row order/case).
+    return JSON.stringify([s.provider, s.cardId, s.sourceKind, s.sourceName, s.billingMonth, s.paymentDate, s.statedTotal, s.confirmation, s.zeroUsage === true,
+        s.rows.map(r => [r.id, r.usedOn, r.merchant, r.merchantOverride ?? null, r.amount, r.description ?? '', r.sourceLine ?? null]), s.warnings]);
 }
 function hasUnsavedChanges(s) {
     return !savedIds.has(s) || dirty.has(s) || savedFingerprints.get(s) !== statementWorkingFingerprint(s);
 }
-function markDirty(s) {
+function markDirty(_s) {
     // Editing only changes the in-memory draft. OneDrive writes require Save.
-    dirty.add(s);
     render();
 }
 /** Do not replace the editor DOM on input blur: the following click must reach its button. */
 function markManagerInlineDirty(s) {
-    dirty.add(s);
     if ($('manage-view').classList.contains('hidden') || active() !== s)
         return;
     updateManagerEditState(s);
@@ -2008,7 +2008,8 @@ function showView(view) {
         analysisDrilldownSeed = null;
         drilldownRows.clear();
     }
-    if (view !== 'import')
+    // The inline uploader is a draft too; navigating must not clear it.
+    if (view !== 'import' && $('import-add-dialog').open)
         closeImportAddDialog();
     if (view !== 'import' && view !== 'manage')
         closeManualZeroDialog();
@@ -2411,6 +2412,14 @@ function fillRuleCategoryOptions() {
         select.add(new Option(listCategories(ruleRecoveryBase.document).find(category => category.id === selected)?.name ?? '更新前のカテゴリー', selected));
     }
     select.value = [...select.options].some(option => option.value === selected) ? selected : '';
+    // A category removed by a saved category operation is not a user edit of the rule.
+    if (selected !== select.value && ruleEditorBaseline !== null) {
+        const baseline = JSON.parse(ruleEditorBaseline);
+        if (baseline.category === selected) {
+            baseline.category = select.value;
+            ruleEditorBaseline = JSON.stringify(baseline);
+        }
+    }
     updateRuleCategoryVisual();
 }
 function syncRuleModeRadios() {
@@ -2462,7 +2471,16 @@ function addRulePatternAlternative() {
 let ruleEditorBaseline = null;
 let fixedRuleDraft;
 let fixedDraftKey;
+let fixedRouteSignature = '';
+let fixedRouteCard = '';
+let fixedRouteMatches = [];
+let splitRuleId = null;
 let pickedMerchant = null;
+let lastRulePatternInput = null;
+let historyPatternTarget = null;
+function isRulePatternInput(input) {
+    return input instanceof HTMLInputElement && (input === $('rule-pattern') || rulePatternInputs().includes(input));
+}
 const ruleToday = () => { const d = new Date(); return `${localMonth()}-${String(d.getDate()).padStart(2, '0')}`; };
 function ruleSource() { return analysisSourceProvider?.() ?? null; }
 function applyFixedRuleFields(fixed, key) {
@@ -2476,7 +2494,9 @@ function applyFixedRuleFields(fixed, key) {
 }
 function fixedRuleForDraft(rule) {
     const on = $('rule-fixed-cost').checked;
-    if (!on && !fixedRuleDraft)
+    // Only a saved fixed-cost contract must retain its ended history.
+    // Turning off an unsaved fixed-cost candidate cancels that draft.
+    if (!on && (!fixedRuleDraft || !rules().some(r => r.id === editingRuleId && r.fixedCost)))
         return undefined;
     const state = on ? $('rule-fixed-state').value : 'ended';
     const frequency = $('rule-fixed-frequency').value;
@@ -2485,9 +2505,10 @@ function fixedRuleForDraft(rule) {
 function updateFixedRulePreview() {
     const on = $('rule-fixed-cost').checked;
     $('rule-fixed-fields').hidden = !on;
+    syncFixedRoute(on ? baseRule() : null);
     const history = $('rule-history-evidence'), scope = $('rule-card').value;
-    const name = normalizeMerchant($('rule-pattern').value);
-    if (pickedMerchant && name !== normalizeMerchant(pickedMerchant.item.merchant))
+    const name = normalizeMerchant(pickedMerchant?.item.merchant ?? '');
+    if (pickedMerchant && ![$('rule-pattern'), ...rulePatternInputs()].some(input => normalizeMerchant(input.value) === name))
         pickedMerchant = null;
     const picked = pickedMerchant;
     const item = picked ? (scope === picked.scope ? picked.item : recentMerchants(statements.filter(s => savedIds.has(s) && !importStaged.has(s)), { cardId: scope, merchant: name })[0]) : undefined;
@@ -2496,7 +2517,7 @@ function updateFixedRulePreview() {
     if (!on)
         return;
     const rule = proposedRule(), source = ruleSource();
-    $('rule-fixed-evidence').textContent = !rule || !fixedRuleEligible(rule) ? '固定費はカード1枚・完全一致の利用先1件で設定してください。' : !source ? '金額は確定明細から自動取得します。' : (() => {
+    $('rule-fixed-evidence').textContent = !rule || !fixedRuleEligible(rule) ? (!$('rule-fixed-route').hidden ? '固定費にする実際のカードと利用先名を指定してください。' : '対象カードを1枚選び、一致方法を完全一致にして利用先を1件にしてください。') : !source ? '金額は確定明細から自動取得します。' : (() => {
         const charge = ruleFixedCharge(source, rule, ruleToday());
         return charge ? `${charge.previousRoute ? '変更前の実績による見込み' : '直近の利用実績'}：${yen(charge.amount)}（${formatDate(charge.usedOn)}）` : '明細未取得・照合不可。金額は確定明細から自動取得します。';
     })();
@@ -2506,13 +2527,34 @@ function ruleFormFingerprint() {
     return JSON.stringify([...form.querySelectorAll('input,select,textarea')]
         .map((field, index) => [field.id || field.name || String(index), field instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio') ? field.checked : field.value]));
 }
-function ruleFormHasChanges() { return ruleEditorBaseline !== null && ruleFormFingerprint() !== ruleEditorBaseline; }
+/** Compare the inputs that can actually be saved, not mirrored controls, empty
+ * alternative rows, or inactive fixed-cost fields. Raw fingerprints remain for
+ * async confirmation/recovery guards. */
+function ruleDraftSnapshot() {
+    const val = (id) => $(id).value;
+    const checked = (id) => $(id).checked;
+    const custom = document.querySelector('input[name="rule-display-choice"][value="custom"]').checked;
+    const fixed = checked('rule-fixed-cost');
+    const savedFixed = !!fixedRuleDraft && rules().some(r => r.id === editingRuleId && r.fixedCost);
+    return JSON.stringify({ patterns: [$('rule-pattern'), ...rulePatternInputs()].map(f => f.value.trim()).filter(Boolean),
+        mode: val('rule-mode'), card: val('rule-card'), category: val('rule-category'), custom, name: custom ? val('rule-display-name').trim() : '',
+        priority: val('rule-priority'), enabled: checked('rule-enabled'), fixed,
+        frequency: fixed || savedFixed ? val('rule-fixed-frequency') : '', state: fixed ? val('rule-fixed-state') : '',
+        route: fixed && !$('rule-fixed-route').hidden ? [val('rule-fixed-card'), val('rule-fixed-pattern').trim()] : null });
+}
+function ruleFormHasChanges() { return ruleEditorBaseline !== null && ruleDraftSnapshot() !== ruleEditorBaseline; }
 function resetRuleEditor() {
     ruleRecoveryBase = undefined;
     editingRuleId = null;
     pickedMerchant = null;
+    lastRulePatternInput = null;
+    historyPatternTarget = null;
+    splitRuleId = null;
+    fixedRouteSignature = '';
     $('rules-editor-title').textContent = '新しいルール';
     $('rules-form').reset();
+    syncRuleModeRadios();
+    updateRuleDisplayNameMode();
     renderRulePatternAlternatives([]);
     $('rule-card').value = '';
     $('rule-category').value = '';
@@ -2521,7 +2563,7 @@ function resetRuleEditor() {
     $('rule-enabled').checked = true;
     $('rule-save').textContent = '保存';
     applyFixedRuleFields(undefined);
-    ruleEditorBaseline = ruleFormFingerprint();
+    ruleEditorBaseline = ruleDraftSnapshot();
 }
 async function allowRuleReplacement() {
     const epoch = lockSequence, vault = liveVault, baseline = ruleFormFingerprint(), editor = editingRuleId;
@@ -2532,6 +2574,8 @@ async function allowRuleReplacement() {
     return epoch === lockSequence && liveVault === vault && vault.unlocked && !rulesBusy && editingRuleId === editor && ruleFormFingerprint() === baseline;
 }
 async function editRuleWithGuard(rule) {
+    if (editingRuleId === rule.id && ruleFormHasChanges())
+        return; // already editing: retain the draft
     if (!await allowRuleReplacement())
         return;
     if (JSON.stringify(rules().find(x => x.id === rule.id)) !== JSON.stringify(rule))
@@ -2542,12 +2586,18 @@ function populateRuleEditor(rule, fixed, sourceKey, isNew = false) {
     ruleRecoveryBase = undefined;
     editingRuleId = isNew ? null : rule.id;
     pickedMerchant = null;
+    lastRulePatternInput = null;
+    historyPatternTarget = null;
+    splitRuleId = null;
+    fixedRouteSignature = '';
     $('rules-editor-title').textContent = isNew ? '新しいルール' : 'ルールの編集';
     $('rule-pattern').value = rule.pattern;
     renderRulePatternAlternatives(rule.patterns ?? []);
     $('rule-mode').value = rule.mode;
     syncRuleModeRadios();
     $('rule-display-name').value = rule.displayName;
+    document.querySelectorAll('input[name="rule-display-choice"]').forEach(r => { r.checked = r.value === (rule.displayName ? 'custom' : 'original'); });
+    updateRuleDisplayNameMode();
     $('rule-card').value = rule.cardId ?? '';
     fillRuleCategoryOptions();
     $('rule-category').value = rule.categoryId ?? '';
@@ -2555,25 +2605,101 @@ function populateRuleEditor(rule, fixed, sourceKey, isNew = false) {
     $('rule-priority').value = String(rule.priority);
     $('rule-enabled').checked = rule.enabled;
     $('rule-save').textContent = '保存';
-    const source = ruleSource(), legacy = source && !rule.fixedCost && fixedRuleEligible(rule) ? legacyCardCostForRule(source, rule) : undefined;
-    applyFixedRuleFields(fixed ?? rule.fixedCost ?? (legacy ? legacyRuleFixedCost(legacy) : undefined), sourceKey ?? (fixedRuleEligible(rule) ? fixedRuleKey(rule) : undefined));
-    ruleEditorBaseline = ruleFormFingerprint();
+    // Normal rule editing must not implicitly turn a legacy contract into a
+    // fixed-cost draft. The dedicated fixed-cost entry point supplies that draft.
+    applyFixedRuleFields(fixed ?? rule.fixedCost, sourceKey ?? (fixedRuleEligible(rule) ? fixedRuleKey(rule) : undefined));
+    ruleEditorBaseline = ruleDraftSnapshot();
     $('rule-pattern').focus();
     $('rules-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
-function proposedRule() {
+function updateRuleDisplayNameMode() {
+    const custom = document.querySelector('input[name="rule-display-choice"][value="custom"]').checked;
+    const input = $('rule-display-name');
+    input.hidden = input.disabled = !custom;
+    input.required = custom;
+}
+function baseRule() {
     const patterns = [$('rule-pattern').value, ...rulePatternInputs().map(input => input.value)].map(p => p.trim()).filter(Boolean); /* finance-v147 */
     const pattern = patterns[0] ?? '';
     if (patterns.length > 20 || patterns.some(p => p.length > 200) ||
         new Set(patterns.map(normalizeMerchant)).size !== patterns.length)
         return null;
-    const displayName = $('rule-display-name').value;
+    const custom = document.querySelector('input[name="rule-display-choice"][value="custom"]').checked;
+    const displayName = custom ? $('rule-display-name').value.trim() : '';
     const priority = Number($('rule-priority').value);
-    if (!normalizeMerchant(pattern) || !displayName.trim() || !Number.isSafeInteger(priority) || priority < 0 || priority > 1000)
+    if (!normalizeMerchant(pattern) || (custom && !displayName) || !Number.isSafeInteger(priority) || priority < 0 || priority > 1000)
         return null;
     const rule = { id: editingRuleId ?? 'preview-rule', pattern, ...(patterns.length > 1 ? { patterns: patterns.slice(1) } : {}), mode: $('rule-mode').value,
         displayName, cardId: $('rule-card').value || null, enabled: $('rule-enabled').checked, priority,
         categoryId: ($('rule-category').value || null) };
+    return rule;
+}
+/** A broad classification is not a payment route. Resolve one concrete card and merchant without narrowing the saved classification. */
+function syncFixedRoute(rule) {
+    const panel = $('rule-fixed-route'), card = $('rule-fixed-card'), merchant = $('rule-fixed-pattern');
+    const show = !!rule && $('rule-fixed-cost').checked && !fixedRuleDraft && !fixedRuleEligible(rule);
+    panel.hidden = !show;
+    card.disabled = merchant.disabled = !show;
+    if (!show || !rule) {
+        fixedRouteSignature = '';
+        fixedRouteCard = '';
+        fixedRouteMatches = [];
+        card.value = '';
+        merchant.value = '';
+        $('rule-fixed-pattern-options').replaceChildren();
+        return;
+    }
+    const signature = JSON.stringify([rule.cardId, rule.mode, rule.pattern, rule.patterns ?? []]);
+    if (signature !== fixedRouteSignature) {
+        fixedRouteSignature = signature;
+        const matches = new Map();
+        for (const statement of statements) {
+            if (!savedIds.has(statement) || importStaged.has(statement) || !statement.cardId || !getCard(statement.cardId))
+                continue;
+            for (const row of statement.rows) {
+                if (!matchingSortedRule(row.merchant, statement.cardId, [{ ...rule, enabled: true }]))
+                    continue;
+                const key = fixedRuleKey({ cardId: statement.cardId, pattern: row.merchant });
+                matches.set(key, { cardId: statement.cardId, merchant: row.merchant });
+            }
+        }
+        fixedRouteMatches = [...matches.values()];
+        const cards = [...new Set(fixedRouteMatches.map(x => x.cardId))];
+        card.value = rule.cardId ?? (cards.length === 1 ? cards[0] : '');
+        for (const option of card.options)
+            option.disabled = !!rule.cardId && option.value !== rule.cardId;
+        card.disabled = !!rule.cardId;
+        fixedRouteCard = 'initial';
+        merchant.value = '';
+    }
+    card.disabled = !!rule.cardId;
+    if (fixedRouteCard !== card.value) {
+        const options = $('rule-fixed-pattern-options');
+        options.replaceChildren();
+        const names = new Map(fixedRouteMatches.filter(x => !card.value || x.cardId === card.value).map(x => [normalizeMerchant(x.merchant), x.merchant]));
+        for (const name of names.values()) {
+            const opt = document.createElement('option');
+            opt.value = name;
+            options.append(opt);
+        }
+        {
+            const exact = rule.mode === 'exact' && !rule.patterns?.length ? rule.pattern : '';
+            merchant.value = names.size === 1 ? [...names.values()][0] : exact;
+        }
+        fixedRouteCard = card.value;
+    }
+}
+function proposedRule() {
+    let rule = baseRule();
+    if (!rule)
+        return null;
+    if (!$('rule-fixed-route').hidden) {
+        const cardId = $('rule-fixed-card').value, pattern = $('rule-fixed-pattern').value.trim();
+        if (!cardId || !pattern || !matchingSortedRule(pattern, cardId, [{ ...rule, enabled: true }]))
+            return null;
+        const { patterns: _patterns, ...base } = rule;
+        rule = { ...base, cardId, pattern, mode: 'exact' };
+    }
     const fixed = fixedRuleForDraft(rule);
     if (fixed)
         rule.fixedCost = fixed;
@@ -2581,13 +2707,19 @@ function proposedRule() {
 }
 /** Candidate and legacy entry points open the same rule editor, never a second price form. */
 async function openCardFixedRule(target = {}) {
-    if (!await allowRuleReplacement())
-        return;
     const source = ruleSource();
     if (!source)
         return;
+    if (target.rule?.id === editingRuleId && ruleFormHasChanges() && liveVault?.unlocked && !rulesBusy && !confirmationPending()) {
+        showView('rules');
+        return;
+    }
+    if (target.rule && !source.rules.some(r => r.id === target.rule.id))
+        return;
+    if (!await allowRuleReplacement())
+        return;
     if (target.rule) {
-        const current = source.rules.find(r => r.id === target.rule.id);
+        const current = ruleSource()?.rules.find(r => r.id === target.rule.id);
         if (!current)
             return;
         showView('rules');
@@ -2615,8 +2747,9 @@ function renderRules() {
         const item = div(`rules-item${rule.enabled ? '' : ' rules-disabled'}`);
         const top = div('rules-item-top'), main = div('rules-item-main');
         const heading = div('rules-item-heading');
-        const name = div('rules-item-name', rule.displayName);
-        const source = div('rules-item-source', `${[rule.pattern, ...(rule.patterns ?? [])].join(' / ')} · ${ruleModes[rule.mode]}`);
+        const patterns = [rule.pattern, ...(rule.patterns ?? [])].join(' / ');
+        const name = div('rules-item-name', rule.displayName || patterns);
+        const source = div('rules-item-source', rule.displayName ? `${patterns} · ${ruleModes[rule.mode]}` : ruleModes[rule.mode]);
         heading.append(name, source);
         main.append(heading);
         const card = rule.cardId ? cardDisplayName(rule.cardId) ?? rule.cardId : '全カード';
@@ -2640,7 +2773,15 @@ function renderRules() {
         toggle.type = 'button';
         toggle.disabled = rulesBusy;
         toggle.textContent = rule.enabled ? '無効にする' : '有効にする';
-        toggle.addEventListener('click', () => { void saveRule({ ...rule, enabled: !rule.enabled }); });
+        toggle.addEventListener('click', () => {
+            void (async () => {
+                if (editingRuleId === rule.id && ruleFormHasChanges() && !await allowRuleReplacement())
+                    return;
+                if (JSON.stringify(rules().find(x => x.id === rule.id)) !== JSON.stringify(rule))
+                    return;
+                await saveRule({ ...rule, enabled: !rule.enabled });
+            })();
+        });
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'rules-remove danger-action';
@@ -2684,6 +2825,29 @@ function updateCategoryDraftStatus() {
         $('categories-dialog-save').disabled = true;
     }
 }
+function categoryColorPicker(value, label, disabled, onChange) {
+    const picker = div('category-color-picker');
+    picker.setAttribute('role', 'group');
+    picker.setAttribute('aria-label', label);
+    const options = div('category-color-options');
+    const buttons = [];
+    const paint = (id) => buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(PALETTE[index]?.id === id)));
+    for (const color of PALETTE) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = disabled;
+        const dot = div('rules-category-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        dot.style.setProperty('--category-color', color.hex);
+        button.append(dot, document.createTextNode(color.name));
+        button.addEventListener('click', () => { onChange(color.id); paint(color.id); });
+        buttons.push(button);
+        options.append(button);
+    }
+    picker.append(options);
+    paint(value);
+    return picker;
+}
 function renderCategoryDraft() {
     const box = $('rules-category-list');
     box.replaceChildren();
@@ -2691,29 +2855,33 @@ function renderCategoryDraft() {
         return;
     for (const item of categoryDraft) {
         const row = div('rules-category-row');
-        const swatch = div('rules-category-dot');
-        const paint = () => swatch.style.setProperty('--category-color', PALETTE.find(c => c.id === item.color)?.hex ?? '#718096');
-        paint();
         const name = document.createElement('input');
         name.type = 'text';
         name.maxLength = 60;
         name.value = item.name;
         name.setAttribute('aria-label', `${item.name}の名前`);
         name.addEventListener('input', () => { item.name = name.value; updateCategoryDraftStatus(); });
+        const colorField = div('category-list-color');
+        const dot = div('rules-category-dot');
+        dot.setAttribute('aria-hidden', 'true');
         const select = document.createElement('select');
         select.setAttribute('aria-label', `${item.name}の色`);
         for (const color of PALETTE)
             select.add(new Option(color.name, color.id));
         select.value = item.color;
+        select.disabled = categorySaving;
+        const paint = () => dot.style.setProperty('--category-color', PALETTE.find(color => color.id === item.color)?.hex ?? '#718096');
+        paint();
         select.addEventListener('change', () => { item.color = select.value; paint(); updateCategoryDraftStatus(); });
+        colorField.append(dot, select);
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'category-delete danger-action';
         remove.textContent = '削除';
         remove.setAttribute('aria-label', `${item.name}を削除予定にする`);
         remove.addEventListener('click', () => { categoryDraft = categoryDraft.filter(c => c.id !== item.id); renderCategoryDraft(); });
-        name.disabled = select.disabled = remove.disabled = categorySaving;
-        row.append(swatch, name, select, remove);
+        name.disabled = remove.disabled = categorySaving;
+        row.append(name, colorField, remove);
         box.append(row);
     }
     if (!categoryDraft.length)
@@ -2722,7 +2890,8 @@ function renderCategoryDraft() {
     $('categories-dialog-cancel').disabled = categorySaving;
     $('categories-dialog-close').disabled = categorySaving;
     $('rules-category-name').disabled = categorySaving;
-    $('rules-category-color').disabled = categorySaving;
+    const newColor = $('rules-category-color');
+    $('rules-category-color-picker').replaceChildren(categoryColorPicker(newColor.value, '新しいカテゴリーの色', categorySaving, color => { newColor.value = color; newColor.dispatchEvent(new Event('change', { bubbles: true })); }));
     updateCategoryDraftStatus();
 }
 function addDraftCategory() {
@@ -2789,6 +2958,7 @@ async function saveCategoryDialog() {
     renderCategoryDraft();
     $('rules-category-status').textContent = '';
     showActivity('カテゴリーを保存中…', 'working');
+    let saved = false;
     try {
         await vault.applyCategoryBatch(changes, categoryRecoveryBase);
         categoryDraft = null;
@@ -2796,7 +2966,7 @@ async function saveCategoryDialog() {
         categoryRecoveryBase = undefined;
         $('categories-dialog').close();
         operationResult('カテゴリーをまとめてOneDriveに保存しました。');
-        render();
+        saved = true;
     }
     catch (error) {
         const status = $('rules-category-status');
@@ -2829,7 +2999,11 @@ async function saveCategoryDialog() {
                 status.classList.add('bad');
             }
         }
-        renderRules();
+        // On success render once, after the busy state has been released.
+        if (saved)
+            render();
+        else
+            renderRules();
     }
 }
 /** Picker is read-only: it fills the predicate and selected card scope without saving. */
@@ -2855,15 +3029,34 @@ function renderRecentMerchants() {
         const detail = document.createElement('small');
         detail.textContent = `${formatDate(item.lastDate, '利用日不明')}${item.count > 1 ? ` 他${item.count - 1}件` : ''}`;
         button.append(name, detail);
-        button.addEventListener('click', () => {
-            $('rule-pattern').value = item.merchant;
-            const scope = card || (item.partiallyRegistered && item.cardId !== 'unknown' ? item.cardId : '');
-            $('rule-card').value = scope;
-            const selected = scope !== card ? recentMerchants(statements.filter(s => savedIds.has(s) && !importStaged.has(s)), { cardId: scope, merchant: normalizeMerchant(item.merchant) })[0] ?? item : item;
-            pickedMerchant = { item: selected, scope };
+        button.addEventListener('click', async () => {
+            if (!liveVault?.unlocked || rulesBusy || !$('recent-merchants-dialog').open || !isRulePatternInput(historyPatternTarget))
+                return;
+            let target = historyPatternTarget;
+            const primary = $('rule-pattern');
+            // Preserve the existing new-route behavior for a saved fixed-cost contract.
+            // Selecting an alternative must never replace the rule or its other predicates.
+            if (target === primary && editingRuleId !== null && rules().some(rule => rule.id === editingRuleId && rule.fixedCost && normalizeMerchant(rule.pattern) !== normalizeMerchant(item.merchant))) {
+                if (!await allowRuleReplacement() || !$('recent-merchants-dialog').open || historyPatternTarget !== target)
+                    return;
+                resetRuleEditor();
+                target = primary;
+            }
+            const select = $('rule-card');
+            // Only an initial, single-predicate new rule adopts the history card scope.
+            // An existing or multi-predicate rule has a shared scope of its own.
+            if (target === primary && editingRuleId === null && !rulePatternInputs().length) {
+                select.value = card || (item.partiallyRegistered && item.cardId !== 'unknown' ? item.cardId : '');
+            }
+            target.value = item.merchant;
+            const scope = select.value;
+            const selected = recentMerchants(statements.filter(s => savedIds.has(s) && !importStaged.has(s)), { cardId: scope, merchant: normalizeMerchant(item.merchant) })[0];
+            pickedMerchant = { item, scope: card };
+            if (selected)
+                pickedMerchant = { item: selected, scope };
             updateFixedRulePreview();
             $('recent-merchants-dialog').close();
-            $('rule-pattern').focus();
+            target.focus();
         });
         list.append(button);
     }
@@ -2873,6 +3066,7 @@ function renderRecentMerchants() {
 function openRecentMerchants() {
     if (!liveVault?.unlocked || rulesBusy || confirmationPending())
         return;
+    historyPatternTarget = isRulePatternInput(document.activeElement) ? document.activeElement : isRulePatternInput(lastRulePatternInput) ? lastRulePatternInput : $('rule-pattern');
     const picker = $('recent-merchants-card');
     picker.value = $('rule-card').value;
     $('recent-merchants-search').value = '';
@@ -2883,7 +3077,7 @@ function openRecentMerchants() {
 async function saveRule(rule, submittedFromEditor = false) {
     if (rulesBusy || !liveVault?.unlocked)
         return;
-    const vault = liveVault, valid = confirmationContext(), submitted = ruleFormFingerprint(), editor = editingRuleId;
+    const vault = liveVault, valid = confirmationContext(), submitted = ruleFormFingerprint(), submittedDraft = ruleDraftSnapshot(), editor = editingRuleId;
     rulesBusy = true;
     $('rule-save').disabled = true;
     $('rules-sync-status').className = 'rules-sync-status';
@@ -2891,7 +3085,7 @@ async function saveRule(rule, submittedFromEditor = false) {
     showActivity('利用先ルールを保存中…', 'working');
     try {
         await vault.upsertMerchantRule(rule, submittedFromEditor ? ruleRecoveryBase : undefined);
-        if (editingRuleId === rule.id)
+        if (editingRuleId === rule.id || (submittedFromEditor && editingRuleId === editor && rule.id === splitRuleId))
             resetRuleEditor();
         $('rules-sync-status').textContent = '';
         operationResult('利用先ルールをOneDriveに保存しました。');
@@ -2901,7 +3095,7 @@ async function saveRule(rule, submittedFromEditor = false) {
         const unknown = error instanceof CloudWriteUncertainError;
         const draftValid = () => valid() && editingRuleId === editor && ruleFormFingerprint() === submitted;
         let removeRecovery = () => { };
-        if (unknown && submittedFromEditor && editor === rule.id && vault.registerSettingsDraftRecovery(error, 'rules', '利用先ルール', draftValid, () => {
+        if (unknown && submittedFromEditor && (editor === rule.id || rule.id === splitRuleId) && vault.registerSettingsDraftRecovery(error, 'rules', '利用先ルール', draftValid, () => {
             resetRuleEditor();
         }, (_outcome, confirmedBase) => {
             removeRecovery();
@@ -2911,7 +3105,7 @@ async function saveRule(rule, submittedFromEditor = false) {
                 if (acknowledged) {
                     fixedRuleDraft = acknowledged.fixedCost;
                     fixedDraftKey = acknowledged.fixedCost ? fixedRuleKey(acknowledged) : undefined;
-                    ruleEditorBaseline = submitted;
+                    ruleEditorBaseline = submittedDraft;
                 }
             }
         }))
@@ -2933,7 +3127,7 @@ async function deleteRule(rule) {
         return;
     const editor = editingRuleId, form = ruleFormFingerprint();
     if (!await requestConfirmation({ owner: ordinaryConfirmationOwner, title: '利用先ルールを削除しますか？',
-        message: `「${rule.pattern} → ${rule.displayName}」を削除します。\n元のカード明細は変更されません。${rule.fixedCost ? '\n固定費管理からも削除されます。' : ''}${editor === rule.id && ruleFormHasChanges() ? '\n編集中の入力も破棄されます。' : ''}`, acceptLabel: '削除する', destructive: true }))
+        message: `「${rule.pattern}${rule.displayName ? ` → ${rule.displayName}` : ''}」を削除します。\n元のカード明細は変更されません。${rule.fixedCost ? '\n固定費管理からも削除されます。' : ''}${editor === rule.id && ruleFormHasChanges() ? '\n編集中の入力も破棄されます。' : ''}`, acceptLabel: '削除する', destructive: true }))
         return;
     if (epoch !== lockSequence || liveVault !== vault || !vault.unlocked || rulesBusy)
         return;
@@ -3117,7 +3311,6 @@ async function confirmManagedStatement() {
         JSON.stringify(vault.readonlyRecords().find(item => item.id === id)) !== original)
         return;
     s.confirmation = 'confirmed';
-    dirty.add(s);
     await saveEditedStatement(s, true);
 }
 async function resolveManagedYearConflict() {
@@ -3872,6 +4065,86 @@ function initTheme() {
             syncIcons();
         });
 }
+function bindMerchantRuleControls() {
+    for (const card of CARDS) {
+        const opt = document.createElement('option');
+        opt.value = card.id;
+        opt.textContent = card.name;
+        $('rule-card').append(opt);
+        $('rule-fixed-card').append(opt.cloneNode(true));
+        const recentOption = document.createElement('option');
+        recentOption.value = card.id;
+        recentOption.textContent = card.name;
+        $('recent-merchants-card').append(recentOption);
+    }
+    $('rules-category-add').addEventListener('click', addDraftCategory);
+    $('rules-form').addEventListener('focusin', event => { if (isRulePatternInput(event.target))
+        lastRulePatternInput = event.target; });
+    $('rules-pick-merchant').addEventListener('click', openRecentMerchants);
+    $('rules-category-jump').addEventListener('click', openCategoryDialog);
+    $('categories-dialog-close').addEventListener('click', closeCategoryDialog);
+    $('categories-dialog-cancel').addEventListener('click', closeCategoryDialog);
+    $('categories-dialog-save').addEventListener('click', () => { void saveCategoryDialog(); });
+    bindModalDismiss($('categories-dialog'), () => { void closeCategoryDialog(); });
+    $('recent-merchants-close').addEventListener('click', () => $('recent-merchants-dialog').close());
+    bindModalDismiss($('recent-merchants-dialog'), () => $('recent-merchants-dialog').close());
+    $('recent-merchants-card').addEventListener('change', renderRecentMerchants);
+    $('recent-merchants-search').addEventListener('input', renderRecentMerchants);
+    $('rule-category').addEventListener('change', updateRuleCategoryVisual);
+    $('rule-reset').addEventListener('click', () => { void (async () => { if (await allowRuleReplacement())
+        resetRuleEditor(); })(); });
+    document.querySelectorAll('input[name="rule-mode-choice"]').forEach(radio => radio.addEventListener('change', () => {
+        if (radio.checked) {
+            $('rule-mode').value = radio.value;
+            updateFixedRulePreview();
+        }
+    }));
+    document.querySelectorAll('input[name="rule-display-choice"]').forEach(radio => radio.addEventListener('change', updateRuleDisplayNameMode));
+    $('rule-pattern-add').addEventListener('click', () => { addRulePatternAlternative(); updateFixedRulePreview(); });
+    $('rules-form').addEventListener('input', updateFixedRulePreview);
+    $('rules-form').addEventListener('change', updateFixedRulePreview);
+    $('rules-form').addEventListener('submit', event => {
+        event.preventDefault();
+        updateFixedRulePreview();
+        const candidate = proposedRule();
+        if (!candidate) {
+            if (!$('rule-fixed-route').hidden) {
+                toast('固定費にするカードと、ルールに一致する実際の利用先名を指定してください。');
+                const card = $('rule-fixed-card');
+                if (!card.value)
+                    card.focus();
+                else
+                    $('rule-fixed-pattern').focus();
+            }
+            else
+                toast('利用先ルールの入力内容を確認してください。');
+            return;
+        }
+        if (candidate.fixedCost && !fixedRuleEligible(candidate)) {
+            toast($('rule-fixed-cost').checked ? '対象カードを1枚選び、一致方法を完全一致にして利用先を1件にしてください。' : '固定費の履歴を保持するため、分類用のルールは新規登録してください。');
+            return;
+        }
+        // Keep an existing broad classification intact when adding its dedicated payment route.
+        const original = rules().find(r => r.id === editingRuleId);
+        const split = !!candidate.fixedCost && !!original && !original.fixedCost && (!$('rule-fixed-route').hidden || (!!fixedDraftKey && fixedRuleKey(candidate) !== fixedDraftKey));
+        if (split || candidate.fixedCost && !original) {
+            const duplicate = rules().find(r => r.id !== editingRuleId && fixedRuleEligible(r) && fixedRuleKey(r) === fixedRuleKey(candidate));
+            if (duplicate) {
+                toast('このカードと利用先の完全一致ルールは登録済みです。一覧の該当ルールから固定費を設定してください。');
+                return;
+            }
+        }
+        if (split) {
+            splitRuleId ??= crypto.randomUUID();
+            candidate.id = splitRuleId;
+        }
+        else if (!editingRuleId) {
+            editingRuleId = crypto.randomUUID();
+            candidate.id = editingRuleId;
+        }
+        void saveRule(candidate, true);
+    });
+}
 function init() {
     purgeLegacyTabKey();
     // Register navigation before complex initializers. A failure later must not
@@ -4389,62 +4662,7 @@ function init() {
     syncManagerPeriod = bindMonthNavigator($('manage-period-controls'), {
         previous: $('manage-prev-month'), picker: $('manage-period'), next: $('manage-next-month'), current: $('manage-current-month'), all: $('manage-show-all')
     }, () => manageYear === 'all' || manageMonth === 'all' ? '' : `${manageYear}-${manageMonth}`, manageChangePeriod, managerPeriodOptions);
-    for (const card of CARDS) {
-        const opt = document.createElement('option');
-        opt.value = card.id;
-        opt.textContent = card.name;
-        $('rule-card').append(opt);
-        const recentOption = document.createElement('option');
-        recentOption.value = card.id;
-        recentOption.textContent = card.name;
-        $('recent-merchants-card').append(recentOption);
-    }
-    for (const color of PALETTE)
-        $('rules-category-color').add(new Option(color.name, color.id));
-    $('rules-category-color').value = 'blue';
-    $('rules-category-add').addEventListener('click', addDraftCategory);
-    $('rules-pick-merchant').addEventListener('click', openRecentMerchants);
-    $('rules-category-jump').addEventListener('click', openCategoryDialog);
-    $('categories-dialog-close').addEventListener('click', closeCategoryDialog);
-    $('categories-dialog-cancel').addEventListener('click', closeCategoryDialog);
-    $('categories-dialog-save').addEventListener('click', () => { void saveCategoryDialog(); });
-    bindModalDismiss($('categories-dialog'), () => { void closeCategoryDialog(); });
-    $('recent-merchants-close').addEventListener('click', () => $('recent-merchants-dialog').close());
-    bindModalDismiss($('recent-merchants-dialog'), () => $('recent-merchants-dialog').close());
-    $('recent-merchants-card').addEventListener('change', renderRecentMerchants);
-    $('recent-merchants-search').addEventListener('input', renderRecentMerchants);
-    $('rule-category').addEventListener('change', updateRuleCategoryVisual);
-    $('rule-reset').addEventListener('click', () => { void (async () => { if (await allowRuleReplacement())
-        resetRuleEditor(); })(); });
-    document.querySelectorAll('input[name="rule-mode-choice"]').forEach(radio => radio.addEventListener('change', () => {
-        if (radio.checked)
-            $('rule-mode').value = radio.value;
-    }));
-    $('rule-pattern-add').addEventListener('click', () => { addRulePatternAlternative(); updateFixedRulePreview(); });
-    $('rules-form').addEventListener('input', updateFixedRulePreview);
-    $('rules-form').addEventListener('change', updateFixedRulePreview);
-    $('rules-form').addEventListener('submit', event => {
-        event.preventDefault();
-        const candidate = proposedRule();
-        if (!candidate) {
-            toast('利用先ルールの入力内容を確認してください。');
-            return;
-        }
-        if (candidate.fixedCost && !fixedRuleEligible(candidate)) {
-            toast('固定費にはカード1枚と完全一致の利用先1件を指定してください。');
-            return;
-        }
-        // When registering a candidate on a different card, keep the old classification rule.
-        const original = rules().find(r => r.id === editingRuleId);
-        if (candidate.fixedCost && original && !original.fixedCost && fixedDraftKey && fixedRuleKey(candidate) !== fixedDraftKey)
-            editingRuleId = null;
-        // Use a stable ID so a failed upload can be retried without duplicating it.
-        if (!editingRuleId) {
-            editingRuleId = crypto.randomUUID();
-            candidate.id = editingRuleId;
-        }
-        void saveRule(candidate, true);
-    });
+    bindMerchantRuleControls();
     $('rules-reload').addEventListener('click', () => {
         if (!liveVault?.unlocked || rulesBusy)
             return;
@@ -4780,7 +4998,7 @@ function init() {
             }
         })();
     });
-    ruleEditorBaseline = ruleFormFingerprint();
+    ruleEditorBaseline = ruleDraftSnapshot();
     // Every fresh app load starts on Home, regardless of the prior tab route.
     showView('home');
     void refreshVaultControls();

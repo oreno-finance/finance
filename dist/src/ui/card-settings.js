@@ -46,7 +46,7 @@ export function initCardSettings(getVault, onSaved) {
     if (!form || !list || !save || !status)
         throw new Error('カード設定画面を表示できません。');
     let owner = null, busy = false, dirty = false, selectedCardId = CARDS[0].id;
-    let configurationBaseline = '', epoch = 0, recoveryBase;
+    let configurationBaseline = '', draftBaseline = '', epoch = 0, recoveryBase;
     const confirmationOwner = {};
     const discard = make('button', 'secondary-action', '編集内容を破棄');
     discard.type = 'button';
@@ -55,6 +55,11 @@ export function initCardSettings(getVault, onSaved) {
     const fields = (row) => ({ name: row.name, debit: row.debit, mode: row.mode, month: row.month, day: row.day, paymentMonth: row.paymentMonth, paymentDay: row.paymentDay, rate: row.rate, effectiveOn: row.effectiveOn, rateMode: row.rateMode });
     const values = () => Object.fromEntries([...rows].map(([id, row]) => [id, Object.fromEntries(Object.entries(fields(row)).flatMap(([key, control]) => control ? [[key, control.value]] : []))]));
     const fingerprint = () => JSON.stringify(values());
+    const draftSnapshot = () => JSON.stringify([...rows].map(([id, row]) => [id, row.name.value.trim(), row.debit.value, row.mode.value,
+        row.mode.value === 'custom' ? [row.month.value, row.day.value] : null,
+        row.paymentDay?.value.trim() ? [row.paymentMonth?.value, row.paymentDay.value] : null,
+        row.rateMode?.value ?? 'change', row.rateMode?.value === 'cancel' ? null : [row.rate.value, row.effectiveOn.value]]));
+    const updateDirty = () => { dirty = draftSnapshot() !== draftBaseline; discard.hidden = !dirty; };
     discard.addEventListener('click', async () => {
         const vault = getVault(), revision = epoch, draft = fingerprint();
         if (!vault?.unlocked || busy || !dirty || confirmationPending())
@@ -230,13 +235,13 @@ export function initCardSettings(getVault, onSaved) {
             if (!vault?.unlocked)
                 control.disabled = true;
         }
+        draftBaseline = draftSnapshot();
         save.disabled = !vault?.unlocked || busy;
     }
     const markDirty = (event) => {
         if (event.target instanceof HTMLInputElement && event.target.matches('.card-setting-choice input[type="radio"]'))
             return;
-        dirty = true;
-        discard.hidden = false;
+        updateDirty();
         status.textContent = '';
     };
     form.addEventListener('input', markDirty);
@@ -346,8 +351,7 @@ export function initCardSettings(getVault, onSaved) {
                             if (row.rateMode && after.rateMode === before.rateMode && after.rate !== before.rate && after.effectiveOn === before.effectiveOn && row.expectedFuture)
                                 row.effectiveOn.value = row.expectedFuture;
                         }
-                        dirty = true;
-                        discard.hidden = false;
+                        updateDirty();
                         status.textContent = '';
                     }
                 }))

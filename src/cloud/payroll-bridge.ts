@@ -1,21 +1,18 @@
-/** Finance read-only bridge to Payroll v1.1 encrypted income exports.
- * Payroll writes payroll/index.enc and payroll/(versions/ID/)?income/YYYY.enc.
- * No source PDF, identity, token, passphrase or derived key is persisted by Finance.
- */
+/** Read only Payroll annual records; project income in memory, never persist payroll detail. */
 import type {OneDriveTestClient} from './onedrive-api.js';
 import {combinePayrollIncome,validatePayrollIncome,type PayrollIncomeEntry,type PayrollIncomeDocument} from './payroll-income.js';
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const indexAAD=encoder.encode('Payroll OneDrive index v1');
-const incomeAAD=encoder.encode('Payroll OneDrive income v1');
+const annualAAD=encoder.encode('Payroll OneDrive annual records v1');
 const maxYears=300;
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const year=/^(19|20|21)\d{2}$/;
-interface Envelope{format:'payroll-cloud-envelope-v1';kind:'index'|'income';salt?:string;iterations?:number;iv:string;data:string}
-interface PayrollIndex{format:'payroll-index-v1';years:string[];incomeYears:string[];generation?:string;rotation?:unknown}
+interface Envelope{format:'payroll-cloud-envelope-v1';kind:'index'|'year';salt?:string;iterations?:number;iv:string;data:string}
+interface PayrollIndex{format:'payroll-index-v1'|'payroll-index-v2';years:string[];generation?:string;rotation?:unknown}
 interface SourceIncome {format:'payroll-income-v1';year:string;records:Array<{id:number;paymentDate:string;targetMonth:string;job:string;kind:string;employerId?:string;netPaymentYen:number;grossPaymentYen?:number;taxablePaymentYen?:number;revision:number}>}
 function obj(raw:unknown):raw is Record<string,unknown>{return raw!==null&&typeof raw==='object'&&!Array.isArray(raw);}
 function b64(value:unknown,limit=30_000_000):Uint8Array<ArrayBuffer>{
- if(typeof value!=='string'||value.length>Math.ceil(limit*4/3)+8||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))throw Error('Payroll暗号データの形式が不正です。');
+ if(typeof value!=='string'||value.length>Math.ceil(limit*4/3)+8||value.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}(?![\s\S])/.test(value))throw Error('Payroll暗号データの形式が不正です。');
  const plain=atob(value);if(plain.length>limit)throw Error('Payroll暗号データが容量上限を超えています。');
  return Uint8Array.from(plain,c=>c.charCodeAt(0));
 }
@@ -39,12 +36,14 @@ async function decoded<T>(e:Envelope,key:CryptoKey,aad:Uint8Array):Promise<T>{
  try{return JSON.parse(decoder.decode(bytes)) as T;}
  catch{throw Error('Payrollの復号内容がJSONとして読み取れません。');}
 }
-function indexCheck(raw:PayrollIndex):PayrollIndex{
- if(!raw||raw.format!=='payroll-index-v1'||!Array.isArray(raw.years)||!Array.isArray(raw.incomeYears)||
-    raw.incomeYears.length>maxYears||raw.years.length>maxYears||raw.incomeYears.some(y=>typeof y!=='string'||!year.test(y))||
-    (raw.generation!==undefined&&!uuid.test(raw.generation))||raw.rotation)
+function indexCheck(raw:unknown):PayrollIndex{
+ if(!obj(raw)||!['payroll-index-v1','payroll-index-v2'].includes(String(raw.format))||!Array.isArray(raw.years)||
+    (raw.format==='payroll-index-v1'&&(!Array.isArray(raw.incomeYears)||raw.incomeYears.length>maxYears||raw.incomeYears.some(y=>typeof y!=='string'||!year.test(y))))||
+    (raw.format==='payroll-index-v2'&&raw.incomeYears!==undefined&&(!Array.isArray(raw.incomeYears)||raw.incomeYears.length!==0))||
+    raw.years.length>maxYears||raw.years.some(y=>typeof y!=='string'||!year.test(y))||new Set(raw.years).size!==raw.years.length||
+    (raw.generation!==undefined&&(typeof raw.generation!=='string'||!uuid.test(raw.generation)))||raw.rotation!==undefined)
     throw Error('Payrollの索引が不正またはパスフレーズ変更中です。');
- return raw;
+ return {format:raw.format as PayrollIndex['format'],years:[...raw.years] as string[],...(raw.generation?{generation:raw.generation as string}:{})};
 }
 export function adaptPayrollSource(doc:unknown):PayrollIncomeDocument{
  if(!obj(doc)||doc.format!=='payroll-income-v1'||typeof doc.year!=='string'||!year.test(doc.year)||
@@ -69,16 +68,79 @@ export function adaptPayrollSource(doc:unknown):PayrollIncomeDocument{
  });
  return validatePayrollIncome({format:'payroll-income-v1',year:Number(doc.year),updatedAt:new Date(0).toISOString(),entries,deletedIds:[]});
 }
+// Only the fields used by Payroll's toPublicIncomeRecord survive annual parsing.
+// Rank the raw revisions before applying the public revision default of 1.
+type AnnualProjection={id:number;rank:number;revision:number|undefined;employerId:string|undefined;
+ paymentDate:string;targetMonth:string;job:string;kind:string;net:string|undefined;gross:string|undefined;taxable:string|undefined};
+export function projectPayrollAnnual(raw:unknown,expectedYear:string):AnnualProjection[]{
+ if(!obj(raw)||raw.format!=='payroll-annual-v1'||!year.test(expectedYear)||!Array.isArray(raw.records)||raw.records.length>10000||
+    !Array.isArray(raw.deleted)||raw.deleted.length>20000||raw.deleted.some(id=>!Number.isSafeInteger(id)||id<=0))
+    throw Error('Payrollの年度明細形式が不正です。');
+ const seen=new Set<number>();const projected:AnnualProjection[]=[];
+ for(const row of raw.records){
+  if(!obj(row)||!Number.isSafeInteger(row.id)||(row.id as number)<=0||seen.has(row.id as number)||!obj(row.form)||
+     Object.values(row.form).some(v=>typeof v!=='string')||
+     typeof row.originalId!=='string'||!uuid.test(row.originalId)||typeof row.originalMonth!=='string'||! /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(row.originalMonth)||
+     !Number.isSafeInteger(row.pdfSize)||(row.pdfSize as number)<1||typeof row.fileName!=='string'||
+     (row.revision!==undefined&&(!Number.isSafeInteger(row.revision)||(row.revision as number)<0))||
+     (row.employerId!==undefined&&(typeof row.employerId!=='string'||!/^emp_[0-9a-f]{32}$/.test(row.employerId))))
+     throw Error('Payrollの年度明細形式・ID・revisionが不正です。');
+  const id=row.id as number,form=row.form as Record<string,string>;
+  const date=new Date(`${form.paymentDate}T00:00:00.000Z`);
+  if(typeof form.targetMonth!=='string'||! /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(form.targetMonth)||
+     String(Number(form.targetMonth.slice(0,4))-(Number(form.targetMonth.slice(5))<4?1:0))!==expectedYear||
+     typeof form.paymentDate!=='string'||! /^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(form.paymentDate)||
+     !Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==form.paymentDate||
+     !['main','side'].includes(form.job??'')||!['salary','bonus'].includes(form.kind??''))throw Error('Payrollの年度・支給日が不正です。');
+  // The authoritative records() ignores tombstones in other shards (and uses
+  // the records array itself as the active set). Never globally apply deleted.
+  for(const field of ['net','gross','taxable']){
+   const v=form[field];if(v!==undefined&&v.trim()&&(!Number.isSafeInteger(Number(v))||Number(v)<0))throw Error('Payrollの給与金額が不正です。');
+  }
+  projected.push({id,rank:(row.revision as number|undefined)??0,revision:row.revision as number|undefined,
+   employerId:row.employerId as string|undefined,paymentDate:form.paymentDate,targetMonth:form.targetMonth,
+   job:form.job!,kind:form.kind!,net:form.net,gross:form.gross,taxable:form.taxable});seen.add(id);
+ }
+ return projected;
+}
+function publicIncome(row:AnnualProjection):SourceIncome['records'][number]{
+ // Match Phase 8A toPublicIncomeRecord: Number('') is zero for a present field;
+ // an absent net/gross remains invalid, and a blank taxable is omitted.
+ const net=Number(row.net),gross=Number(row.gross),taxableText=(row.taxable??'').trim();
+ const taxable=taxableText===''?undefined:Number(taxableText),revision=row.revision??1;
+ if(!Number.isSafeInteger(net)||net<0||!Number.isSafeInteger(gross)||gross<0||
+    (taxable!==undefined&&(!Number.isSafeInteger(taxable)||taxable<0))||!Number.isSafeInteger(revision)||revision<1)
+    throw Error('Payrollの給与金額が未設定または不正です。');
+ return {id:row.id,paymentDate:row.paymentDate,targetMonth:row.targetMonth,job:row.job,kind:row.kind,
+   ...(row.employerId?{employerId:row.employerId}:{}),netPaymentYen:net,grossPaymentYen:gross,
+   ...(taxable===undefined?{}:{taxablePaymentYen:taxable}),revision};
+}
+export function combineAnnualProjections(groups:readonly AnnualProjection[][]):PayrollIncomeEntry[]{
+ const latest=new Map<number,AnnualProjection[]>();
+ for(const group of groups)for(const value of group){
+   const old=latest.get(value.id);
+   if(!old||value.rank>old[0]!.rank)latest.set(value.id,[value]);
+   else if(value.rank===old[0]!.rank)old.push(value);
+ }
+ const byYear=new Map<string,SourceIncome['records']>();
+ for(const candidates of latest.values()){
+   const row=publicIncome(candidates[0]!);
+   if(candidates.slice(1).some(candidate=>JSON.stringify(publicIncome(candidate))!==JSON.stringify(row)))
+     throw Error('Payrollの年度間で同一revisionの収入が競合しています。');
+   const y=row.paymentDate.slice(0,4),rows=byYear.get(y)??[];rows.push(row);byYear.set(y,rows);
+ }
+ return combinePayrollIncome([...byYear].map(([year,records])=>adaptPayrollSource({format:'payroll-income-v1',year,records})));
+}
 /** Key is non-extractable and lives in memory until Finance is locked/closed. */
 export class PayrollReadSession {
- private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string){}
+ private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string,private readonly generation:string|undefined){}
  private static async open(client:OneDriveTestClient,passphrase:string){
   const file=await client.readPayrollPublishedFile([],'index.enc',1_000_000);
-  if(!file)throw Error('Payrollの暗号保管庫がOneDriveにありません。Payrollで同期してください。');
+  if(!file)throw Error('Payrollの暗号保管庫がOneDriveにありません。Payrollの保管庫を確認してください。');
   const head=envelope(file.text,'index');if(!head.salt||head.iterations!==310000)throw Error('Payrollの暗号索引のソルトが不正です。');
   const key=await keyFrom(passphrase,head.salt);
   const ix=indexCheck(await decoded<PayrollIndex>(head,key,indexAAD));
-  return {session:new PayrollReadSession(client,key,head.salt),file,ix};
+  return {session:new PayrollReadSession(client,key,head.salt,ix.generation),file,ix};
  }
  static async connect(client:OneDriveTestClient,passphrase:string):Promise<PayrollReadSession>{
   return (await this.open(client,passphrase)).session;
@@ -94,39 +156,37 @@ export class PayrollReadSession {
   const head=envelope(file.text,'index');
   if(head.salt!==this.salt)throw Error('Payroll側でパスフレーズが変更されました。再接続してください。');
   const ix=indexCheck(await decoded<PayrollIndex>(head,this.key,indexAAD));
+  if(ix.generation!==this.generation)throw Error('Payrollの保存世代が変更されました。再接続してください。');
   return this.readIncome(file,ix);
  }
  private async readIncome(file:{id:string;etag:string},ix:PayrollIndex):Promise<PayrollIncomeEntry[]>{
-  const paths=ix.generation?['versions',ix.generation,'income']:['income'];
-  const docs:PayrollIncomeDocument[]=[];
+  if(await this.client.readPayrollWriteLockMetadata())throw Error('Payrollの保存処理中です。完了後に再取得してください。');
+  const paths=ix.generation?['versions',ix.generation,'statements']:['statements'];
+  const groups:AnnualProjection[][]=[];
   const versions:Array<{name:string;id:string;etag:string}>=[];
-  // Index is authoritative. Never silently skip missing years.
-  const years=[...new Set(ix.incomeYears)].sort();
-  // Income files can be large. Limit independent reads/decryption to four,
-  // like Finance annual shards, and retain deterministic publication order.
+  const years=[...ix.years].sort();
+  // Bound memory and parallel requests; retain only projected income, not annual detail.
   for(let start=0;start<years.length;start+=4){
    const group=await Promise.all(years.slice(start,start+4).map(async y=>{
     const encrypted=await this.client.readPayrollPublishedFile(paths,`${y}.enc`,30_000_000);
-    if(!encrypted)throw Error(`Payrollの${y}年の収入ファイルが見つかりません。`);
-    const env=envelope(encrypted.text,'income');
-    if(env.salt!==this.salt||env.iterations!==310000)throw Error(`Payrollの${y}年の収入ファイルの鍵情報が一致しません。`);
-    const doc=adaptPayrollSource(await decoded<SourceIncome>(env,this.key,incomeAAD));
-    if(doc.year!==Number(y))throw Error('Payrollの収入ファイルの年度が一致しません。');
-    return {doc,version:{name:`${y}.enc`,id:encrypted.id,etag:encrypted.etag}};
+    if(!encrypted)throw Error(`Payrollの${y}年度の明細ファイルが見つかりません。`);
+    const env=envelope(encrypted.text,'year');
+    if(env.salt!==this.salt||env.iterations!==310000)throw Error('Payrollの年度明細の鍵情報が一致しません。');
+    const projected=projectPayrollAnnual(await decoded<unknown>(env,this.key,annualAAD),y);
+    return {projected,version:{name:`${y}.enc`,id:encrypted.id,etag:encrypted.etag}};
    }));
-   for(const {doc,version} of group){docs.push(doc);versions.push(version);}
+   for(const {projected,version} of group){groups.push(projected);versions.push(version);}
   }
-  // Existing years may change without changing the index. Recheck each file
-  // and the root index last; this detects observed changes, not an atomic snapshot.
   const unchanged=(before:{id:string;etag:string},after:{id:string;etag:string}|null)=>
     !!before.id&&!!before.etag&&!!after&&before.id===after.id&&before.etag===after.etag;
   for(let start=0;start<versions.length;start+=4){
    const checks=await Promise.all(versions.slice(start,start+4).map(async before=>
     unchanged(before,await this.client.readPayrollPublishedMetadata(paths,before.name))));
-   if(checks.some(valid=>!valid))throw Error('Payrollの収入ファイルが同期中に更新されました。再同期してください。');
+   if(checks.some(valid=>!valid))throw Error('Payrollの年度明細が取得中に更新されました。再取得してください。');
   }
   if(!unchanged(file,await this.client.readPayrollPublishedMetadata([],'index.enc')))
-   throw Error('Payrollの索引が同期中に更新されました。再同期してください。');
-  return combinePayrollIncome(docs);
+   throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
+  if(await this.client.readPayrollWriteLockMetadata())throw Error('Payrollの保存処理中です。完了後に再取得してください。');
+  return combineAnnualProjections(groups);
  }
 }

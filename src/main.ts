@@ -1,5 +1,5 @@
 import {formatSettingsConflictValue,settingsConflictLabels} from './cloud/assets.js';
-import {legacyCardCostForRule,legacyRuleFixedCost,ruleFixedCharge,prepareCardFixedRule,editRuleFixedDraft,ruleFixedState} from './fixed-costs/rule-fixed-costs.js';
+import {ruleFixedCharge,prepareCardFixedRule,editRuleFixedDraft,ruleFixedState} from './fixed-costs/rule-fixed-costs.js';
 import type {FixedCostEntry} from './fixed-costs/contracts.js';
 import type {SubscriptionCandidate} from './subscriptions/detect.js';
 import {bindModalDismiss,requestConfirmation,confirmationPending,cancelAllConfirmations} from './ui/modal.js';
@@ -67,6 +67,7 @@ const importStaged = new WeakSet<ParsedStatement>();
 const savedFingerprints = new WeakMap<ParsedStatement, string>();
 const pendingSources = new WeakMap<ParsedStatement, LocalSource>();
 const originalSaved = new WeakSet<ParsedStatement>();
+// A replacement or unresolved recovery may require saving even if the fields match.
 const dirty = new WeakSet<ParsedStatement>();
 let liveVault: LiveVault | null = null;
 let liveVaultRememberContext:BrowserKeyContext|null=null;
@@ -196,7 +197,7 @@ function cardDisplayName(cardId:string|null):string|undefined {
   return (cardId&&liveVault?.unlocked?liveVault.cardPreferenceName(cardId):undefined)??getCard(cardId)?.name;
 }
 function refreshCardOptionLabels():void {
-  for(const id of ['rule-card','recent-merchants-card','assets-nisa-card']){
+  for(const id of ['rule-card','rule-fixed-card','recent-merchants-card','assets-nisa-card']){
     const select=document.getElementById(id) as HTMLSelectElement|null;
     if(!select)continue;
     for(const option of select.options)if(getCard(option.value))option.textContent=cardDisplayName(option.value)!;
@@ -226,21 +227,20 @@ const rowBody = $('transaction-rows');
 
 function active(): ParsedStatement | undefined { return statements[activeIndex]; }
 function statementWorkingFingerprint(s:ParsedStatement):string {
-  // Issuer fingerprint remains raw for duplicate detection; overrides must be
-  // part of the edit fingerprint to avoid losing changes during async uploads.
-  return JSON.stringify([statementSignature(s),s.rows.map(r=>[r.id,r.merchantOverride??null])]);
+  // Duplicate detection is intentionally normalized; editing must compare the
+  // exact saved fields (including card, source and row order/case).
+  return JSON.stringify([s.provider,s.cardId,s.sourceKind,s.sourceName,s.billingMonth,s.paymentDate,s.statedTotal,s.confirmation,s.zeroUsage===true,
+    s.rows.map(r=>[r.id,r.usedOn,r.merchant,r.merchantOverride??null,r.amount,r.description??'',r.sourceLine??null]),s.warnings]);
 }
 function hasUnsavedChanges(s: ParsedStatement): boolean {
   return !savedIds.has(s) || dirty.has(s) || savedFingerprints.get(s) !== statementWorkingFingerprint(s);
 }
-function markDirty(s: ParsedStatement): void {
+function markDirty(_s: ParsedStatement): void {
   // Editing only changes the in-memory draft. OneDrive writes require Save.
-  dirty.add(s);
   render();
 }
 /** Do not replace the editor DOM on input blur: the following click must reach its button. */
 function markManagerInlineDirty(s: ParsedStatement): void {
-  dirty.add(s);
   if ($('manage-view').classList.contains('hidden') || active() !== s) return;
   updateManagerEditState(s);
 }
@@ -1545,7 +1545,8 @@ function showView(view: FinanceView): void {
   setMobileMenuOpen(false);
   if (view !== 'manage') manageReturnToSummary = false;
   if(view!=='manage'){activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();}
-  if(view!=='import')closeImportAddDialog();
+  // The inline uploader is a draft too; navigating must not clear it.
+  if(view!=='import'&&$<HTMLDialogElement>('import-add-dialog').open)closeImportAddDialog();
   if(view!=='import'&&view!=='manage')closeManualZeroDialog();
   $('manage-back-summary').classList.toggle('hidden', view !== 'manage' || !manageReturnToSummary);
   $('manage-back-analysis').classList.toggle('hidden', view !== 'manage' || !activeAnalysisDrilldown || fromHome || manageReturnToSummary);
@@ -1842,6 +1843,11 @@ function fillRuleCategoryOptions():void {
     select.add(new Option(listCategories(ruleRecoveryBase.document).find(category=>category.id===selected)?.name??'更新前のカテゴリー',selected));
   }
   select.value=[...select.options].some(option=>option.value===selected)?selected:'';
+  // A category removed by a saved category operation is not a user edit of the rule.
+  if(selected!==select.value&&ruleEditorBaseline!==null){
+    const baseline=JSON.parse(ruleEditorBaseline) as {category:string};
+    if(baseline.category===selected){baseline.category=select.value;ruleEditorBaseline=JSON.stringify(baseline);}
+  }
   updateRuleCategoryVisual();
 }
 function syncRuleModeRadios():void {
@@ -1878,7 +1884,16 @@ function addRulePatternAlternative():void {
 let ruleEditorBaseline:string|null=null;
 let fixedRuleDraft:RuleFixedCost|undefined;
 let fixedDraftKey:string|undefined;
+let fixedRouteSignature='';
+let fixedRouteCard='';
+let fixedRouteMatches:{cardId:string;merchant:string}[]=[];
+let splitRuleId:string|null=null;
 let pickedMerchant:{item:RecentMerchant;scope:string}|null=null;
+let lastRulePatternInput:HTMLInputElement|null=null;
+let historyPatternTarget:HTMLInputElement|null=null;
+function isRulePatternInput(input:unknown):input is HTMLInputElement {
+  return input instanceof HTMLInputElement&&(input===$('rule-pattern')||rulePatternInputs().includes(input));
+}
 const ruleToday=()=>{const d=new Date();return `${localMonth()}-${String(d.getDate()).padStart(2,'0')}`;};
 function ruleSource():MonthlySource|null {return analysisSourceProvider?.()??null;}
 function applyFixedRuleFields(fixed:RuleFixedCost|undefined,key?:string):void {
@@ -1891,7 +1906,9 @@ function applyFixedRuleFields(fixed:RuleFixedCost|undefined,key?:string):void {
 }
 function fixedRuleForDraft(rule:MerchantRule):RuleFixedCost|undefined {
   const on=$<HTMLInputElement>('rule-fixed-cost').checked;
-  if(!on&&!fixedRuleDraft)return undefined;
+  // Only a saved fixed-cost contract must retain its ended history.
+  // Turning off an unsaved fixed-cost candidate cancels that draft.
+  if(!on&&(!fixedRuleDraft||!rules().some(r=>r.id===editingRuleId&&r.fixedCost)))return undefined;
   const state=on?$<HTMLSelectElement>('rule-fixed-state').value as 'active'|'paused':'ended';
   const frequency=$<HTMLSelectElement>('rule-fixed-frequency').value as RuleFixedCost['frequency'];
   return editRuleFixedDraft(rule,fixedRuleDraft,fixedDraftKey,state,frequency,ruleToday(),ruleSource());
@@ -1899,16 +1916,17 @@ function fixedRuleForDraft(rule:MerchantRule):RuleFixedCost|undefined {
 function updateFixedRulePreview():void {
   const on=$<HTMLInputElement>('rule-fixed-cost').checked;
   $('rule-fixed-fields').hidden=!on;
+  syncFixedRoute(on?baseRule():null);
   const history=$('rule-history-evidence'),scope=$<HTMLSelectElement>('rule-card').value;
-  const name=normalizeMerchant($<HTMLInputElement>('rule-pattern').value);
-  if(pickedMerchant&&name!==normalizeMerchant(pickedMerchant.item.merchant))pickedMerchant=null;
+  const name=normalizeMerchant(pickedMerchant?.item.merchant??'');
+  if(pickedMerchant&&![$<HTMLInputElement>('rule-pattern'),...rulePatternInputs()].some(input=>normalizeMerchant(input.value)===name))pickedMerchant=null;
   const picked=pickedMerchant;
   const item=picked?(scope===picked.scope?picked.item:recentMerchants(statements.filter(s=>savedIds.has(s)&&!importStaged.has(s)),{cardId:scope,merchant:name})[0]):undefined;
   history.hidden=!picked;
   history.textContent=!picked?'':!item?'履歴の利用実績：未取得':`履歴の直近利用：${formatYen(item.amount,0,'金額不明')}（${formatDate(item.lastDate,'利用日不明')}）`;
   if(!on)return;
   const rule=proposedRule(),source=ruleSource();
-  $('rule-fixed-evidence').textContent=!rule||!fixedRuleEligible(rule)?'固定費はカード1枚・完全一致の利用先1件で設定してください。':!source?'金額は確定明細から自動取得します。':(()=>{
+  $('rule-fixed-evidence').textContent=!rule||!fixedRuleEligible(rule)?(!$('rule-fixed-route').hidden?'固定費にする実際のカードと利用先名を指定してください。':'対象カードを1枚選び、一致方法を完全一致にして利用先を1件にしてください。'):!source?'金額は確定明細から自動取得します。':(()=>{
     const charge=ruleFixedCharge(source,rule,ruleToday());
     return charge?`${charge.previousRoute?'変更前の実績による見込み':'直近の利用実績'}：${yen(charge.amount)}（${formatDate(charge.usedOn)}）`:'明細未取得・照合不可。金額は確定明細から自動取得します。';
   })();
@@ -1919,12 +1937,29 @@ function ruleFormFingerprint():string {
   return JSON.stringify([...form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input,select,textarea')]
     .map((field,index)=>[field.id||field.name||String(index),field instanceof HTMLInputElement&&(field.type==='checkbox'||field.type==='radio')?field.checked:field.value]));
 }
-function ruleFormHasChanges():boolean {return ruleEditorBaseline!==null&&ruleFormFingerprint()!==ruleEditorBaseline;}
+/** Compare the inputs that can actually be saved, not mirrored controls, empty
+ * alternative rows, or inactive fixed-cost fields. Raw fingerprints remain for
+ * async confirmation/recovery guards. */
+function ruleDraftSnapshot():string {
+  const val=(id:string)=>$<HTMLInputElement|HTMLSelectElement>(id).value;
+  const checked=(id:string)=>$<HTMLInputElement>(id).checked;
+  const custom=document.querySelector<HTMLInputElement>('input[name="rule-display-choice"][value="custom"]')!.checked;
+  const fixed=checked('rule-fixed-cost');
+  const savedFixed=!!fixedRuleDraft&&rules().some(r=>r.id===editingRuleId&&r.fixedCost);
+  return JSON.stringify({patterns:[$<HTMLInputElement>('rule-pattern'),...rulePatternInputs()].map(f=>f.value.trim()).filter(Boolean),
+    mode:val('rule-mode'),card:val('rule-card'),category:val('rule-category'),custom,name:custom?val('rule-display-name').trim():'',
+    priority:val('rule-priority'),enabled:checked('rule-enabled'),fixed,
+    frequency:fixed||savedFixed?val('rule-fixed-frequency'):'',state:fixed?val('rule-fixed-state'):'',
+    route:fixed&&!$('rule-fixed-route').hidden?[val('rule-fixed-card'),val('rule-fixed-pattern').trim()]:null});
+}
+function ruleFormHasChanges():boolean {return ruleEditorBaseline!==null&&ruleDraftSnapshot()!==ruleEditorBaseline;}
 function resetRuleEditor():void {
   ruleRecoveryBase=undefined;
-  editingRuleId=null;pickedMerchant=null;
+  editingRuleId=null;pickedMerchant=null;lastRulePatternInput=null;historyPatternTarget=null;splitRuleId=null;fixedRouteSignature='';
   $('rules-editor-title').textContent='新しいルール';
   $<HTMLFormElement>('rules-form').reset();
+  syncRuleModeRadios();
+  updateRuleDisplayNameMode();
   renderRulePatternAlternatives([]);
   $<HTMLSelectElement>('rule-card').value='';
   $<HTMLSelectElement>('rule-category').value='';
@@ -1933,7 +1968,7 @@ function resetRuleEditor():void {
   $<HTMLInputElement>('rule-enabled').checked=true;
   $<HTMLButtonElement>('rule-save').textContent='保存';
   applyFixedRuleFields(undefined);
-  ruleEditorBaseline=ruleFormFingerprint();
+  ruleEditorBaseline=ruleDraftSnapshot();
 
 }
 async function allowRuleReplacement():Promise<boolean> {
@@ -1943,18 +1978,21 @@ async function allowRuleReplacement():Promise<boolean> {
   return epoch===lockSequence&&liveVault===vault&&vault.unlocked&&!rulesBusy&&editingRuleId===editor&&ruleFormFingerprint()===baseline;
 }
 async function editRuleWithGuard(rule:MerchantRule):Promise<void>{
+  if(editingRuleId===rule.id&&ruleFormHasChanges())return; // already editing: retain the draft
   if(!await allowRuleReplacement())return;
   if(JSON.stringify(rules().find(x=>x.id===rule.id))!==JSON.stringify(rule))return;
   populateRuleEditor(rule);
 }
 function populateRuleEditor(rule:MerchantRule,fixed?:RuleFixedCost,sourceKey?:string,isNew=false):void {
-  ruleRecoveryBase=undefined;editingRuleId=isNew?null:rule.id;pickedMerchant=null;
+  ruleRecoveryBase=undefined;editingRuleId=isNew?null:rule.id;pickedMerchant=null;lastRulePatternInput=null;historyPatternTarget=null;splitRuleId=null;fixedRouteSignature='';
   $('rules-editor-title').textContent=isNew?'新しいルール':'ルールの編集';
   $<HTMLInputElement>('rule-pattern').value=rule.pattern;
   renderRulePatternAlternatives(rule.patterns??[]);
   $<HTMLSelectElement>('rule-mode').value=rule.mode;
   syncRuleModeRadios();
   $<HTMLInputElement>('rule-display-name').value=rule.displayName;
+  document.querySelectorAll<HTMLInputElement>('input[name="rule-display-choice"]').forEach(r=>{r.checked=r.value===(rule.displayName?'custom':'original');});
+  updateRuleDisplayNameMode();
   $<HTMLSelectElement>('rule-card').value=rule.cardId??'';
   fillRuleCategoryOptions();
   $<HTMLSelectElement>('rule-category').value=rule.categoryId??'';
@@ -1962,31 +2000,88 @@ function populateRuleEditor(rule:MerchantRule,fixed?:RuleFixedCost,sourceKey?:st
   $<HTMLInputElement>('rule-priority').value=String(rule.priority);
   $<HTMLInputElement>('rule-enabled').checked=rule.enabled;
   $<HTMLButtonElement>('rule-save').textContent='保存';
-  const source=ruleSource(),legacy=source&&!rule.fixedCost&&fixedRuleEligible(rule)?legacyCardCostForRule(source,rule):undefined;
-  applyFixedRuleFields(fixed??rule.fixedCost??(legacy?legacyRuleFixedCost(legacy):undefined),sourceKey??(fixedRuleEligible(rule)?fixedRuleKey(rule):undefined));
-  ruleEditorBaseline=ruleFormFingerprint();
+  // Normal rule editing must not implicitly turn a legacy contract into a
+  // fixed-cost draft. The dedicated fixed-cost entry point supplies that draft.
+  applyFixedRuleFields(fixed??rule.fixedCost,sourceKey??(fixedRuleEligible(rule)?fixedRuleKey(rule):undefined));
+  ruleEditorBaseline=ruleDraftSnapshot();
 
   $<HTMLInputElement>('rule-pattern').focus();
   $('rules-form').scrollIntoView({behavior:'smooth',block:'nearest'});
 }
-function proposedRule():MerchantRule | null {
+function updateRuleDisplayNameMode():void {
+  const custom=document.querySelector<HTMLInputElement>('input[name="rule-display-choice"][value="custom"]')!.checked;
+  const input=$<HTMLInputElement>('rule-display-name');
+  input.hidden=input.disabled=!custom;input.required=custom;
+}
+function baseRule():MerchantRule | null {
   const patterns=[$<HTMLInputElement>('rule-pattern').value,...rulePatternInputs().map(input=>input.value)].map(p=>p.trim()).filter(Boolean); /* finance-v147 */
   const pattern=patterns[0]??'';
   if(patterns.length>20||patterns.some(p=>p.length>200)||
      new Set(patterns.map(normalizeMerchant)).size!==patterns.length)return null;
-  const displayName=$<HTMLInputElement>('rule-display-name').value;
+  const custom=document.querySelector<HTMLInputElement>('input[name="rule-display-choice"][value="custom"]')!.checked;
+  const displayName=custom?$<HTMLInputElement>('rule-display-name').value.trim():'';
   const priority=Number($<HTMLInputElement>('rule-priority').value);
-  if(!normalizeMerchant(pattern)||!displayName.trim()||!Number.isSafeInteger(priority)||priority<0||priority>1000)return null;
+  if(!normalizeMerchant(pattern)||(custom&&!displayName)||!Number.isSafeInteger(priority)||priority<0||priority>1000)return null;
   const rule:MerchantRule={id:editingRuleId??'preview-rule',pattern,...(patterns.length>1?{patterns:patterns.slice(1)}:{}),mode:$<HTMLSelectElement>('rule-mode').value as MatchMode,
     displayName,cardId:$<HTMLSelectElement>('rule-card').value||null,enabled:$<HTMLInputElement>('rule-enabled').checked,priority,
     categoryId:($<HTMLSelectElement>('rule-category').value||null) as CategoryId|null};
+  return rule;
+}
+/** A broad classification is not a payment route. Resolve one concrete card and merchant without narrowing the saved classification. */
+function syncFixedRoute(rule:MerchantRule|null):void {
+  const panel=$('rule-fixed-route'),card=$<HTMLSelectElement>('rule-fixed-card'),merchant=$<HTMLInputElement>('rule-fixed-pattern');
+  const show=!!rule&&$<HTMLInputElement>('rule-fixed-cost').checked&&!fixedRuleDraft&&!fixedRuleEligible(rule);
+  panel.hidden=!show;card.disabled=merchant.disabled=!show;
+  if(!show||!rule){fixedRouteSignature='';fixedRouteCard='';fixedRouteMatches=[];card.value='';merchant.value='';$('rule-fixed-pattern-options').replaceChildren();return;}
+  const signature=JSON.stringify([rule.cardId,rule.mode,rule.pattern,rule.patterns??[]]);
+  if(signature!==fixedRouteSignature){
+    fixedRouteSignature=signature;
+    const matches=new Map<string,{cardId:string;merchant:string}>();
+    for(const statement of statements){
+      if(!savedIds.has(statement)||importStaged.has(statement)||!statement.cardId||!getCard(statement.cardId))continue;
+      for(const row of statement.rows){
+        if(!matchingSortedRule(row.merchant,statement.cardId,[{...rule,enabled:true}]))continue;
+        const key=fixedRuleKey({cardId:statement.cardId,pattern:row.merchant});
+        matches.set(key,{cardId:statement.cardId,merchant:row.merchant});
+      }
+    }
+    fixedRouteMatches=[...matches.values()];
+    const cards=[...new Set(fixedRouteMatches.map(x=>x.cardId))];
+    card.value=rule.cardId??(cards.length===1?cards[0]!:'');
+    for(const option of card.options)option.disabled=!!rule.cardId&&option.value!==rule.cardId;
+    card.disabled=!!rule.cardId;
+    fixedRouteCard='initial';merchant.value='';
+  }
+  card.disabled=!!rule.cardId;
+  if(fixedRouteCard!==card.value){
+    const options=$('rule-fixed-pattern-options');options.replaceChildren();
+    const names=new Map(fixedRouteMatches.filter(x=>!card.value||x.cardId===card.value).map(x=>[normalizeMerchant(x.merchant),x.merchant]));
+    for(const name of names.values()){const opt=document.createElement('option');opt.value=name;options.append(opt);}
+    {
+      const exact=rule.mode==='exact'&&!rule.patterns?.length?rule.pattern:'';
+      merchant.value=names.size===1?[...names.values()][0]!:exact;
+    }
+    fixedRouteCard=card.value;
+  }
+}
+function proposedRule():MerchantRule|null {
+  let rule=baseRule();if(!rule)return null;
+  if(!$('rule-fixed-route').hidden){
+    const cardId=$<HTMLSelectElement>('rule-fixed-card').value,pattern=$<HTMLInputElement>('rule-fixed-pattern').value.trim();
+    if(!cardId||!pattern||!matchingSortedRule(pattern,cardId,[{...rule,enabled:true}]))return null;
+    const {patterns:_patterns,...base}=rule;rule={...base,cardId,pattern,mode:'exact'};
+  }
   const fixed=fixedRuleForDraft(rule);if(fixed)rule.fixedCost=fixed;return rule;
 }
 /** Candidate and legacy entry points open the same rule editor, never a second price form. */
 async function openCardFixedRule(target:{rule?:MerchantRule;candidate?:SubscriptionCandidate;legacy?:FixedCostEntry}={}):Promise<void>{
-  if(!await allowRuleReplacement())return;
   const source=ruleSource();if(!source)return;
-  if(target.rule){const current=source.rules.find(r=>r.id===target.rule!.id);if(!current)return;showView('rules');populateRuleEditor(current);return;}
+  if(target.rule?.id===editingRuleId&&ruleFormHasChanges()&&liveVault?.unlocked&&!rulesBusy&&!confirmationPending()){
+    showView('rules');return;
+  }
+  if(target.rule&&!source.rules.some(r=>r.id===target.rule!.id))return;
+  if(!await allowRuleReplacement())return;
+  if(target.rule){const current=ruleSource()?.rules.find(r=>r.id===target.rule!.id);if(!current)return;showView('rules');populateRuleEditor(current);return;}
   const {rule,fixed,key,isNew}=prepareCardFixedRule(source,ruleToday(),target);
   showView('rules');populateRuleEditor(rule,fixed,key,isNew);
 }
@@ -2004,8 +2099,9 @@ function renderRules():void {
     const item=div(`rules-item${rule.enabled?'':' rules-disabled'}`);
     const top=div('rules-item-top'),main=div('rules-item-main');
     const heading=div('rules-item-heading');
-    const name=div('rules-item-name',rule.displayName);
-    const source=div('rules-item-source',`${[rule.pattern,...(rule.patterns??[])].join(' / ')} · ${ruleModes[rule.mode]}`);
+    const patterns=[rule.pattern,...(rule.patterns??[])].join(' / ');
+    const name=div('rules-item-name',rule.displayName||patterns);
+    const source=div('rules-item-source',rule.displayName?`${patterns} · ${ruleModes[rule.mode]}`:ruleModes[rule.mode]);
     heading.append(name,source);main.append(heading);
     const card=rule.cardId?cardDisplayName(rule.cardId)??rule.cardId:'全カード';
     const metaLine=div('rules-item-meta-line');
@@ -2019,7 +2115,11 @@ function renderRules():void {
     const edit=document.createElement('button');edit.type='button';edit.textContent='編集';edit.disabled=rulesBusy;
     edit.addEventListener('click',()=>{void editRuleWithGuard(rule);});
     const toggle=document.createElement('button');toggle.type='button';toggle.disabled=rulesBusy;toggle.textContent=rule.enabled?'無効にする':'有効にする';
-    toggle.addEventListener('click',()=>{void saveRule({...rule,enabled:!rule.enabled});});
+    toggle.addEventListener('click',()=>{void (async()=>{
+      if(editingRuleId===rule.id&&ruleFormHasChanges()&&!await allowRuleReplacement())return;
+      if(JSON.stringify(rules().find(x=>x.id===rule.id))!==JSON.stringify(rule))return;
+      await saveRule({...rule,enabled:!rule.enabled});
+    })();});
     const remove=document.createElement('button');remove.type='button';remove.className='rules-remove danger-action';remove.textContent='削除';remove.disabled=rulesBusy;
     remove.addEventListener('click',()=>{void deleteRule(rule);});
     buttons.append(edit,toggle,remove);item.append(buttons);list.append(item);
@@ -2031,7 +2131,7 @@ function openCategoryDialog():void {
   categoryRecoveryBase=undefined;categoryBaseline=categories().map(item=>({...item}));
   categoryDraft=categoryBaseline.map(item=>({...item}));
   $<HTMLInputElement>('rules-category-name').value='';
-  $<HTMLSelectElement>('rules-category-color').value='blue';
+  $<HTMLInputElement>('rules-category-color').value='blue';
   renderCategoryDraft();
   $<HTMLDialogElement>('categories-dialog').showModal();
 }
@@ -2053,33 +2153,48 @@ function updateCategoryDraftStatus():void {
     $<HTMLButtonElement>('categories-dialog-save').disabled=true;
   }
 }
+function categoryColorPicker(value:PaletteId,label:string,disabled:boolean,onChange:(color:PaletteId)=>void):HTMLDivElement {
+  const picker=div('category-color-picker');picker.setAttribute('role','group');picker.setAttribute('aria-label',label);
+  const options=div('category-color-options');const buttons:HTMLButtonElement[]=[];
+  const paint=(id:PaletteId)=>buttons.forEach((button,index)=>button.setAttribute('aria-pressed',String(PALETTE[index]?.id===id)));
+  for(const color of PALETTE){
+    const button=document.createElement('button');button.type='button';button.disabled=disabled;
+    const dot=div('rules-category-dot');dot.setAttribute('aria-hidden','true');dot.style.setProperty('--category-color',color.hex);
+    button.append(dot,document.createTextNode(color.name));
+    button.addEventListener('click',()=>{onChange(color.id);paint(color.id);});
+    buttons.push(button);options.append(button);
+  }
+  picker.append(options);paint(value);return picker;
+}
 function renderCategoryDraft():void {
   const box=$('rules-category-list');box.replaceChildren();
   if(!categoryDraft)return;
   for(const item of categoryDraft){
     const row=div('rules-category-row');
-    const swatch=div('rules-category-dot');
-    const paint=()=>swatch.style.setProperty('--category-color',PALETTE.find(c=>c.id===item.color)?.hex??'#718096');
-    paint();
     const name=document.createElement('input');name.type='text';name.maxLength=60;name.value=item.name;
     name.setAttribute('aria-label',`${item.name}の名前`);
     name.addEventListener('input',()=>{item.name=name.value;updateCategoryDraftStatus();});
+    const colorField=div('category-list-color');
+    const dot=div('rules-category-dot');dot.setAttribute('aria-hidden','true');
     const select=document.createElement('select');select.setAttribute('aria-label',`${item.name}の色`);
     for(const color of PALETTE)select.add(new Option(color.name,color.id));
-    select.value=item.color;
-    select.addEventListener('change',()=>{item.color=select.value as PaletteId;paint();updateCategoryDraftStatus();});
+    select.value=item.color;select.disabled=categorySaving;
+    const paint=()=>dot.style.setProperty('--category-color',PALETTE.find(color=>color.id===item.color)?.hex??'#718096');
+    paint();select.addEventListener('change',()=>{item.color=select.value as PaletteId;paint();updateCategoryDraftStatus();});
+    colorField.append(dot,select);
     const remove=document.createElement('button');remove.type='button';remove.className='category-delete danger-action';remove.textContent='削除';
     remove.setAttribute('aria-label',`${item.name}を削除予定にする`);
     remove.addEventListener('click',()=>{categoryDraft=categoryDraft!.filter(c=>c.id!==item.id);renderCategoryDraft();});
-    name.disabled=select.disabled=remove.disabled=categorySaving;
-    row.append(swatch,name,select,remove);box.append(row);
+    name.disabled=remove.disabled=categorySaving;
+    row.append(name,colorField,remove);box.append(row);
   }
   if(!categoryDraft.length)box.append(div('empty-list','カテゴリーはありません。下から追加してください。'));
   $<HTMLButtonElement>('rules-category-add').disabled=categorySaving;
   $<HTMLButtonElement>('categories-dialog-cancel').disabled=categorySaving;
   $<HTMLButtonElement>('categories-dialog-close').disabled=categorySaving;
   $<HTMLInputElement>('rules-category-name').disabled=categorySaving;
-  $<HTMLSelectElement>('rules-category-color').disabled=categorySaving;
+  const newColor=$<HTMLInputElement>('rules-category-color');
+  $('rules-category-color-picker').replaceChildren(categoryColorPicker(newColor.value as PaletteId,'新しいカテゴリーの色',categorySaving,color=>{newColor.value=color;newColor.dispatchEvent(new Event('change',{bubbles:true}));}));
   updateCategoryDraftStatus();
 }
 function addDraftCategory():void {
@@ -2087,7 +2202,7 @@ function addDraftCategory():void {
   const input=$<HTMLInputElement>('rules-category-name');
   const name=input.value.trim();
   if(!name){input.focus();$('rules-category-status').textContent='追加するカテゴリー名を入力してください。';return;}
-  categoryDraft.push({id:`cat-${crypto.randomUUID()}`,name,color:$<HTMLSelectElement>('rules-category-color').value as PaletteId});
+  categoryDraft.push({id:`cat-${crypto.randomUUID()}`,name,color:$<HTMLInputElement>('rules-category-color').value as PaletteId});
   input.value='';
   renderCategoryDraft();
   input.focus();
@@ -2096,7 +2211,7 @@ async function closeCategoryDialog():Promise<void> {
   const dialog=$<HTMLDialogElement>('categories-dialog');
   if(categorySaving||confirmationPending()||!dialog.open)return;
   const vault=liveVault,epoch=lockSequence,draft=categoryDraft;
-  const snapshot=()=>JSON.stringify([categoryDraft,categoryBaseline,$<HTMLInputElement>('rules-category-name').value,$<HTMLSelectElement>('rules-category-color').value]);
+  const snapshot=()=>JSON.stringify([categoryDraft,categoryBaseline,$<HTMLInputElement>('rules-category-name').value,$<HTMLInputElement>('rules-category-color').value]);
   const baseline=snapshot();
   if(categoryDraft){
     let changed=true;
@@ -2122,12 +2237,13 @@ async function saveCategoryDialog():Promise<void> {
   renderCategoryDraft();
   $('rules-category-status').textContent='';
   showActivity('カテゴリーを保存中…','working');
+  let saved=false;
   try {
     await vault.applyCategoryBatch(changes,categoryRecoveryBase);
     categoryDraft=null;categoryBaseline=[];categoryRecoveryBase=undefined;
     $<HTMLDialogElement>('categories-dialog').close();
     operationResult('カテゴリーをまとめてOneDriveに保存しました。');
-    render();
+    saved=true;
   }catch(error){
     const status=$('rules-category-status');
     const unknown=error instanceof CloudWriteUncertainError;
@@ -2147,7 +2263,8 @@ async function saveCategoryDialog():Promise<void> {
       renderCategoryDraft();
       if(failure){status.textContent=failure;status.classList.add('bad');}
     }
-    renderRules();
+    // On success render once, after the busy state has been released.
+    if(saved)render();else renderRules();
   }
 }
 /** Picker is read-only: it fills the predicate and selected card scope without saving. */
@@ -2165,14 +2282,30 @@ function renderRecentMerchants():void {
     const detail=document.createElement('small');
     detail.textContent=`${formatDate(item.lastDate,'利用日不明')}${item.count>1?` 他${item.count-1}件`:''}`;
     button.append(name,detail);
-    button.addEventListener('click',()=>{
-      $<HTMLInputElement>('rule-pattern').value=item.merchant;
-      const scope=card||(item.partiallyRegistered&&item.cardId!=='unknown'?item.cardId:'');
-      $<HTMLSelectElement>('rule-card').value=scope;
-      const selected=scope!==card?recentMerchants(statements.filter(s=>savedIds.has(s)&&!importStaged.has(s)),{cardId:scope,merchant:normalizeMerchant(item.merchant)})[0]??item:item;
-      pickedMerchant={item:selected,scope};updateFixedRulePreview();
+    button.addEventListener('click',async()=>{
+      if(!liveVault?.unlocked||rulesBusy||!$<HTMLDialogElement>('recent-merchants-dialog').open||!isRulePatternInput(historyPatternTarget))return;
+      let target=historyPatternTarget;
+      const primary=$<HTMLInputElement>('rule-pattern');
+      // Preserve the existing new-route behavior for a saved fixed-cost contract.
+      // Selecting an alternative must never replace the rule or its other predicates.
+      if(target===primary&&editingRuleId!==null&&rules().some(rule=>rule.id===editingRuleId&&rule.fixedCost&&normalizeMerchant(rule.pattern)!==normalizeMerchant(item.merchant))){
+        if(!await allowRuleReplacement()||!$<HTMLDialogElement>('recent-merchants-dialog').open||historyPatternTarget!==target)return;
+        resetRuleEditor();target=primary;
+      }
+      const select=$<HTMLSelectElement>('rule-card');
+      // Only an initial, single-predicate new rule adopts the history card scope.
+      // An existing or multi-predicate rule has a shared scope of its own.
+      if(target===primary&&editingRuleId===null&&!rulePatternInputs().length){
+        select.value=card||(item.partiallyRegistered&&item.cardId!=='unknown'?item.cardId:'');
+      }
+      target.value=item.merchant;
+      const scope=select.value;
+      const selected=recentMerchants(statements.filter(s=>savedIds.has(s)&&!importStaged.has(s)),{cardId:scope,merchant:normalizeMerchant(item.merchant)})[0];
+      pickedMerchant={item,scope:card};
+      if(selected)pickedMerchant={item:selected,scope};
+      updateFixedRulePreview();
       $<HTMLDialogElement>('recent-merchants-dialog').close();
-      $<HTMLInputElement>('rule-pattern').focus();
+      target.focus();
     });
     list.append(button);
   }
@@ -2180,6 +2313,7 @@ function renderRecentMerchants():void {
 }
 function openRecentMerchants():void {
   if(!liveVault?.unlocked||rulesBusy||confirmationPending())return;
+  historyPatternTarget=isRulePatternInput(document.activeElement)?document.activeElement:isRulePatternInput(lastRulePatternInput)?lastRulePatternInput:$<HTMLInputElement>('rule-pattern');
   const picker=$<HTMLSelectElement>('recent-merchants-card');
   picker.value=$<HTMLSelectElement>('rule-card').value;
   $<HTMLInputElement>('recent-merchants-search').value='';
@@ -2189,13 +2323,13 @@ function openRecentMerchants():void {
 }
 async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<void> {
   if(rulesBusy||!liveVault?.unlocked)return;
-  const vault=liveVault,valid=confirmationContext(),submitted=ruleFormFingerprint(),editor=editingRuleId;
+  const vault=liveVault,valid=confirmationContext(),submitted=ruleFormFingerprint(),submittedDraft=ruleDraftSnapshot(),editor=editingRuleId;
   rulesBusy=true;$<HTMLButtonElement>('rule-save').disabled=true;
   $('rules-sync-status').className='rules-sync-status';$('rules-sync-status').textContent='';
   showActivity('利用先ルールを保存中…','working');
   try {
     await vault.upsertMerchantRule(rule,submittedFromEditor?ruleRecoveryBase:undefined);
-    if(editingRuleId===rule.id)resetRuleEditor();
+    if(editingRuleId===rule.id||(submittedFromEditor&&editingRuleId===editor&&rule.id===splitRuleId))resetRuleEditor();
     $('rules-sync-status').textContent='';
     operationResult('利用先ルールをOneDriveに保存しました。');
     render();
@@ -2203,12 +2337,12 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
     const unknown=error instanceof CloudWriteUncertainError;
     const draftValid=()=>valid()&&editingRuleId===editor&&ruleFormFingerprint()===submitted;
     let removeRecovery=()=>{};
-    if(unknown&&submittedFromEditor&&editor===rule.id&&vault.registerSettingsDraftRecovery(error,'rules','利用先ルール',draftValid,()=>{
+    if(unknown&&submittedFromEditor&&(editor===rule.id||rule.id===splitRuleId)&&vault.registerSettingsDraftRecovery(error,'rules','利用先ルール',draftValid,()=>{
       resetRuleEditor();
     },(_outcome,confirmedBase)=>{removeRecovery();if(confirmedBase&&valid()&&editingRuleId===editor){
         ruleRecoveryBase=confirmedBase as RuleEditBase;
         const acknowledged=ruleRecoveryBase.document.rules.find(x=>x.id===editor);
-        if(acknowledged){fixedRuleDraft=acknowledged.fixedCost;fixedDraftKey=acknowledged.fixedCost?fixedRuleKey(acknowledged):undefined;ruleEditorBaseline=submitted;}
+        if(acknowledged){fixedRuleDraft=acknowledged.fixedCost;fixedDraftKey=acknowledged.fixedCost?fixedRuleKey(acknowledged):undefined;ruleEditorBaseline=submittedDraft;}
       }}))removeRecovery=offerSettingsDraftRecovery($('rules-sync-status'));
     operationResult(`利用先ルールの${unknown?'保存結果未確認':'保存失敗'}：${error instanceof Error?error.message:'不明なエラー'}。${unknown?'最新データを取得して確認してください。':'編集内容を保持しています。'}`,unknown?'warn':'bad');
   } finally{rulesBusy=false;$<HTMLButtonElement>('rule-save').disabled=false;renderRules();}
@@ -2220,7 +2354,7 @@ async function deleteRule(rule:MerchantRule):Promise<void> {
   if(!unchanged())return;
   const editor=editingRuleId,form=ruleFormFingerprint();
   if(!await requestConfirmation({owner:ordinaryConfirmationOwner,title:'利用先ルールを削除しますか？',
-    message:`「${rule.pattern} → ${rule.displayName}」を削除します。\n元のカード明細は変更されません。${rule.fixedCost?'\n固定費管理からも削除されます。':''}${editor===rule.id&&ruleFormHasChanges()?'\n編集中の入力も破棄されます。':''}`,acceptLabel:'削除する',destructive:true}))return;
+    message:`「${rule.pattern}${rule.displayName?` → ${rule.displayName}`:''}」を削除します。\n元のカード明細は変更されません。${rule.fixedCost?'\n固定費管理からも削除されます。':''}${editor===rule.id&&ruleFormHasChanges()?'\n編集中の入力も破棄されます。':''}`,acceptLabel:'削除する',destructive:true}))return;
   if(epoch!==lockSequence||liveVault!==vault||!vault.unlocked||rulesBusy)return;
   if(!unchanged()||editingRuleId!==editor||ruleFormFingerprint()!==form){toast('ルールまたは入力が更新されました。再確認してください。');return;}
   rulesBusy=true;
@@ -2338,7 +2472,7 @@ async function confirmManagedStatement():Promise<void> {
   if(!valid()||active()!==s||savedIds.get(s)!==id||JSON.stringify(s)!==baseline||
     !canConfirmManagedStatement(s)||batchBusy||filesBusy||revisionBusy||cloudRefreshing||
     JSON.stringify(vault.readonlyRecords().find(item=>item.id===id))!==original)return;
-  s.confirmation='confirmed';dirty.add(s);
+  s.confirmation='confirmed';
   await saveEditedStatement(s,true);
 }
 
@@ -2855,6 +2989,57 @@ function initTheme(): void {
   });
 }
 
+function bindMerchantRuleControls():void {
+  for(const card of CARDS){
+    const opt=document.createElement('option');opt.value=card.id;opt.textContent=card.name;
+    $<HTMLSelectElement>('rule-card').append(opt);
+    $<HTMLSelectElement>('rule-fixed-card').append(opt.cloneNode(true));
+    const recentOption=document.createElement('option');recentOption.value=card.id;recentOption.textContent=card.name;
+    $<HTMLSelectElement>('recent-merchants-card').append(recentOption);
+  }
+  $('rules-category-add').addEventListener('click',addDraftCategory);
+  $('rules-form').addEventListener('focusin',event=>{if(isRulePatternInput(event.target))lastRulePatternInput=event.target;});
+  $('rules-pick-merchant').addEventListener('click',openRecentMerchants);
+  $('rules-category-jump').addEventListener('click',openCategoryDialog);
+  $('categories-dialog-close').addEventListener('click',closeCategoryDialog);
+  $('categories-dialog-cancel').addEventListener('click',closeCategoryDialog);
+  $('categories-dialog-save').addEventListener('click',()=>{void saveCategoryDialog();});
+  bindModalDismiss($<HTMLDialogElement>('categories-dialog'),()=>{void closeCategoryDialog();});
+  $('recent-merchants-close').addEventListener('click',()=>$<HTMLDialogElement>('recent-merchants-dialog').close());
+  bindModalDismiss($<HTMLDialogElement>('recent-merchants-dialog'),()=>$<HTMLDialogElement>('recent-merchants-dialog').close());
+  $<HTMLSelectElement>('recent-merchants-card').addEventListener('change',renderRecentMerchants);
+  $<HTMLInputElement>('recent-merchants-search').addEventListener('input',renderRecentMerchants);
+  $<HTMLSelectElement>('rule-category').addEventListener('change',updateRuleCategoryVisual);
+  $('rule-reset').addEventListener('click',()=>{void (async()=>{if(await allowRuleReplacement())resetRuleEditor();})();});
+  document.querySelectorAll<HTMLInputElement>('input[name="rule-mode-choice"]').forEach(radio=>radio.addEventListener('change',()=>{
+    if(radio.checked){$<HTMLSelectElement>('rule-mode').value=radio.value;updateFixedRulePreview();}
+  }));
+  document.querySelectorAll<HTMLInputElement>('input[name="rule-display-choice"]').forEach(radio=>radio.addEventListener('change',updateRuleDisplayNameMode));
+  $('rule-pattern-add').addEventListener('click',()=>{addRulePatternAlternative();updateFixedRulePreview();});
+  $('rules-form').addEventListener('input',updateFixedRulePreview);
+  $('rules-form').addEventListener('change',updateFixedRulePreview);
+  $<HTMLFormElement>('rules-form').addEventListener('submit',event=>{
+    event.preventDefault();updateFixedRulePreview();const candidate=proposedRule();
+    if(!candidate){
+      if(!$('rule-fixed-route').hidden){toast('固定費にするカードと、ルールに一致する実際の利用先名を指定してください。');const card=$<HTMLSelectElement>('rule-fixed-card');if(!card.value)card.focus();else $('rule-fixed-pattern').focus();}
+      else toast('利用先ルールの入力内容を確認してください。');return;
+    }
+    if(candidate.fixedCost&&!fixedRuleEligible(candidate)){
+      toast($<HTMLInputElement>('rule-fixed-cost').checked?'対象カードを1枚選び、一致方法を完全一致にして利用先を1件にしてください。':'固定費の履歴を保持するため、分類用のルールは新規登録してください。');return;
+    }
+    // Keep an existing broad classification intact when adding its dedicated payment route.
+    const original=rules().find(r=>r.id===editingRuleId);
+    const split=!!candidate.fixedCost&&!!original&&!original.fixedCost&&(!$('rule-fixed-route').hidden||(!!fixedDraftKey&&fixedRuleKey(candidate)!==fixedDraftKey));
+    if(split||candidate.fixedCost&&!original){
+      const duplicate=rules().find(r=>r.id!==editingRuleId&&fixedRuleEligible(r)&&fixedRuleKey(r)===fixedRuleKey(candidate));
+      if(duplicate){toast('このカードと利用先の完全一致ルールは登録済みです。一覧の該当ルールから固定費を設定してください。');return;}
+    }
+    if(split){splitRuleId??=crypto.randomUUID();candidate.id=splitRuleId;}
+    else if(!editingRuleId){editingRuleId=crypto.randomUUID();candidate.id=editingRuleId;}
+    void saveRule(candidate,true);
+  });
+}
+
 function init(): void {
   purgeLegacyTabKey();
   // Register navigation before complex initializers. A failure later must not
@@ -3218,44 +3403,7 @@ function init(): void {
   syncManagerPeriod=bindMonthNavigator($('manage-period-controls'),{
     previous:$<HTMLButtonElement>('manage-prev-month'),picker:$<HTMLInputElement>('manage-period'),next:$<HTMLButtonElement>('manage-next-month'),current:$<HTMLButtonElement>('manage-current-month'),all:$<HTMLButtonElement>('manage-show-all')
   },()=>manageYear==='all'||manageMonth==='all'?'':`${manageYear}-${manageMonth}`,manageChangePeriod,managerPeriodOptions);
-  for(const card of CARDS){
-    const opt=document.createElement('option');opt.value=card.id;opt.textContent=card.name;
-    $<HTMLSelectElement>('rule-card').append(opt);
-    const recentOption=document.createElement('option');recentOption.value=card.id;recentOption.textContent=card.name;
-    $<HTMLSelectElement>('recent-merchants-card').append(recentOption);
-  }
-  for(const color of PALETTE)$<HTMLSelectElement>('rules-category-color').add(new Option(color.name,color.id));
-  $<HTMLSelectElement>('rules-category-color').value='blue';
-  $('rules-category-add').addEventListener('click',addDraftCategory);
-  $('rules-pick-merchant').addEventListener('click',openRecentMerchants);
-  $('rules-category-jump').addEventListener('click',openCategoryDialog);
-  $('categories-dialog-close').addEventListener('click',closeCategoryDialog);
-  $('categories-dialog-cancel').addEventListener('click',closeCategoryDialog);
-  $('categories-dialog-save').addEventListener('click',()=>{void saveCategoryDialog();});
-  bindModalDismiss($<HTMLDialogElement>('categories-dialog'),()=>{void closeCategoryDialog();});
-  $('recent-merchants-close').addEventListener('click',()=>$<HTMLDialogElement>('recent-merchants-dialog').close());
-  bindModalDismiss($<HTMLDialogElement>('recent-merchants-dialog'),()=>$<HTMLDialogElement>('recent-merchants-dialog').close());
-  $<HTMLSelectElement>('recent-merchants-card').addEventListener('change',renderRecentMerchants);
-  $<HTMLInputElement>('recent-merchants-search').addEventListener('input',renderRecentMerchants);
-  $<HTMLSelectElement>('rule-category').addEventListener('change',updateRuleCategoryVisual);
-  $('rule-reset').addEventListener('click',()=>{void (async()=>{if(await allowRuleReplacement())resetRuleEditor();})();});
-  document.querySelectorAll<HTMLInputElement>('input[name="rule-mode-choice"]').forEach(radio=>radio.addEventListener('change',()=>{
-    if(radio.checked)$<HTMLSelectElement>('rule-mode').value=radio.value;
-  }));
-  $('rule-pattern-add').addEventListener('click',()=>{addRulePatternAlternative();updateFixedRulePreview();});
-  $('rules-form').addEventListener('input',updateFixedRulePreview);
-  $('rules-form').addEventListener('change',updateFixedRulePreview);
-  $<HTMLFormElement>('rules-form').addEventListener('submit',event=>{
-    event.preventDefault();const candidate=proposedRule();
-    if(!candidate){toast('利用先ルールの入力内容を確認してください。');return;}
-    if(candidate.fixedCost&&!fixedRuleEligible(candidate)){toast('固定費にはカード1枚と完全一致の利用先1件を指定してください。');return;}
-    // When registering a candidate on a different card, keep the old classification rule.
-    const original=rules().find(r=>r.id===editingRuleId);
-    if(candidate.fixedCost&&original&&!original.fixedCost&&fixedDraftKey&&fixedRuleKey(candidate)!==fixedDraftKey)editingRuleId=null;
-    // Use a stable ID so a failed upload can be retried without duplicating it.
-    if(!editingRuleId){editingRuleId=crypto.randomUUID();candidate.id=editingRuleId;}
-    void saveRule(candidate,true);
-  });
+  bindMerchantRuleControls();
   $('rules-reload').addEventListener('click',()=>{
     if(!liveVault?.unlocked||rulesBusy)return;
     void (async()=>{
@@ -3479,7 +3627,7 @@ function init(): void {
       } finally { finishActivity('OneDriveの保管庫を開いています');submit.disabled = false;syncCloudGate(); }
     })();
   });
-  ruleEditorBaseline=ruleFormFingerprint();
+  ruleEditorBaseline=ruleDraftSnapshot();
   // Every fresh app load starts on Home, regardless of the prior tab route.
   showView('home');
   void refreshVaultControls();

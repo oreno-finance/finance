@@ -213,3 +213,25 @@ test('INT-02: dated former card route uses the existing writer fence and survive
  await b.refresh();assert.deepEqual(b.merchantRules()[0].fixedCost.previous,next.fixedCost.previous);
  const reopened=new LiveVault(fixedGraph(store));await reopened.unlock(secret);assert.deepEqual(reopened.merchantRules()[0].fixedCost.previous,next.fixedCost.previous);
 });
+
+
+test('original display mode retains every issuer spelling, classification, overrides and old aliases',async()=>{
+ const original=item('original-rule','SHOP','',{patterns:['STORE'],categoryId:'food'});
+ const legacy=item('legacy-rule','SHOP','旧表示名',{priority:1});
+ const base={...emptyRules(),rules:[original,legacy]};
+ assert.equal(validateRule(original).displayName,'');
+ assert.throws(()=>validateRule({...original,displayName:'  '}),/不正/);
+ assert.equal(displayMerchant('ＳＨＯＰ 1',null,base.rules),'ＳＨＯＰ 1');
+ assert.equal(displayMerchant('STORE 2',null,base.rules),'STORE 2');
+ assert.equal(matchingRule('STORE 2',null,base.rules).categoryId,'food');
+ assert.equal(displayMerchant('SHOP 1',null,base.rules,'個別表示'),'個別表示');
+ assert.equal(displayMerchant('SHOP 1',null,[legacy]),'旧表示名');
+ const salt=freshSalt(),key=await deriveCloudKey(secret,salt);
+ const read=await decryptRules(await encryptRules(base,key,salt),key,salt);
+ assert.deepEqual(read.rules,base.rules);
+ const local={...base,rules:[{...original,displayName:'新表示名'},legacy]};
+ const remote={...base,rules:[{...original,categoryId:'daily'},legacy]};
+ const merged=mergeRules(base,local,remote);
+ assert.equal(merged.rules.find(x=>x.id===original.id).displayName,'新表示名');
+ assert.equal(merged.rules.find(x=>x.id===original.id).categoryId,'daily');
+});

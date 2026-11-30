@@ -266,7 +266,7 @@ test('corrupted metadata and collection JSON fail safely without creating folder
   assert.ok(paths.every(x=>x.method==='GET'),'diagnosis must not mutate on failed fallback');
 });
 
-test('Payroll new generation income uses listed versions folder and never calls the reserved route',async()=>{
+test('Payroll new generation statements uses listed versions folder and never calls the reserved route',async()=>{
   const generation='11111111-2222-4333-8444-555555555555';
   const calls=[];
   const api=new OneDriveTestClient('token',async(url,init={})=>{
@@ -277,19 +277,21 @@ test('Payroll new generation income uses listed versions folder and never calls 
       return Response.json({value:[{id:'versions-id',name:'versions',folder:{}}]});
     if(url.endsWith(':/versions'))return Response.json({error:{code:'BadRequest'}},{status:400});
     if(url.endsWith(`/versions-id:/${generation}`))return Response.json({id:'gen-id',folder:{}});
-    if(url.endsWith('/gen-id:/income'))return Response.json({id:'income-id',folder:{}});
-    if(url.endsWith('/income-id:/2026.enc'))
-      return Response.json({id:'income-file',eTag:'etag-income','@microsoft.graph.downloadUrl':'https://example.test/payroll-income'});
-    if(url.endsWith('https://example.test/payroll-income'))return new Response('test-encrypted-file',{status:200});
+    if(url.endsWith('/gen-id:/statements'))return Response.json({id:'statements-id',folder:{}});
+    if(url.endsWith('/statements-id:/2026.enc'))
+      return Response.json({id:'statements-file',eTag:'etag-statements','@microsoft.graph.downloadUrl':'https://example.test/payroll-statements'});
+    if(url.endsWith('https://example.test/payroll-statements'))return new Response('test-encrypted-file',{status:200});
     throw Error('Unexpected graph request '+url);
   });
-  const file=await api.readPayrollPublishedFile(['versions',generation,'income'],'2026.enc',1024);
+  const file=await api.readPayrollPublishedFile(['versions',generation,'statements'],'2026.enc',1024);
   assert.equal(file?.text,'test-encrypted-file');
   const before=calls.length;
-  assert.deepEqual(await api.readPayrollPublishedMetadata(['versions',generation,'income'],'2026.enc'),{id:'income-file',etag:'etag-income'});
+  assert.deepEqual(await api.readPayrollPublishedMetadata(['versions',generation,'statements'],'2026.enc'),{id:'statements-file',etag:'etag-statements'});
   assert.equal(calls.length,before+1,'metadata check must not download ciphertext');
   assert.equal(calls.at(-1).cache,'no-store');
-  await assert.rejects(api.readPayrollPublishedMetadata(['statements'],'2026.enc'),/限定/);
+  await assert.rejects(api.readPayrollPublishedMetadata(['originals'],'2026.enc'),/限定/);
+  await assert.rejects(api.readPayrollPublishedMetadata(['versions','-'.repeat(36),'statements'],'2026.enc'),/限定/);
+  await assert.rejects(api.readPayrollPublishedMetadata(['year-end-assist'],'2026.enc'),/限定/);
   await assert.rejects(api.readPayrollPublishedMetadata(['income'],'index.enc'),/不正/);
   assert.ok(!calls.some(c=>c.url.endsWith(':/versions')));
   assert.ok(calls.some(c=>c.url.includes('/payroll-id/children?$select=id,name,folder&$top=200')));
@@ -380,9 +382,9 @@ test('cold versioned Finance and Payroll reads skip folder walks, retain fresh m
   await writer.writeAssetSettings('encrypted-assets',null);
   await writer.writeYearVault('2026','encrypted-year',null);
   // Construct fabricated published income through the fixture, not Finance's public API.
-  await writer.writeNamedFile(['payroll','versions',uuid,'income'],'2026.enc','encrypted-income',null,1024);
+  await writer.writeNamedFile(['payroll','versions',uuid,'statements'],'2026.enc','encrypted-income',null,1024);
   const reader=f.reader();await reader.readFinanceIndex();reader.setVaultDataSet(uuid);f.calls.length=0;
-  const [rules,assets,years,income]=await Promise.all([reader.readMerchantRules(true),reader.readAssetSettings(true),reader.listYearFiles(true,true),reader.readPayrollPublishedFile(['versions',uuid,'income'],'2026.enc',1024)]);
+  const [rules,assets,years,income]=await Promise.all([reader.readMerchantRules(true),reader.readAssetSettings(true),reader.listYearFiles(true,true),reader.readPayrollPublishedFile(['versions',uuid,'statements'],'2026.enc',1024)]);
   assert.equal(rules.text,'encrypted-rules');assert.equal(assets.text,'encrypted-assets');assert.equal(income.text,'encrypted-income');
   assert.equal((await reader.readListedYearVault(years[0])).text,'encrypted-year');
   const graph=f.calls.filter(c=>c.url.startsWith(root));assert.equal(graph.length,4,graph.map(c=>c.url).join('\n'));
@@ -390,7 +392,7 @@ test('cold versioned Finance and Payroll reads skip folder walks, retain fresh m
   assert.ok(graph.some(c=>c.url.includes('/statements:/children?')));
   // Closing checks are fresh requests; a remote change is visible without downloading a body.
   const changed=await writer.writeAssetSettings('new-assets',assets);f.calls.length=0;
-  const [r,a,y,p]=await Promise.all([reader.readFinanceMetadata('rules'),reader.readFinanceMetadata('assets'),reader.listYearFiles(true),reader.readPayrollPublishedMetadata(['versions',uuid,'income'],'2026.enc')]);
+  const [r,a,y,p]=await Promise.all([reader.readFinanceMetadata('rules'),reader.readFinanceMetadata('assets'),reader.listYearFiles(true),reader.readPayrollPublishedMetadata(['versions',uuid,'statements'],'2026.enc')]);
   assert.deepEqual(r,{id:rules.id,etag:rules.etag});assert.deepEqual(a,{id:assets.id,etag:changed.etag});assert.notEqual(a.etag,assets.etag);
   assert.deepEqual(y,[{year:'2026',id:years[0].id,etag:years[0].etag}]);assert.deepEqual(p,{id:income.id,etag:income.etag});
   assert.equal(f.calls.length,4);assert.ok(f.calls.every(c=>c.url.startsWith(root)&&c.init.cache==='no-store'));
@@ -413,4 +415,53 @@ test('relative read handles legacy layout, rejected paths, absent files and auth
   const denied=await read();f.reject(403);f.calls.length=0;
   await assert.rejects(denied.readAssetSettings(true),e=>e instanceof GraphError&&e.status===403);
   assert.equal(f.calls.length,1,'authorization errors must not trigger fallback');
+});
+
+
+test('existing rules save after a cold relative read skips redundant directory discovery and keeps If-Match',async()=>{
+ const f=relativeDrive(),writer=f.client.forVaultDataSet(uuid);
+ await f.client.writeFinanceIndex('encrypted-index',null);
+ await writer.writeMerchantRules('encrypted-rules',null);
+ const reader=f.reader();await reader.readFinanceIndex();reader.setVaultDataSet(uuid);
+ const ref=await reader.readMerchantRules(true);
+ f.calls.length=0;
+ const receipt=await reader.writeMerchantRules('changed-rules',ref);
+ assert.equal(receipt.id,ref.id);assert.notEqual(receipt.etag,ref.etag);
+ assert.equal(f.calls.length,2,'only conditional upload-session POST and ciphertext PUT');
+ assert.equal(f.calls[0].init.headers['If-Match'],ref.etag);
+ assert.equal(f.calls[0].url,root+`/me/drive/items/${ref.id}/createUploadSession`);
+ await assert.rejects(reader.writeMerchantRules('stale-rules',ref),error=>error instanceof GraphError&&error.status===412);
+ assert.equal((await reader.readMerchantRules(true)).text,'changed-rules');
+});
+
+test('confirmed encrypted write seeds the bounded cache, but every later read checks current ETag',async()=>{
+ const f=relativeDrive();await f.client.writeFinanceIndex('initial-index',null);
+ const first=await f.client.writeMerchantRules('initial-rules',null);
+ f.calls.length=0;assert.equal((await f.client.readMerchantRules(true)).text,'initial-rules');
+ assert.equal(f.calls.filter(c=>c.url.startsWith('https://download.test/')).length,0);
+ const next=await f.client.writeMerchantRules('changed-rules',first);
+ f.calls.length=0;assert.equal((await f.client.readMerchantRules(true)).text,'changed-rules');
+ assert.equal(f.calls.filter(c=>c.url.startsWith('https://download.test/')).length,0);
+ assert.ok(f.calls.some(c=>c.url.startsWith(root)&&c.init.cache==='no-store'));
+ const other=f.reader();await other.readFinanceIndex();await other.writeMerchantRules('remote-rules',next);
+ assert.equal((await f.client.readMerchantRules(true)).text,'remote-rules');
+ assert.ok(f.calls.some(c=>c.url.startsWith('https://download.test/')));
+});
+
+
+test('Phase 8: annual reads and writer lock metadata are read-only and path-limited',async()=>{
+ const calls=[];let busy=true;const gen='11111111-2222-4333-8444-555555555555';
+ const api=new OneDriveTestClient('token',async(url,init={})=>{
+  calls.push([url,init.method??'GET']);
+  if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'app'});
+  if(url.endsWith('/app:/payroll-write-lock-v1.bin'))return busy?Response.json({id:'lock',name:'payroll-write-lock-v1.bin',eTag:'lock-etag'}):Response.json({error:{code:'itemNotFound'}},{status:404});
+  if(url.endsWith(`/app:/payroll/versions/${gen}/statements/2026.enc`))return Response.json({id:'annual',name:'2026.enc',eTag:'annual-etag','@microsoft.graph.downloadUrl':'https://example.test/annual'});
+  if(url==='https://example.test/annual')return new Response('ciphertext');
+  throw Error('Unexpected request');
+ });
+ await api.appFolderId();assert.deepEqual(await api.readPayrollWriteLockMetadata(),{id:'lock',etag:'lock-etag'});busy=false;assert.equal(await api.readPayrollWriteLockMetadata(),null);
+ assert.equal((await api.readPayrollPublishedFile(['versions',gen,'statements'],'2026.enc',1000)).text,'ciphertext');
+ assert.equal((await api.readPayrollPublishedMetadata(['versions',gen,'statements'],'2026.enc')).id,'annual');
+ const before=calls.length;for(const parts of [['originals'],['versions',gen,'originals'],['year-end-assist'],['statements','extra'],['income'],['versions',gen,'income']])await assert.rejects(api.readPayrollPublishedMetadata(parts,'2026.enc'),/限定/);
+ assert.equal(calls.length,before);assert.ok(calls.every(([,method])=>method==='GET'));
 });

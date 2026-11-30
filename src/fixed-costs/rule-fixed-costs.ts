@@ -91,7 +91,7 @@ export function fixedCostCalculationAssets(source:MonthlySource,today:string):As
     const append=(key:string,startOn:string,endOn:string|null,frequency:CostFrequency,pauses:FixedCostEntry['pauses'],price:Charge)=>{
       if(endOn&&endOn<startOn)return;
       const cardId=key.slice(0,key.indexOf('|')),day=Number(price.usedOn.slice(8,10));
-      fixedCosts.push(withCardForecastPrice({id:f.legacyId??rule.id,name:rule.displayName,payment:'card',cardId,merchantKey:key,categoryId,
+      fixedCosts.push(withCardForecastPrice({id:f.legacyId??rule.id,name:rule.displayName||rule.pattern,payment:'card',cardId,merchantKey:key,categoryId,
         frequency,dayOfMonth:frequency==='weekly'?null:day,monthOfYear:frequency==='yearly'?Number(price.usedOn.slice(5,7)):null,
         weekday:frequency==='weekly'?new Date(price.usedOn+'T00:00:00Z').getUTCDay():null,startOn,endOn,amount:price.amount,
         priceKind:'fixed',pricing:registered?.pricing??[],pauses,note:'',updatedAt:'1970-01-01T00:00:00.000Z'},{effectiveOn:price.usedOn,amount:price.amount}));

@@ -57,7 +57,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.4.0</button></span><time id="app-updated-at" datetime="2026-11-30">ビルド 2026/11/30 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.5.0</button></span><time id="app-updated-at" datetime="2026-11-30">ビルド 2026/11/30 JST</time></div>
       </div>
       </div>
     </aside>
@@ -272,14 +272,26 @@
                     <select id="rule-card"><option value="">すべてのカード</option></select>
                   </label>
                 </div>
-                <label class="rules-field" for="rule-display-name">Financeで表示する名前
-                  <input id="rule-display-name" type="text" maxlength="120" required placeholder="Amazon">
-                </label>
+                <fieldset class="rules-field rule-mode-fieldset rule-display-fieldset">
+                  <legend>Financeで表示する名前</legend>
+                  <div class="rule-mode-options" role="radiogroup" aria-label="Financeで表示する名前">
+                    <label><input type="radio" name="rule-display-choice" value="original" checked><span>そのまま表示</span></label>
+                    <label><input type="radio" name="rule-display-choice" value="custom"><span>表示名を変更</span></label>
+                  </div>
+                  <input id="rule-display-name" type="text" maxlength="120" aria-label="変更後の表示名" placeholder="Amazon" hidden disabled>
+                </fieldset>
                 <div class="rules-category-picker"><div class="rules-pattern-header"><label for="rule-category">カテゴリー</label><button type="button" id="rules-category-jump" class="rules-pick-button">カテゴリーを管理</button></div><div class="rules-field rules-category-select"><span id="rule-category-dot" class="rules-category-dot" aria-hidden="true"></span><select id="rule-category"><option value="">分類しない</option></select></div></div>
                 <div class="rule-fixed-settings">
                   <p id="rule-history-evidence" class="rules-help rule-fixed-evidence" aria-live="polite" hidden></p>
                   <label class="rules-check"><input type="checkbox" id="rule-fixed-cost"> 固定費として管理する</label>
                   <div id="rule-fixed-fields" hidden>
+                    <div id="rule-fixed-route" hidden>
+                      <p class="rules-help">固定費として登録する実際の支払先を指定します。既存の分類ルールはそのまま残します。</p>
+                      <div class="rules-form-pair">
+                        <label class="rules-field" for="rule-fixed-card">支払カード<select id="rule-fixed-card"><option value="">カードを選ぶ</option></select></label>
+                        <label class="rules-field" for="rule-fixed-pattern">明細上の利用先名<input id="rule-fixed-pattern" type="text" maxlength="160" list="rule-fixed-pattern-options" autocomplete="off"><datalist id="rule-fixed-pattern-options"></datalist></label>
+                      </div>
+                    </div>
                     <div class="rules-form-pair">
                       <label class="rules-field">支払周期<select id="rule-fixed-frequency"><option value="monthly">毎月</option><option value="yearly">毎年</option><option value="weekly">毎週</option></select></label>
                       <label class="rules-field">契約状態<select id="rule-fixed-state"><option value="active">利用中</option><option value="paused">一時停止</option></select></label>
@@ -320,9 +332,11 @@
               <label for="rules-category-name">新しいカテゴリー
                 <input id="rules-category-name" type="text" maxlength="60" placeholder="ペット・教育・税金">
               </label>
-              <label for="rules-category-color">色
-                <select id="rules-category-color"></select>
-              </label>
+              <div class="rules-category-create-color">
+                <span>色</span>
+                <input id="rules-category-color" type="hidden" value="blue">
+                <div id="rules-category-color-picker"></div>
+              </div>
               <button type="button" id="rules-category-add" class="secondary-action">＋ 一覧に追加</button>
             </div>
             <div class="categories-dialog-list-label">カテゴリー一覧</div>

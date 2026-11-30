@@ -281,6 +281,21 @@ export class OneDriveTestClient {
     encryptedReadCache = new Map();
     encryptedReadJobs = new Map();
     encryptedReadEpoch = 0;
+    rememberEncrypted(key, value) {
+        this.encryptedReadCache.delete(key);
+        const limit = OneDriveTestClient.MAX_ENCRYPTED_CACHE_BYTES;
+        if (value.text.length * 2 > limit)
+            return;
+        this.encryptedReadCache.set(key, value);
+        let total = [...this.encryptedReadCache.values()].reduce((sum, file) => sum + file.text.length * 2, 0);
+        while (this.encryptedReadCache.size > 12 || total > limit) {
+            const oldest = this.encryptedReadCache.keys().next().value;
+            if (oldest === undefined)
+                break;
+            total -= this.encryptedReadCache.get(oldest).text.length * 2;
+            this.encryptedReadCache.delete(oldest);
+        }
+    }
     /** v2 data sets are isolated; only index.enc remains at the stable root. */
     setVaultDataSet(id) {
         if (id !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
@@ -1032,18 +1047,8 @@ export class OneDriveTestClient {
             const value = { text: downloaded.text, id: item.id, etag: downloaded.item.eTag ?? item.eTag };
             if (ownsRead()) {
                 this.encryptedReadCache.delete(key);
-                const limit = OneDriveTestClient.MAX_ENCRYPTED_CACHE_BYTES;
-                if (useCache && value.text.length * 2 <= limit) {
-                    this.encryptedReadCache.set(key, value);
-                    let total = [...this.encryptedReadCache.values()].reduce((sum, file) => sum + file.text.length * 2, 0);
-                    while (this.encryptedReadCache.size > 12 || total > limit) {
-                        const oldest = this.encryptedReadCache.keys().next().value;
-                        if (oldest === undefined)
-                            break;
-                        total -= this.encryptedReadCache.get(oldest).text.length * 2;
-                        this.encryptedReadCache.delete(oldest);
-                    }
-                }
+                if (useCache)
+                    this.rememberEncrypted(key, value);
             }
             return { ...value };
         })();
@@ -1060,17 +1065,24 @@ export class OneDriveTestClient {
         const bytes = new TextEncoder().encode(text);
         if (!bytes.byteLength || bytes.byteLength > maxBytes)
             throw new Error('暗号ファイルの容量が不正です。');
-        const parent = await this.folderPath(parts, true);
-        if (!parent)
-            throw new Error('クラウド保存フォルダを作れませんでした。');
-        const path = existing
-            ? `/me/drive/items/${encodeURIComponent(existing.id)}/createUploadSession`
-            : `/me/drive/items/${encodeURIComponent(parent)}:/${encodeURIComponent(name)}:/createUploadSession`;
+        // Replacements use the verified item ID and If-Match, not a parent path.
+        // Only a new file needs directory resolution/creation. In particular, a
+        // rule read via the relative fast path need not discover every ancestor.
+        let path;
+        if (existing)
+            path = `/me/drive/items/${encodeURIComponent(existing.id)}/createUploadSession`;
+        else {
+            const parent = await this.folderPath(parts, true);
+            if (!parent)
+                throw new Error('クラウド保存フォルダを作れませんでした。');
+            path = `/me/drive/items/${encodeURIComponent(parent)}:/${encodeURIComponent(name)}:/createUploadSession`;
+        }
         const lease = this.mutationLease;
         // Uncertainty belongs to this upload. A successful read-back must never
         // clear another concurrent original's unresolved write.
         let uncertain = false;
         const markUncertain = () => { uncertain = true; };
+        const epoch = this.encryptedReadEpoch;
         try {
             // Upload sessions retain the documented If-Match/409/412 flow for live data.
             // Direct PUT on Personal OneDrive lacks a documented final-boundary ETag guarantee.
@@ -1094,6 +1106,10 @@ export class OneDriveTestClient {
                 markUncertain();
                 throw new Error('OneDriveの更新結果を確認できませんでした。');
             }
+            // A confirmed receipt ties these exact bytes to the new ETag. Every
+            // later read still fetches current metadata before reusing the bytes.
+            if (epoch === this.encryptedReadEpoch && !parts.includes('originals') && name.endsWith('.enc'))
+                this.rememberEncrypted(key, { text, id: result.id, etag: result.eTag });
             return { id: result.id, etag: result.eTag };
         }
         catch (error) {
@@ -1292,20 +1308,27 @@ export class OneDriveTestClient {
             throw new Error('Payroll参照パスが不正です。');
         if (folder.length > 0 && name === 'index.enc')
             throw new Error('Payroll参照パスが不正です。');
-        if (folder.length > 0 && !(folder.length === 1 && folder[0] === 'income') &&
-            !(folder.length === 3 && folder[0] === 'versions' && folder[2] === 'income' && /^[0-9a-f-]{36}$/i.test(folder[1])))
-            throw new Error('Payroll参照先は収入公開ファイルに限定されています。');
+        if (folder.length > 0 && !(folder.length === 1 && folder[0] === 'statements') &&
+            !(folder.length === 3 && folder[0] === 'versions' && folder[2] === 'statements' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(folder[1])))
+            throw new Error('Payroll参照先は年度明細に限定されています。');
         return [PAYROLL_DIR, ...folder];
     }
-    /** Finance may READ Payroll's published income data, never mutate its namespace. */
+    /** Finance may read only Payroll's index and annual files. */
     async readPayrollPublishedFile(folder, name, maxBytes) {
         if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 30_000_000)
             throw new Error('Payroll参照パスが不正です。');
         return this.readNamedFile(this.payrollPublishedPath(folder, name), name, maxBytes, true, true, true);
     }
-    /** Revalidate identity/version without downloading encrypted income again. */
+    /** Revalidate identity/version without downloading encrypted annual records again. */
     async readPayrollPublishedMetadata(folder, name) {
         const item = await this.findNamedFile(this.payrollPublishedPath(folder, name), name, true, true);
+        return item ? { id: item.id, etag: item.eTag } : null;
+    }
+    /** Observe the existing AppFolder-root Payroll writer lock without downloading its contents. */
+    async readPayrollWriteLockMetadata() {
+        const item = await this.findNamedFile([], 'payroll-write-lock-v1.bin', true);
+        if (item?.folder)
+            throw new Error('Payrollの書き込み状態を確認できません。');
         return item ? { id: item.id, etag: item.eTag } : null;
     }
     /** Pre-create the namespace reserved for Payroll, without writing any payroll data. */

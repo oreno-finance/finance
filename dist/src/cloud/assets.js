@@ -955,6 +955,8 @@ export const settingsConflictLabels = {
 export function formatSettingsConflictValue(field, value, categoryName, cardName, recordName) {
     if (/passphrase|password|secret|token/i.test(field))
         return '（セキュリティ保護のため非表示）';
+    if (field === 'displayName' && value === '')
+        return '元の利用先名を表示';
     if (value === undefined || value === null || value === '')
         return '未設定';
     if (typeof value === 'boolean')

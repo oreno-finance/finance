@@ -1809,12 +1809,16 @@ export class LiveVault {
                             await this.withMutation(guard, async () => {
                                 if (assetBase) {
                                     try {
-                                        const latestRules = await this.readMerchantRules(key, this.salt, true);
+                                        const [ruleRead, assetRead] = await Promise.allSettled([this.readMerchantRules(key, this.salt, true), this.readAssets(key, this.salt, true)]);
                                         guard();
+                                        if (ruleRead.status === 'rejected')
+                                            throw ruleRead.reason;
+                                        const latestRules = ruleRead.value;
                                         if (!sameRef(latestRules.ref, remote))
                                             throw new GraphError(412, 'fixed-cost rules changed');
-                                        const latestAssets = await this.readAssets(key, this.salt, true);
-                                        guard();
+                                        if (assetRead.status === 'rejected')
+                                            throw assetRead.reason;
+                                        const latestAssets = assetRead.value;
                                         this.verifyFixedRuleChanges(assetBase, latestAssets.document, latestRules.document, merged, fixedChanges);
                                     }
                                     catch (error) {
@@ -2716,7 +2720,11 @@ export class LiveVault {
                     }
                 }
             }
-            if (affected.size > 1 || items.some(item => item.statement.sourceKind === 'pdf' && item.source)) {
+            const item = items.length === 1 ? items[0] : undefined;
+            const prior = item?.id ? this.shards.get(statementBucket(item.statement.billingMonth))?.document.records.find(r => r.id === item.id) : undefined;
+            const confirmationOnly = !!(item && prior && !item.source && !item.replace && prior.statement.confirmation !== 'confirmed' && item.statement.confirmation === 'confirmed' &&
+                this.index.years.includes(statementBucket(item.statement.billingMonth)) && sameContract({ ...prior.statement, confirmation: 'confirmed' }, item.statement));
+            if (confirmationOnly || affected.size > 1 || items.some(item => item.statement.sourceKind === 'pdf' && item.source)) {
                 let approved;
                 let checkApprovedLocal;
                 const run = () => this.withMutation(guard, async (lease, index) => {
@@ -2732,7 +2740,7 @@ export class LiveVault {
                     }
                     else if (review.size)
                         throw new BatchApprovalRequired(review);
-                    return this.saveBatchInternal(items, lease, onProgress, false, approved, index ? fresh : undefined);
+                    return this.saveBatchInternal(items, lease, onProgress, false, approved, index ? fresh : undefined, confirmationOnly);
                 });
                 try {
                     return await run();
@@ -2777,7 +2785,7 @@ export class LiveVault {
             if (items.some(other => other !== item && statementMonthsConflict(item.statement, other.statement)))
                 throw new CloudEditCancelledError('同じカード・支払月の明細が重複しています。');
     }
-    async saveBatchInternal(items, lease, onProgress, deferRefresh = false, approved, scope) {
+    async saveBatchInternal(items, lease, onProgress, deferRefresh = false, approved, scope, confirmationOnly = false) {
         const progress = (phase, done, total) => { try {
             onProgress?.(phase, done, total);
         }
@@ -2930,7 +2938,7 @@ export class LiveVault {
                 for (const [year, updated] of changes) {
                     guard();
                     progress("年度データ保存・原本検証", committedYears, changes.size + moves.size);
-                    const verifiedAssets = await this.commitYear(year, updated, new Set(ids), lease, replacementIds, uploadedOriginals, false, approved?.get(year), syncInCommit ? 'save' : false);
+                    const verifiedAssets = await this.commitYear(year, updated, new Set(ids), lease, replacementIds, uploadedOriginals, false, approved?.get(year), syncInCommit ? 'save' : false, confirmationOnly ? scope?.shards.get(year) : undefined);
                     if (verifiedAssets)
                         batchAssetHint = verifiedAssets;
                     committedYears++;
@@ -3249,7 +3257,7 @@ export class LiveVault {
             throw new Error('OneDrive索引の同時更新が続いています。再試行してください。');
         }, lease);
     }
-    async commitYear(year, changed, protectedIds = new Set(), lease, replacementIds = new Set(), uploadedOriginals = new Set(), strictBaseline = false, approved, syncInCommit = false) {
+    async commitYear(year, changed, protectedIds = new Set(), lease, replacementIds = new Set(), uploadedOriginals = new Set(), strictBaseline = false, approved, syncInCommit = false, lockedShard) {
         return measureFinancePhase('vault.year-commit', async () => {
             if (!this.key)
                 throw new Error('保管庫はロックされています。');
@@ -3267,14 +3275,18 @@ export class LiveVault {
             for (let attempt = 0; attempt < 5; attempt++) {
                 guard();
                 const currentRef = baselineRef;
-                const check = typeof this.client.readYearVaultForSave === 'function'
+                // A confirmation-only save has already obtained the complete fresh year
+                // snapshot under this very lease. Use it for the first conditional write.
+                // A 412 rejects the stale confirmation; the closing fence is unchanged.
+                const verified = attempt === 0 && lease && this.activeMutation === lease ? lockedShard : undefined;
+                const check = verified ? { kind: 'unchanged' } : typeof this.client.readYearVaultForSave === 'function'
                     ? await this.client.readYearVaultForSave(year, currentRef)
                     : { kind: 'remote', file: await this.client.readYearVault(year) };
                 guard();
-                const remote = check.kind === 'unchanged' ? currentRef : check.file;
+                const remote = verified ? verified.ref : check.kind === 'unchanged' ? currentRef : check.file;
                 if (strictBaseline && !sameRef(baselineRef, remote))
                     throw new CloudEditCancelledError('復旧対象の年度が変更されました。再確認してください。');
-                let latest = check.kind === 'unchanged' ? clone(base) : emptyDocument();
+                let latest = verified ? clone(verified.document) : check.kind === 'unchanged' ? clone(base) : emptyDocument();
                 if (check.kind === 'remote' && check.file) {
                     const env = parseEnvelope(check.file.text);
                     if (env.salt !== this.salt)
@@ -3439,8 +3451,11 @@ export class LiveVault {
                     }, lease);
                 }
                 catch (error) {
-                    if (isConflict(error))
+                    if (isConflict(error)) {
+                        if (lockedShard)
+                            throw new CloudEditCancelledError('確定する明細が更新されました。最新データを取得して確認してください。');
                         continue;
+                    }
                     throw error;
                 }
             }

@@ -69,9 +69,24 @@ test('editing a field preserves the edit row and its delete button through chang
   assert.ok(field.listeners.has('change'));
   field.value='200';
   field.listeners.get('change')();
-  assert.ok(dirty.has(s));
+  assert.equal(dirty.has(s),false,'ordinary edits are compared against the saved fingerprint, not a sticky event flag');
   assert.equal(redraws,0,'input change must not replace table rows');
   assert.equal(feedback,1,'visible save state updates immediately');
   parent.deleteButton.click();
   assert.equal(deleted,1,'next click still reaches its original button');
+});
+
+// An ordinary edit is dirty only while its actual persisted fields differ.
+test('statement draft compares exact saved fields and clears after reverting',()=>{
+  const source=block(compiled,'function statementWorkingFingerprint(', 'function markDirty(');
+  const s={provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:'2026-01',paymentDate:'2026-01-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:'2026-01-01',merchant:'SHOP',amount:100,description:'note'}]};
+  const savedIds=new WeakMap([[s,'saved']]),savedFingerprints=new WeakMap(),dirty=new WeakSet();
+  const context=vm.createContext({s,savedIds,savedFingerprints,dirty});
+  vm.runInContext(source+';savedFingerprints.set(s,statementWorkingFingerprint(s));',context);
+  const changed=()=>vm.runInContext('hasUnsavedChanges(s)',context);
+  assert.equal(changed(),false);
+  for(const [object,key,next] of [[s,'cardId','amazon'],[s.rows[0],'amount',101],[s.rows[0],'description','NOTE'],[s.rows[0],'merchantOverride','display']]){
+    const old=object[key];object[key]=next;assert.equal(changed(),true,key);if(old===undefined)delete object[key];else object[key]=old;assert.equal(changed(),false,key);
+  }
+  dirty.add(s);assert.equal(changed(),true,'explicit replacement/recovery still needs saving');
 });

@@ -32,12 +32,17 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
   const status=document.getElementById('settings-card-status')!;
   if(!form||!list||!save||!status)throw new Error('カード設定画面を表示できません。');
   let owner:LiveVault|null=null,busy=false,dirty=false,selectedCardId=CARDS[0]!.id;
-  let configurationBaseline='',epoch=0,recoveryBase:AssetEditBase|undefined;
+  let configurationBaseline='',draftBaseline='',epoch=0,recoveryBase:AssetEditBase|undefined;
   const confirmationOwner={};
   const discard=make('button','secondary-action','編集内容を破棄');discard.type='button';discard.hidden=true;save.after(discard);
   const fields=(row:Controls)=>({name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
   const values=()=>Object.fromEntries([...rows].map(([id,row])=>[id,Object.fromEntries(Object.entries(fields(row)).flatMap(([key,control])=>control?[[key,control.value]]:[]))]));
   const fingerprint=()=>JSON.stringify(values());
+  const draftSnapshot=()=>JSON.stringify([...rows].map(([id,row])=>[id,row.name.value.trim(),row.debit.value,row.mode.value,
+    row.mode.value==='custom'?[row.month.value,row.day.value]:null,
+    row.paymentDay?.value.trim()?[row.paymentMonth?.value,row.paymentDay.value]:null,
+    row.rateMode?.value??'change',row.rateMode?.value==='cancel'?null:[row.rate.value,row.effectiveOn.value]]));
+  const updateDirty=()=>{dirty=draftSnapshot()!==draftBaseline;discard.hidden=!dirty;};
   discard.addEventListener('click',async()=>{
     const vault=getVault(),revision=epoch,draft=fingerprint();
     if(!vault?.unlocked||busy||!dirty||confirmationPending())return;
@@ -146,11 +151,12 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
     for(const control of panels.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')){
       if(!vault?.unlocked)control.disabled=true;
     }
+    draftBaseline=draftSnapshot();
     save.disabled=!vault?.unlocked||busy;
   }
   const markDirty=(event:Event)=>{
     if(event.target instanceof HTMLInputElement&&event.target.matches('.card-setting-choice input[type="radio"]'))return;
-    dirty=true;discard.hidden=false;status.textContent='';
+    updateDirty();status.textContent='';
   };
   form.addEventListener('input',markDirty);form.addEventListener('change',markDirty);
   form.addEventListener('submit',event=>{
@@ -211,7 +217,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
             // Editing the newly confirmed future rate defaults to revising it, not appending it twice.
             if(row.rateMode&&after.rateMode===before.rateMode&&after.rate!==before.rate&&after.effectiveOn===before.effectiveOn&&row.expectedFuture)row.effectiveOn.value=row.expectedFuture;
           }
-          dirty=true;discard.hidden=false;status.textContent='';
+          updateDirty();status.textContent='';
         }}))removeRecovery=offerSettingsDraftRecovery(status);
         status.textContent='';simpleActivity(error instanceof CloudWriteUncertainError?'保存結果を確認できません。最新データを取得してください。':error instanceof Error?error.message:'保存できませんでした。',true);}
       finally{busy=false;save.disabled=!getVault()?.unlocked;}
