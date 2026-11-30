@@ -2616,7 +2616,7 @@ window.financeImportTest={
                     self.assertNotIn('月額換算',normal.inner_text())
                     self.assertNotIn('利用中',normal.inner_text())
                     self.assertIn('毎月25日',normal.inner_text())
-                    self.assertEqual(page.locator('.fixed-cost-metric').count(),2)
+                    self.assertEqual(page.locator('.fixed-cost-conversion tbody tr').count(),3)
                     geometry=normal.evaluate('e=>{const a=e.querySelector(".fixed-cost-item-actions").getBoundingClientRect(),p=e.querySelector(".fixed-cost-item-price").getBoundingClientRect();return {align:Math.abs(a.right-p.right),above:a.top<p.top}}')
                     self.assertLessEqual(geometry['align'],2);self.assertTrue(geometry['above'])
                     self.assertTrue(page.locator('.fixed-cost-registered-item').evaluate_all("rows=>rows.every(r=>Math.abs(r.querySelector('.fixed-cost-item-info').getBoundingClientRect().top-r.querySelector('.fixed-cost-item-actions').getBoundingClientRect().top)<2)"))
@@ -2931,6 +2931,75 @@ window.financeImportTest={
                     self.assertEqual(state()['categoryWrites'],1);self.assertEqual(next(c for c in state()['definitions'] if c['name']=='テスト分類')['color'],'green')
                     page.locator('#rules-category-jump').click();self.assertEqual(dialog.locator('.rules-category-row').filter(has=page.get_by_role('textbox',name='テスト分類の名前')).locator('select').input_value(),'green')
                     self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_fixed_cost_payment_groups(self):
+        html=self.offline_document()
+        for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
+            with self.subTest(width=width,theme=theme):
+                context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme=theme,is_mobile=width<500,has_touch=width<500)
+                try:
+                    page=context.new_page();errors=[];page.set_default_timeout(6000)
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate('(theme)=>{document.documentElement.dataset.theme=theme;}',theme)
+                    page.evaluate('''async()=>{
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const {initSubscriptions}=await import('finance-fixture/ui/subscriptions.js');
+                      const {originalPaymentTerms}=await import('finance-fixture/fixed-costs/payment-history.js');
+                      const now=new Date(),past=`${now.getFullYear()-1}-01-01`,future=`${now.getFullYear()+1}-01-01`,today=now.toLocaleDateString('sv-SE');
+                      const assets=emptyAssets(),base={frequency:'monthly',dayOfMonth:1,monthOfYear:null,weekday:null,startOn:past,endOn:null,categoryId:null,priceKind:'fixed',pauses:[],note:''};
+                      const card={...base,id:'card-cost',name:'カード月額',categoryId:'subscription',payment:'card',cardId:'smbc-nl',merchantKey:null,amount:1200,pricing:[{effectiveOn:past,amount:1200}],updatedAt:new Date().toISOString()};
+                      const bank={...base,id:'bank-cost',name:'銀行年額',categoryId:'housing',kind:'expense',fromAccountId:'rakuten-bank',toAccountId:null,enabled:true,frequency:'yearly',monthOfYear:1,amount:24000,pricing:[{effectiveOn:past,amount:24000}]};
+                      const moved={...bank,...base,id:'moved-cost',name:'支払方法変更',amount:300,pricing:[{effectiveOn:past,amount:300}]};
+                      moved.paymentHistory=[{effectiveOn:past,...originalPaymentTerms(moved)},{effectiveOn:today,...originalPaymentTerms(card)}];
+                      assets.recurring=[bank,moved,{...bank,id:'income',name:'定期入金',kind:'income',fromAccountId:null,toAccountId:'rakuten-bank'}];
+                      assets.fixedCosts=[card,{...card,id:'cash-cost',name:'現金週額',categoryId:null,payment:'cash',cardId:null,frequency:'weekly',dayOfMonth:null,weekday:1,amount:120,pricing:[{effectiveOn:past,amount:120}]},
+                        {...card,id:'scheduled',name:'開始予定',startOn:future,pricing:[{effectiveOn:future,amount:1200}]},
+                        {...card,id:'paused',name:'一時停止',pauses:[{startOn:past,endOn:null}]},
+                        {...card,id:'ended',name:'終了契約',endOn:past}];
+                      const rules=[{id:'unknown',pattern:'UNKNOWN MERCHANT',mode:'exact',displayName:'未取得カード',cardId:'smbc-nl',enabled:true,priority:100,categoryId:'subscription',fixedCost:{frequency:'monthly',state:'active',startOn:past}}];
+                      const categories=[{id:'subscription',name:'定期サービス',color:'pink'},{id:'housing',name:'光熱費',color:'teal'}];
+                      const vault={unlocked:true};const source=()=>({assets,records:[],rules,categories,payroll:{ready:false,entries:[],syncedAt:null}});
+                      const subs=initSubscriptions({source,vault:()=>vault,onSaved:()=>{},openAccountSettings:()=>{},openCardRule:target=>{window.groupEdit=target;}});
+                      for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"],#assets-page'))node.classList.toggle('hidden',node.id!=='subscriptions-view');
+                      subs.render();window.groupFixture={recolor(){categories[0].name='変更後カテゴリー';categories[0].color='green';subs.render();},removeBank(){assets.recurring=[];assets.fixedCosts=assets.fixedCosts.filter(x=>x.payment!=='cash');subs.render();},clear(){assets.recurring=[];assets.fixedCosts=[];rules.length=0;subs.render();}};
+                    }''')
+                    metrics=page.get_by_role('table',name='固定費の月額・年額換算')
+                    self.assertEqual(page.locator('.fixed-cost-metrics').count(),1)
+                    self.assertEqual(metrics.locator('thead th').all_inner_texts(),['支払方法','月額換算','年額換算'])
+                    self.assertEqual(metrics.locator('tbody th').all_inner_texts(),['全体\n判明分','カード払い\n判明分','銀行・現金払い'])
+                    self.assertEqual(metrics.locator('tbody td').all_inner_texts(),['4,020円','48,240円','1,500円','18,000円','2,520円','30,240円'])
+                    self.assertTrue(metrics.evaluate("t=>t.scrollWidth<=t.clientWidth+1 && [...t.querySelectorAll('th,td')].every(c=>c.scrollWidth<=c.clientWidth+1)"))
+                    self.assertTrue(metrics.evaluate("t=>[...t.tBodies[0].rows].every(r=>[...r.cells].every((c,i)=>Math.abs(c.getBoundingClientRect().left-t.tHead.rows[0].cells[i].getBoundingClientRect().left)<1))"))
+                    groups=page.locator('.fixed-cost-group');self.assertEqual(groups.count(),2)
+                    self.assertEqual(groups.locator('h2').all_inner_texts(),['カード払い（5件）','銀行・現金払い（2件）'])
+                    self.assertEqual(set(groups.nth(0).locator('.fixed-cost-item-info > strong').all_inner_texts()),{'カード月額','支払方法変更','開始予定','一時停止','未取得カード'})
+                    self.assertEqual(set(groups.nth(1).locator('.fixed-cost-item-info > strong').all_inner_texts()),{'銀行年額','現金週額'})
+                    self.assertIn('未取得',groups.nth(0).locator('.fixed-cost-item').filter(has_text='未取得カード').inner_text())
+                    for name,label,color in [('カード月額','定期サービス','#D767A4'),('未取得カード','定期サービス','#D767A4'),('銀行年額','光熱費','#2B9A9C')]:
+                        item=groups.locator('.fixed-cost-item').filter(has=page.get_by_text(name,exact=True))
+                        badge=item.locator('.category-chip');self.assertEqual(badge.inner_text(),label)
+                        self.assertEqual(badge.evaluate("n=>n.style.getPropertyValue('--category-color')"),color)
+                        self.assertTrue(badge.locator('.category-dot').is_visible())
+                        self.assertTrue(badge.evaluate('n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().width<n.parentElement.clientWidth'))
+                    self.assertEqual(groups.locator('.fixed-cost-item').filter(has=page.get_by_text('現金週額',exact=True)).locator('.category-chip').count(),0)
+                    page.evaluate('groupFixture.recolor()')
+                    badge=groups.locator('.fixed-cost-item').filter(has=page.get_by_text('未取得カード',exact=True)).locator('.category-chip')
+                    self.assertEqual(badge.inner_text(),'変更後カテゴリー');self.assertEqual(badge.evaluate("n=>n.style.getPropertyValue('--category-color')"),'#43A778')
+                    self.assertIn('1件',page.locator('#subscriptions-content > .subscriptions-muted').inner_text())
+                    self.assertTrue(groups.evaluate_all('xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1)'))
+                    groups.nth(0).locator('.fixed-cost-item').filter(has_text='未取得カード').get_by_role('button',name='ルールを編集').click()
+                    self.assertEqual(page.evaluate('groupEdit.rule.id'),'unknown')
+                    page.get_by_role('button',name='終了済み 1').click();self.assertEqual(groups.count(),0)
+                    self.assertEqual(page.locator('.fixed-cost-item-info > strong').all_inner_texts(),['終了契約'])
+                    page.get_by_role('button',name='検出候補 0').click();self.assertEqual(groups.count(),0)
+                    page.get_by_role('button',name='対象外 0').click();self.assertEqual(groups.count(),0)
+                    page.get_by_role('button',name='登録済み 7').click();page.evaluate('groupFixture.removeBank()')
+                    self.assertEqual(metrics.locator('tbody td').nth(4).inner_text(),'0円')
+                    self.assertIn('登録済みの固定費はありません',groups.nth(1).inner_text())
+                    page.evaluate('groupFixture.clear()');self.assertEqual(metrics.locator('tbody td').all_inner_texts(),['0円']*6)
+                    self.assertEqual(groups.locator('.subscriptions-empty').count(),2);self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_fixed_cost_candidate_decision_feedback(self):

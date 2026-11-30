@@ -28,7 +28,7 @@ test('future fixed-cost contract is scheduled until start; no premature expense 
  assert.equal(fixedCostState({...planned,pauses:[{startOn:'2026-12-05',endOn:null}]},'2026-12-06'),'paused');
  const ui=readFileSync('src/ui/subscriptions.ts','utf8');
  assert.match(ui,/state==='scheduled'\?'開始予定'/);
- assert.match(ui,/active\.filter\(x=>x\.status==='active'\)/);
+ assert.match(ui,/group\.items\.filter\(x=>x\.status==='active'\)/);
  assert.match(ui,/itemsFromSource\(source,candidates,latest\)/);
 });
 

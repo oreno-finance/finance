@@ -1,8 +1,8 @@
 import {fixedCostRuleViews,migratedCardCostIds,migratableCardCost,latestFixedEvidence,ruleOverlapsContract} from '../fixed-costs/rule-fixed-costs.js';
-import {type MerchantRule} from '../cloud/merchant-rules.js';
+import {PALETTE,type MerchantRule} from '../cloud/merchant-rules.js';
 import type {ContractEdit} from '../fixed-costs/contract-edit.js';
 import {bindModalDismiss,modalHeader,requestConfirmation,confirmationPending,cancelConfirmation} from './modal.js';
-import {formatYen as sharedYen,formatDate,formatMonth} from './formatters.js';
+import {formatYen as sharedYen,formatDate,formatMonth,categoryChip} from './formatters.js';
 /** One management screen for card subscriptions, bank standing orders, and cash commitments. */
 import {CARDS} from '../models/types.js';
 import {ASSET_ACCOUNTS, cardRecurringKey, type RecurringEntry, type AssetAccountId, type CardRecurringDecision} from '../cloud/assets.js';
@@ -19,7 +19,7 @@ interface Deps {source():MonthlySource|null;vault():LiveVault|null;onSaved():voi
 type Tab='registered'|'candidate'|'ended'|'ignored';
 type Item={kind:'card'|'cash'|'bank';id:string;name:string;amount:number;currentAmount?:number;frequency:CostFrequency;payment:string;
   status:'active'|'paused'|'ended'|'scheduled';priceKind:'fixed'|'variable';contract?:FixedCostEntry;bank?:RecurringEntry;
-  decision?:CardRecurringDecision;decisionKey?:string;candidate?:SubscriptionCandidate;lastAmount?:number;lastMonth?:string;lastDifference?:number;rule?:MerchantRule;automatic?:boolean;unknownAmount?:boolean;usedOn?:string;previousRoute?:true;categoryName?:string};
+  decision?:CardRecurringDecision;decisionKey?:string;candidate?:SubscriptionCandidate;lastAmount?:number;lastMonth?:string;lastDifference?:number;rule?:MerchantRule;automatic?:boolean;unknownAmount?:boolean;usedOn?:string;previousRoute?:true;categoryId?:string|null;legacyAmountNote?:string};
 const nextPayment=(item:Item,day:string,source?:MonthlySource|null):string=>{
   const contract=item.contract??item.bank;
   const next=contract?nextContractPayment(contract,day):null;
@@ -269,7 +269,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
         (bank.pauses??[]).some(p=>today>=p.startOn&&(p.endOn===null||today<=p.endOn))?'paused':'active';
       const terms=paymentTermsOn(bank,today),last=latestEvidence(bank,historyEvidence(bank));
       list.push({kind:terms.payment,id:bank.id,name:bank.name,amount:bank.amount,currentAmount:priceOnDay(bank.pricing??[],today,bank.amount),frequency:terms.frequency,payment:paymentLabel(terms,source),
-        status,priceKind:bank.priceKind??'fixed',bank,...last});
+        status,priceKind:bank.priceKind??'fixed',bank,categoryId:bank.categoryId,...last});
     }
     const decisions=source.assets.cardRecurringDecisions??{};
     for(const contract of contracts){
@@ -281,13 +281,12 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
       const last=latestEvidence(contract,historyEvidence(contract));
       list.push({kind:terms.payment,id:contract.id,name:contract.name,amount:contract.amount,currentAmount:priceOnDay(contract.pricing,today,contract.amount),frequency:terms.frequency,
         payment:paymentLabel(terms,source),
-        status:fixedCostState(contract,today),priceKind:contract.priceKind,contract,candidate:found,...last,
-        ...(automatic&&deps.openCardRule?{automatic:true,unknownAmount:false,currentAmount:charge?.amount??priceOnDay(contract.pricing,today,contract.amount),usedOn:charge?.usedOn,lastDifference:undefined,...(!charge?{categoryName:'旧登録額（明細未取得・照合不可）'}:{})}:{} )});
+        status:fixedCostState(contract,today),priceKind:contract.priceKind,contract,categoryId:contract.categoryId,candidate:found,...last,
+        ...(automatic&&deps.openCardRule?{automatic:true,unknownAmount:false,currentAmount:charge?.amount??priceOnDay(contract.pricing,today,contract.amount),usedOn:charge?.usedOn,lastDifference:undefined,...(!charge?{legacyAmountNote:'旧登録額（明細未取得・照合不可）'}:{})}:{} )});
     }
     for(const {rule,charge,categoryId,status} of fixedCostRuleViews(source,today)){
-      const categoryName=source.categories.find(c=>c.id===categoryId)?.name??'未分類';
       list.push({kind:'card',id:rule.fixedCost!.legacyId??rule.id,name:rule.displayName||rule.pattern,amount:charge?.amount??0,frequency:rule.fixedCost!.frequency,
-        payment:source.assets.cardPreferences?.[rule.cardId??'']?.name??CARDS.find(c=>c.id===rule.cardId)?.name??'カード',status,priceKind:'fixed',rule,automatic:true,unknownAmount:!charge,usedOn:charge?.usedOn,previousRoute:charge?.previousRoute,categoryName});
+        payment:source.assets.cardPreferences?.[rule.cardId??'']?.name??CARDS.find(c=>c.id===rule.cardId)?.name??'カード',status,priceKind:'fixed',rule,automatic:true,unknownAmount:!charge,usedOn:charge?.usedOn,previousRoute:charge?.previousRoute,categoryId});
     }
     for(const [key,decision] of Object.entries(decisions)){
       if(decision.state!=='registered'||registeredKeys.has(key)||candidates.some(c=>matchedCardRecurringDecision(decisions,c)===key&&registeredKeys.has(c.key)))continue;
@@ -430,13 +429,25 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
     const candidates=detectCardSubscriptions(source);
     const latest=latestRegisteredCardCharges(source);
     const items=itemsFromSource(source,candidates,latest),today=localDate(),active=items.filter(x=>x.status!=='ended');
-    const activeItems=active.filter(x=>x.status==='active');
-    const unknown=activeItems.filter(x=>x.unknownAmount).length;
-    const total=activeItems.filter(x=>!x.unknownAmount).reduce((sum,x)=>sum+monthlyEquivalent({...x,amount:x.currentAmount??x.amount}),0);
-    const metrics=el('div','fixed-cost-metrics');
-    for(const [name,value] of [[unknown?'月額換算（判明分）':'月額換算',yen(total)],[unknown?'年間換算（判明分）':'年間換算',yen(total*12)]] as const){
-      const box=el('div','fixed-cost-metric');box.append(el('span','',name),el('strong','',value));metrics.append(box);
-    }root!.append(metrics);
+    const groups=[{label:'カード払い',items:active.filter(x=>x.kind==='card')},{label:'銀行・現金払い',items:active.filter(x=>x.kind!=='card')}];
+    const subtotals=groups.map(group=>{
+      const activeItems=group.items.filter(x=>x.status==='active');
+      return {label:group.label,unknown:activeItems.filter(x=>x.unknownAmount).length,
+        total:activeItems.filter(x=>!x.unknownAmount).reduce((sum,x)=>sum+monthlyEquivalent({...x,amount:x.currentAmount??x.amount}),0)};
+    });
+    const unknown=subtotals.reduce((sum,x)=>sum+x.unknown,0),total=subtotals.reduce((sum,x)=>sum+x.total,0);
+    const metrics=el('div','panel fixed-cost-metrics');
+    const table=el('table','fixed-cost-conversion');table.setAttribute('aria-label','固定費の月額・年額換算');
+    const head=el('thead'),header=el('tr');
+    for(const label of ['支払方法','月額換算','年額換算']){const cell=el('th','',label);cell.scope='col';header.append(cell);}
+    head.append(header);table.append(head);
+    const body=el('tbody');
+    for(const subtotal of [{label:'全体',total,unknown},...subtotals]){
+      const row=el('tr'),label=el('th','',subtotal.label);label.scope='row';
+      if(subtotal.unknown)label.append(el('small','','判明分'));
+      row.append(label,el('td','',yen(subtotal.total)),el('td','',yen(subtotal.total*12)));body.append(row);
+    }
+    table.append(body);metrics.append(table);root!.append(metrics);
     if(unknown)root!.append(el('p','subscriptions-muted',`金額未取得・照合不可の固定費 ${unknown}件は換算額と残高予測に含まれません。`));
     const toolbar=el('div','fixed-cost-toolbar');const tabs=el('div','subscriptions-tabs');
     const decisions=source.assets.cardRecurringDecisions??{};
@@ -452,7 +463,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
     registration.append(btn(deps.openCardRule?'＋ 銀行・現金を登録':'＋ 新規登録',()=>{if(!busy)startEdit(null);},'secondary-action'));
     toolbar.append(registration);root!.append(toolbar);
     if(notice)root!.append(el('p','subscriptions-notice error',notice));
-    const list=el('div','subscriptions-list');
+    const list=el('div',tab==='registered'?'fixed-cost-groups':'subscriptions-list');
     if(tab==='candidate'){
       for(const candidate of pending){
         const card=el('article','panel fixed-cost-item');const left=el('div','fixed-cost-item-info');
@@ -468,14 +479,16 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
       }
       if(!ignored.length)list.append(el('p','subscriptions-empty','対象外にした候補はありません。'));
     }else {
-      const selected=items.filter(x=>tab==='ended'?x.status==='ended':x.status!=='ended');
-      for(const item of selected){
+      const renderItem=(item:Item)=>{
         const card=el('article','panel fixed-cost-item fixed-cost-registered-item');
         const origin=item.contract??item.bank;
         const terms=origin?paymentTermsOn(origin,today):null;
         const info=el('div','fixed-cost-item-info');info.append(el('strong','',item.name),el('small','',[item.payment,terms?scheduleLabel(terms):freqName(item.frequency),item.status==='active'?'':stateName(item.status)].filter(Boolean).join(' · ')));
         const price=el('div','fixed-cost-item-price');price.append(el('strong','',item.unknownAmount?'未取得':`${yen(item.currentAmount??item.amount)}／${item.frequency==='yearly'?'年':item.frequency==='weekly'?'週':'月'}`));
-        if(item.automatic){if(item.categoryName)info.append(el('small','',item.categoryName));if(item.usedOn)info.append(el('small','',`${item.previousRoute?'変更前の利用（見込みの根拠）':'直近の利用'}：${formatDate(item.usedOn)}`));}
+        const category=source.categories.find(c=>c.id===item.categoryId);
+        if(category)info.append(categoryChip({name:category.name,hex:PALETTE.find(color=>color.id===category.color)?.hex??'#718096'}));
+        else if(item.rule)info.append(el('small','','未分類'));
+        if(item.automatic){if(item.legacyAmountNote)info.append(el('small','',item.legacyAmountNote));if(item.usedOn)info.append(el('small','',`${item.previousRoute?'変更前の利用（見込みの根拠）':'直近の利用'}：${formatDate(item.usedOn)}`));}
         else if(item.priceKind==='variable'||item.status==='scheduled'||!origin)price.append(el('small','',priceLabel(item)));
         if(item.frequency!=='monthly'&&!item.unknownAmount)info.append(el('small','',`月額換算：${yen(monthlyEquivalent({...item,amount:item.currentAmount??item.amount}))}`));
         if(origin&&!item.automatic&&item.status!=='ended'){
@@ -498,9 +511,22 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
         if(item.lastDifference!==undefined&&item.lastDifference!==0)info.append(el('small','',`${item.priceKind==='variable'?'請求時の予算':'請求時の契約額'}との差額 ${item.lastDifference>0?'+':''}${yen(item.lastDifference)}`));
         if(item.decision&&!item.contract)info.append(el('small','','旧形式の簡易登録です。詳細・編集から正式な契約情報を保存してください。'));
         if(item.bank&&!item.bank.enabled)info.append(el('small','',`旧形式で停止中の予定です。再開は契約状態の変更から行えます。`));
-        card.append(info,price,actions);list.append(card);
+        card.append(info,price,actions);return card;
+      };
+      if(tab==='registered'){
+        for(const group of groups){
+          const section=el('section','fixed-cost-group');
+          section.append(el('h2','fixed-cost-group-heading',`${group.label}（${group.items.length}件）`));
+          const entries=el('div','subscriptions-list');
+          for(const item of group.items)entries.append(renderItem(item));
+          if(!group.items.length)entries.append(el('p','subscriptions-empty','登録済みの固定費はありません。'));
+          section.append(entries);list.append(section);
+        }
+      }else{
+        const selected=items.filter(x=>x.status==='ended');
+        for(const item of selected)list.append(renderItem(item));
+        if(!selected.length)list.append(el('p','subscriptions-empty','この状態の固定支出はありません。'));
       }
-      if(!selected.length)list.append(el('p','subscriptions-empty','この状態の固定支出はありません。'));
     }
     root!.append(list);
     for(const button of root!.querySelectorAll<HTMLButtonElement>('.fixed-cost-registration-actions button,.fixed-cost-item-actions button'))button.disabled=busy;

@@ -3,7 +3,7 @@ import {ruleFixedCharge,prepareCardFixedRule,editRuleFixedDraft,ruleFixedState} 
 import type {FixedCostEntry} from './fixed-costs/contracts.js';
 import type {SubscriptionCandidate} from './subscriptions/detect.js';
 import {bindModalDismiss,requestConfirmation,confirmationPending,cancelAllConfirmations} from './ui/modal.js';
-import {formatYen,formatDate,formatMonth,formatPoints,formatNumber} from './ui/formatters.js';
+import {formatYen,formatDate,formatMonth,formatPoints,formatNumber,categoryChip} from './ui/formatters.js';
 import {bindMonthNavigator,localMonth,monthInRange} from './ui/period-navigator.js';
 import { CARDS, calculatedTotal, getCard, isZeroUsage, createManualZeroStatement, type ParsedStatement, type ImportRow } from './models/types.js';
 import { parseStatementText } from './importers/statement-parser.js';
@@ -202,12 +202,6 @@ function refreshCardOptionLabels():void {
     if(!select)continue;
     for(const option of select.options)if(getCard(option.value))option.textContent=cardDisplayName(option.value)!;
   }
-}
-function categoryChip(meta:NonNullable<ReturnType<typeof categoryById>>):HTMLSpanElement {
-  const chip=document.createElement('span');chip.className='category-chip';
-  chip.style.setProperty('--category-color',meta.hex);
-  const dot=div('category-dot');dot.setAttribute('aria-hidden','true');
-  chip.append(dot,document.createTextNode(meta.name));return chip;
 }
 
 /** One snapshot and one match per row, shared by all labels in this draw. */
