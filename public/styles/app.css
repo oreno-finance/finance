@@ -681,6 +681,8 @@ body{overflow:hidden}
 .rules-advanced[open]>summary{border-bottom:1px solid var(--line)}
 .rules-advanced>.rules-form-pair{padding:15px 14px 0}
 .rules-advanced .rules-field{margin-bottom:8px}
+.rules-advanced .rules-check:has(#rule-enabled){align-self:end;min-height:var(--finance-action-height);margin-bottom:8px;padding:0}
+.rules-advanced .rules-check:has(#rule-enabled) input{flex:0 0 auto}
 .rules-check{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--ink);font-weight:650;padding-bottom:10px}
 .rules-check input{width:17px;height:17px;accent-color:var(--accent)}
 .rules-help{font-size:10px;color:var(--muted);padding:2px 14px 14px;line-height:1.7}
@@ -784,12 +786,16 @@ body{overflow:hidden}
 .rules-item-heading{display:flex;align-items:baseline;gap:9px;min-width:0;flex-wrap:nowrap}
 .rules-item-name{font-size:12px;line-height:1.45;flex:0 1 auto;max-width:70%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rules-item-source{margin:0;font-size:10px;line-height:1.4;flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.rules-item-meta-line{gap:5px;margin-top:4px}
+.rules-item-name:only-child{max-width:100%}
+.rules-item-meta-line{gap:5px;margin-top:4px;min-width:0}
+.rules-item-meta-line .rules-item-card{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rules-item-meta-line .category-chip{max-width:100%;overflow:hidden}
+.rules-item-meta-line .category-dot{flex:0 0 8px}
 .rules-item-meta{font-size:10px!important;line-height:1.3!important}
 .rules-item-meta-line .category-chip{font-size:9px;padding:1px 6px}
 .rules-item-actions{margin:0;display:flex;flex:0 0 auto;flex-wrap:nowrap;gap:5px;align-items:center}
 .rules-item-actions button{padding:6px 9px;font-size:10px;white-space:nowrap}
-.rules-tag{padding:3px 6px;font-size:9px}
+.rules-tag{padding:3px 6px;font-size:9px;white-space:nowrap}
 .rules-list{gap:6px}
 
 .rules-field.rules-category-select{display:grid;grid-template-columns:12px minmax(0,1fr);align-items:center;gap:8px}
@@ -829,10 +835,15 @@ body{overflow:hidden}
 .categories-dialog-foot p.bad{color:#b64d56}
 .categories-dialog-actions{display:flex;align-items:center;gap:9px;flex:0 0 auto}
 .categories-dialog-actions button{min-height:37px;padding:7px 13px;font-size:11px;white-space:nowrap}
-@media(max-width:630px){
-  .rules-item{grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 11px}
-  .rules-item-actions{grid-column:1;justify-content:flex-end}
+@media(max-width:800px){
+  .rules-item{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 11px}
+  .rules-item-actions{grid-column:1;justify-content:flex-end;min-width:0;gap:5px}
+  .rules-item-actions .rules-tag{margin-right:auto}
+  #rules-view .rules-item-actions>button{width:auto;min-width:0;flex:0 0 auto;min-height:30px;padding:5px 9px;white-space:nowrap}
   .rules-item-heading{gap:5px}
+}
+@media(max-width:630px){
+  .rules-advanced .rules-check:has(#rule-enabled){min-height:0;margin-bottom:8px;padding:4px 0}
   .categories-dialog-content{padding:13px 15px}
   .categories-dialog .rules-category-row{grid-template-columns:minmax(0,1fr) 92px 36px;gap:6px;padding:7px}
   .categories-dialog .rules-category-row input,.categories-dialog .rules-category-row select{font-size:11px;padding:5px 6px}
@@ -1985,7 +1996,6 @@ select:not([multiple]):disabled{
   .sidebar .sidebar-subnav{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0;padding:0;border:0}
   .sidebar .sidebar-subnav>.nav-entry{display:inline-flex!important;width:auto;min-height:35px;font-size:11px;padding:8px 11px!important}
   .sidebar #nav-summary{order:2}
-  .sidebar #nav-rules{order:3}
   .sidebar #nav-assets{order:4}
   .sidebar #nav-future{order:5}
   .sidebar .sidebar-bottom-actions{order:9;margin-top:0;width:100%;padding-top:10px;display:flex;
@@ -2411,6 +2421,13 @@ details[open] > summary::after{
   .manage-editor .manage-row-delete{border:1px solid var(--line);border-radius:7px;padding:6px 10px;min-height:29px}
 }
 
+/* Reuse the category chip as the rule action; no extra column or large button. */
+#manage-view .manage-editor #manage-rows button.manage-rule-link{max-width:100%;min-width:0;min-height:22px;line-height:1.25;cursor:pointer;overflow:hidden;text-overflow:ellipsis}
+#manage-view .manage-editor #manage-rows button.manage-rule-link>span:last-child{font-size:13px;line-height:1;flex:none;opacity:.8}
+#manage-view .manage-editor #manage-rows button.manage-rule-link:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#manage-view .manage-editor #manage-rows button.manage-rule-link:hover:not(:disabled){border-color:var(--accent)}
+@media(max-width:800px){#manage-view .manage-editor #manage-rows button.manage-rule-link{min-height:26px}}
+
 /* SOURCE: ui-v154.css */
 /* Finance v1.5.4: distinguish staged category additions from cloud commit. */
 /* Neutral button, including focused/tapped state; preserve an accessible outline. */
@@ -2701,7 +2718,7 @@ details[open] > summary::after{
 .assets-once-item-detail{min-width:0;flex:1;display:grid;gap:4px}
 .assets-once-item-detail strong{font-size:13px;overflow-wrap:anywhere}
 .assets-once-item-detail small{font-size:11px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
-.assets-once-item-action{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.assets-once-item-action{display:flex;align-items:center;gap:7px;flex:0 0 auto;max-width:100%}
 .assets-once-item-action b{white-space:nowrap;min-width:94px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
 .assets-once-item-action .assets-item-button{margin:0!important;min-height:32px}
 .assets-once-more{display:flex;align-items:center;gap:10px;justify-content:space-between;padding-top:7px;border-top:1px solid var(--line)}
@@ -2736,12 +2753,17 @@ details[open] > summary::after{
   .assets-one-time-panel{padding:15px;margin:12px 0}
   .assets-once-heading h2{font-size:16px}
   .assets-once-item{align-items:flex-start;flex-direction:column;gap:9px}
-  .assets-once-item-action{align-self:stretch;justify-content:flex-end;width:100%}
+  .assets-once-item-action{align-self:stretch;justify-content:flex-end;width:100%;flex-wrap:wrap}
   .assets-once-item-action b{margin-right:auto;text-align:left}
   .assets-once-fields{gap:10px}
   .assets-once-fields > label{font-size:11px}
   .assets-once-choice{gap:10px 12px}
   .assets-once-actions button{flex:1;min-width:0}
+}
+
+@media(max-width:420px){
+  .assets-once-item-action:has(.assets-once-complete) b{flex:0 0 100%;min-width:0}
+  .assets-once-item-action:has(.assets-once-complete) .assets-item-button{padding-inline:8px}
 }
 
 /* SOURCE: ui-v159.css */
@@ -4830,9 +4852,9 @@ body dialog .finance-modal-x:focus-visible{outline:2px solid var(--accent);outli
 @media(max-width:480px){.fixed-cost-registered-item{padding:12px;gap:6px 8px}.fixed-cost-registered-item .fixed-cost-item-price>strong{font-size:14px}}
 
 /* Acceptance 2: compact, consistent form geometry and action alignment. */
-.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) auto;align-items:end;gap:12px}
+.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:end;gap:12px}
 .settings-nisa-panel .assets-nisa-fields>.rules-field{margin:0}
-.settings-nisa-panel .assets-nisa-fields>#assets-nisa-save{width:auto;white-space:nowrap;min-width:0;margin:0;height:var(--finance-action-height);align-self:end}
+.settings-nisa-panel .assets-nisa-actions>#assets-nisa-save{width:auto;white-space:nowrap;min-width:0;margin:0;height:var(--finance-action-height)}
 .settings-nisa-panel .assets-nisa-actions{justify-content:flex-end;margin-top:8px}
 .future-panel .future-planner{align-items:stretch;min-width:0}
 .future-panel #future-scenario-accordion{grid-column:1/-1;width:100%;min-width:0;box-sizing:border-box;margin:0}
@@ -4862,7 +4884,7 @@ body dialog .finance-modal-x:focus-visible{outline:2px solid var(--accent);outli
 .card-setting-rate-edit{display:grid;gap:8px}
 .card-setting-rate-edit>.card-setting-field{max-width:none}
 .settings-view .cloud-advanced-content>.cloud-cleanup-panel{margin:12px 0;min-width:0}
-@media(max-width:630px){.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.settings-nisa-panel .assets-nisa-fields>#assets-nisa-save{grid-column:1/-1;justify-self:end}.future-panel .future-step[aria-label="予測する年齢"]{min-height:120px}}
+@media(max-width:630px){.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.future-panel .future-step[aria-label="予測する年齢"]{min-height:120px}}
 @media(max-width:360px){.settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr)}}
 
 @media(min-width:1000px){.future-panel .future-planner{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -4945,3 +4967,16 @@ body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height
  #manage-view .manage-toolbar-actions>button:not(:disabled):hover{background:var(--bg);color:var(--ink)}
  #manage-view .manage-editor #manage-rows .manage-row-delete:not(:disabled):hover{color:var(--action-danger-ink);background:var(--action-danger-hover);border-color:var(--action-danger-border)}
 }
+
+/* Keep the NISA label separate from the preceding fields, and compact rule controls. */
+.settings-nisa-panel .assets-nisa-fields+label.rules-field{margin-top:12px}
+.rules-form-panel .rule-pattern-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+.rules-form-panel .rule-pattern-header>label{min-width:0}
+.rules-form-panel .rule-pattern-actions #rule-pattern-add{align-self:auto;min-height:34px;min-width:34px;padding:0 7px;font-size:18px;line-height:1}
+.rules-form-panel .rule-pattern-actions #rules-pick-merchant{min-height:34px}
+.rules-form-panel .rule-fixed-settings [hidden],.rules-form-panel #rule-fixed-state-choice[hidden]{display:none!important}
+.rules-form-panel .rules-advanced .rule-mode-fieldset{min-width:0;margin:0 0 8px}
+.rules-form-panel .rule-fixed-settings #rule-history-evidence{margin:8px 0 0}
+#rules-form>.rules-form-pair>.rules-field:only-child,#rule-fixed-fields>.rules-form-pair>.rules-field:only-child{grid-column:1/-1}
+#rule-fixed-route .rules-form-pair:not(:has(>.rules-field:not([hidden]))){display:none}
+#rule-fixed-route .rules-form-pair:has(>.rules-field[hidden])>.rules-field:not([hidden]){grid-column:1/-1}

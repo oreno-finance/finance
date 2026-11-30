@@ -305,6 +305,7 @@ export function initCardSettings(getVault, onSaved) {
                 }
                 validateCardPreferences(next);
                 busy = true;
+                form.inert = true;
                 save.disabled = true;
                 status.textContent = '';
                 showActivity('カード設定を保存中…', 'working');
@@ -361,6 +362,7 @@ export function initCardSettings(getVault, onSaved) {
             }
             finally {
                 busy = false;
+                form.inert = false;
                 save.disabled = !getVault()?.unlocked;
             }
         })();

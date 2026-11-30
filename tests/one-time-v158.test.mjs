@@ -221,3 +221,36 @@ test('M301 integration: an overdue debit can cause a mid-month shortage despite 
  const timeline=bankTimeline('2026-11',{...source(assets),payroll:{ready:false,entries:[],syncedAt:null}},'2026-11-30');
  assert.equal(timeline.endBalance,6000);assert.equal(timeline.minimum,1000);assert.match(timeline.warning,/残高が不足する可能性/);
 });
+
+test('quick completion preserves the same ID, amount, date and card-funding route without duplicating entries',async()=>{
+  const store=new Map(),vault=new LiveVault(new Graph(store));await vault.create(secret);
+  const plan=once('planned-transfer',{status:'planned',kind:'transfer',toAccountId:'mizuho-bank',categoryId:null,cardFunding:true});
+  await vault.upsertOneTime(plan);
+  const before=vault.assetSettings().oneTime[0];
+  await vault.completeOneTime(before);
+  assert.deepEqual(vault.assetSettings().oneTime,[{...before,status:'done'}]);
+  await vault.completeOneTime(before);
+  const other=new LiveVault(new Graph(store));await other.unlock(secret);
+  assert.deepEqual(other.assetSettings().oneTime,[{...before,status:'done'}]);
+  await assert.rejects(other.completeOneTime(other.assetSettings().oneTime[0]),/予定/);
+});
+test('quick completion rejects a changed or deleted remote plan, while preserving unrelated changes',async()=>{
+  const store=new Map(),vault=new LiveVault(new Graph(store));await vault.create(secret);
+  const a=once('planned-a',{status:'planned'}),b=once('planned-b',{status:'planned'}),c=once('planned-c',{status:'planned'});
+  for(const item of [a,b,c])await vault.upsertOneTime(item);
+  const other=new LiveVault(new Graph(store));await other.unlock(secret);
+  await other.upsertOneTime({...a,amount:8000});await other.deleteOneTime(b.id);
+  await assert.rejects(vault.completeOneTime(a),/変更または削除/);
+  await assert.rejects(vault.completeOneTime(b),/変更または削除/);
+  await vault.completeOneTime(c);await other.refresh();
+  const rows=other.assetSettings().oneTime;
+  assert.equal(rows.find(x=>x.id===a.id).amount,8000);assert.equal(rows.find(x=>x.id===a.id).status,'planned');
+  assert.equal(rows.some(x=>x.id===b.id),false);assert.equal(rows.find(x=>x.id===c.id).status,'done');
+});
+test('failed quick completion leaves the plan unchanged and can be retried after definite rejection',async()=>{
+  const store=new Map(),graph=new Graph(store),vault=new LiveVault(graph);await vault.create(secret);
+  const plan=once('planned-failure',{status:'planned'});await vault.upsertOneTime(plan);
+  const write=graph.writeAssetSettings.bind(graph);graph.writeAssetSettings=async()=>{throw new GraphError(403,'simulated rejection');};
+  await assert.rejects(vault.completeOneTime(plan));assert.equal(vault.assetSettings().oneTime[0].status,'planned');
+  graph.writeAssetSettings=write;await vault.completeOneTime(plan);assert.equal(vault.assetSettings().oneTime[0].status,'done');
+});

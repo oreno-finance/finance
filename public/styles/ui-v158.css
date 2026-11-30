@@ -18,7 +18,7 @@
 .assets-once-item-detail{min-width:0;flex:1;display:grid;gap:4px}
 .assets-once-item-detail strong{font-size:13px;overflow-wrap:anywhere}
 .assets-once-item-detail small{font-size:11px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
-.assets-once-item-action{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.assets-once-item-action{display:flex;align-items:center;gap:7px;flex:0 0 auto;max-width:100%}
 .assets-once-item-action b{white-space:nowrap;min-width:94px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
 .assets-once-item-action .assets-item-button{margin:0!important;min-height:32px}
 .assets-once-more{display:flex;align-items:center;gap:10px;justify-content:space-between;padding-top:7px;border-top:1px solid var(--line)}
@@ -53,10 +53,15 @@
   .assets-one-time-panel{padding:15px;margin:12px 0}
   .assets-once-heading h2{font-size:16px}
   .assets-once-item{align-items:flex-start;flex-direction:column;gap:9px}
-  .assets-once-item-action{align-self:stretch;justify-content:flex-end;width:100%}
+  .assets-once-item-action{align-self:stretch;justify-content:flex-end;width:100%;flex-wrap:wrap}
   .assets-once-item-action b{margin-right:auto;text-align:left}
   .assets-once-fields{gap:10px}
   .assets-once-fields > label{font-size:11px}
   .assets-once-choice{gap:10px 12px}
   .assets-once-actions button{flex:1;min-width:0}
+}
+
+@media(max-width:420px){
+  .assets-once-item-action:has(.assets-once-complete) b{flex:0 0 100%;min-width:0}
+  .assets-once-item-action:has(.assets-once-complete) .assets-item-button{padding-inline:8px}
 }

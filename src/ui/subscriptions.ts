@@ -128,7 +128,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
     if(!await requestConfirmation({owner:confirmationOwner,parent:dialog,title:'固定費を削除しますか？',message:`「${item.name}」の固定費登録と料金・支払条件の履歴を削除します。カードの請求明細は削除されません。`,acceptLabel:'削除する',destructive:true}))return;
     if(revision!==epoch||busy||!dialog.open||deps.vault()!==vault||!vault.unlocked||editing!==item||formSnapshot()!==snapshot)return;
     if(JSON.stringify(current())!==JSON.stringify(expected)){error.textContent='契約が更新されました。閉じて最新情報から編集してください。';render();return;}
-    busy=true;form.inert=true;showActivity('固定費の削除をOneDriveに保存中…','working');
+    busy=true;form.inert=true;showActivity('固定費を削除中…','working');
     try{if(item.contract)await vault.deleteFixedCost(item.contract.id);else if(item.bank)await vault.deleteRecurring(item.bank.id);
       if(revision!==epoch||deps.vault()!==vault||!vault.unlocked)return;
       busy=false;form.inert=false;void closeDialog(true);deps.onSaved();render();showActivity('固定費を削除しました。','good');
@@ -328,7 +328,7 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
         if(!await requestConfirmation({owner:confirmationOwner,parent:dialog,title:'変更予定を取り消しますか？',message:'選択した最新の変更予定を取り消し、それ以前の設定を維持します。その他の未保存の変更もまとめて保存します。',acceptLabel:'保存する',destructive:true}))return;
         if(revision!==epoch||!dialog.open||busy||deps.vault()!==vault||!vault.unlocked||formSnapshot()!==snapshot)return;
       }
-      busy=true;form.inert=true;save.disabled=true;showActivity('固定費の設定をOneDriveに保存中…','working');
+      busy=true;form.inert=true;save.disabled=true;showActivity('固定費を保存中…','working');
       if(existing){
         const edit:ContractEdit={name,categoryId,priceKind,note};
         const priceAction=get('priceAction');

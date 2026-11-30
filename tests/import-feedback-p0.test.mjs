@@ -46,5 +46,5 @@ test('一括保存は書込みと画面反映の完了前に成功を通知せ�
  completeWrite(['synthetic-id']);await new Promise(resolve=>setImmediate(resolve));
  assert.ok(notices.every(n=>n.kind==='working'),'画面反映待ちも成功扱いにしない');
  completeRefresh();await task;
- assert.equal(notices.at(-1).kind,'good');assert.match(notices.at(-1).message,/暗号化保存しました/);assert.deepEqual(details,[0]);assert.equal(ctx.batchBusy,false);
+ assert.equal(notices.at(-1).kind,'good');assert.match(notices.at(-1).message,/明細を保存しました/);assert.deepEqual(details,[0]);assert.equal(ctx.batchBusy,false);
 });

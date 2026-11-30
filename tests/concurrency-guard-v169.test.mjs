@@ -95,6 +95,27 @@ test('rule and category same-field changes need approval, other updates continue
  await assert.rejects(d.upsertCategory({id:'food',name:'食費C',color:'orange'}),/別端末|停止しました/);
 });
 
+test('rule edit baseline survives refresh before typing and merges independent remote fields',async()=>{
+ const {a,b,state}=await pair();await a.upsertMerchantRule(rule());await b.unlock(password);
+ const original=b.merchantRules()[0],editor=b.captureRuleEditBase();
+ await a.upsertMerchantRule({...rule(),priority:250});await b.refresh();
+ assert.equal(b.merchantRules()[0].priority,250);assert.equal(editor.document.rules[0].priority,100);
+ b.setRuleConflictResolver(()=>{throw new Error('independent fields must not prompt');});
+ await b.upsertMerchantRule({...original,displayName:'Local'},editor);
+ const fresh=new LiveVault(new Graph(state));await fresh.unlock(password);
+ assert.equal(fresh.merchantRules()[0].priority,250);assert.equal(fresh.merchantRules()[0].displayName,'Local');
+});
+
+for(const removed of [false,true])test(`rule editor after refresh detects remote ${removed?'deletion':'same-field change'} without overwriting on cancel`,async()=>{
+ const {a,b,state}=await pair();await a.upsertMerchantRule(rule());await b.unlock(password);
+ const original=b.merchantRules()[0],editor=b.captureRuleEditBase();
+ if(removed)await a.removeMerchantRule(original.id);else await a.upsertMerchantRule(rule('Remote'));
+ await b.refresh();const before=state.get('rules');let calls=0;
+ b.setRuleConflictResolver(items=>{calls++;assert.ok(items.some(x=>x.field===(removed?'rule':'displayName')));return false;});
+ await assert.rejects(b.upsertMerchantRule({...original,displayName:'Local'},editor),/中止/);
+ assert.equal(calls,1);assert.equal(state.get('rules'),before);
+});
+
 test('rule collisions match exact field; independent rule changes are harmless',()=>{
  const base={...emptyRules(),rules:[rule()]},left=structuredClone(base),right=structuredClone(base);
  left.rules[0].displayName='A';right.rules[0].priority=99;
@@ -378,4 +399,39 @@ test('settings conflict descriptions show dated account routes and category name
  const visible=rows.map(x=>[x.label,x.localValue,x.remoteValue]).flat().join(' ');
  assert.match(visible,/三井住友カード/);assert.match(visible,/Amazonカード/);assert.match(visible,/2027-01-01/);assert.match(visible,/2027-02-01/);
  assert.match(visible,/楽天銀行/);assert.match(visible,/みずほ銀行/);assert.doesNotMatch(visible,/smbc-nl|rakuten-bank|mizuho-bank|nisaCardRule|effectiveOn/);
+});
+
+test('existing one-time and recurring editor baselines survive a refresh and merge independent changes',async()=>{
+ const {a,b}=await pair();
+ const once={id:'once-baseline',date:'2026-11-18',name:'Original',amount:1000,kind:'income',status:'planned',fromAccountId:null,toAccountId:'rakuten-bank'};
+ const recurring={id:'rec-baseline',name:'Original',amount:1000,kind:'income',fromAccountId:null,toAccountId:'rakuten-bank',frequency:'monthly',dayOfMonth:20,monthOfYear:null,weekday:null,startOn:'2026-01-01',endOn:null,categoryId:null,enabled:true};
+ await a.upsertOneTime(once);await a.upsertRecurring(recurring);await b.unlock(password);
+ const base=b.captureAssetEditBase();
+ await a.upsertOneTime({...once,amount:2000});await a.upsertRecurring({...recurring,amount:2000});await b.refresh();
+ b.setAssetConflictResolver(()=>{throw Error('independent edits should not conflict');});
+ await b.upsertOneTime({...once,name:'Edited'},undefined,base);
+ await b.upsertRecurring({...recurring,name:'Edited'},base);
+ assert.equal(b.assetSettings().oneTime[0].amount,2000);assert.equal(b.assetSettings().oneTime[0].name,'Edited');
+ assert.equal(b.assetSettings().recurring[0].amount,2000);assert.equal(b.assetSettings().recurring[0].name,'Edited');
+});
+
+test('a stale existing entry editor cannot overwrite a competing change without approval',async()=>{
+ const {a,b,state}=await pair();
+ const once={id:'once-baseline',date:'2026-11-18',name:'Original',amount:1000,kind:'income',status:'planned',fromAccountId:null,toAccountId:'rakuten-bank'};
+ await a.upsertOneTime(once);await b.unlock(password);const base=b.captureAssetEditBase();
+ await a.upsertOneTime({...once,amount:2000});await b.refresh();const before=structuredClone(state);
+ let calls=0;b.setAssetConflictResolver(collisions=>{calls++;assert.ok(collisions.some(c=>c.field==='amount'));return false;});
+ await assert.rejects(b.upsertOneTime({...once,amount:3000},undefined,base),CloudEditCancelledError);
+ assert.equal(calls,1);assert.deepEqual(state,before);
+});
+
+test('category edit opened before refresh preserves a separate remote rename',async()=>{
+ const {a,b}=await pair();
+ const category={id:'cat-editor-baseline',name:'Original category',color:'blue'};
+ await a.applyCategoryBatch({upserts:[category],removeIds:[]});await b.unlock(password);
+ const base=b.captureRuleEditBase();
+ await a.applyCategoryBatch({upserts:[{...category,name:'Remote name'}],removeIds:[]});await b.refresh();
+ b.setRuleConflictResolver(()=>{throw Error('independent category edits should not conflict');});
+ await b.applyCategoryBatch({upserts:[{...category,color:'green'}],removeIds:[]},base);
+ assert.deepEqual(b.merchantCategories().find(x=>x.id===category.id),{...category,name:'Remote name',color:'green'});
 });

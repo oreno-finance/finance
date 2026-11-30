@@ -198,7 +198,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
           if(Object.keys(pref).length)next[card.id]=pref;
         }
         validateCardPreferences(next);
-        busy=true;save.disabled=true;status.textContent='';showActivity('カード設定を保存中…','working');
+        busy=true;form.inert=true;save.disabled=true;status.textContent='';showActivity('カード設定を保存中…','working');
         await vault.setCardConfiguration(next,nextDebit,recoveryBase);
         if(revision!==epoch||getVault()!==vault||!vault.unlocked)return;
         dirty=false;status.textContent='';showActivity('カード設定を保存しました。','good');render();onSaved();
@@ -220,7 +220,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
           updateDirty();status.textContent='';
         }}))removeRecovery=offerSettingsDraftRecovery(status);
         status.textContent='';simpleActivity(error instanceof CloudWriteUncertainError?'保存結果を確認できません。最新データを取得してください。':error instanceof Error?error.message:'保存できませんでした。',true);}
-      finally{busy=false;save.disabled=!getVault()?.unlocked;}
+      finally{busy=false;form.inert=false;save.disabled=!getVault()?.unlocked;}
     })();
   });
   render();return{render,preserveRecoveryDrafts:()=>{const vault=getVault();if(dirty&&vault?.unlocked&&!recoveryBase)recoveryBase=vault.captureAssetEditBase();},reset:()=>{epoch++;cancelConfirmation(confirmationOwner);dirty=false;status.textContent='';render();},isDirty:()=>dirty,isBusy:()=>busy||confirmationPending(confirmationOwner)};

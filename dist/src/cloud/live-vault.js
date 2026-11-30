@@ -2060,6 +2060,27 @@ export class LiveVault {
         next.oneTime = items;
         await this.commitAssets(next, undefined, undefined, fundingGuard, undefined, editor);
     }
+    /** Confirm exactly the displayed plan; a changed date/amount/route requires review. */
+    async completeOneTime(expected) {
+        if (!this.key)
+            throw new Error('OneDrive保管庫を解除してください。');
+        const planned = validateOneTime(expected);
+        if (planned.status !== 'planned')
+            throw new CloudEditCancelledError('実行済みにできるのは予定の入出金だけです。');
+        const done = { ...planned, status: 'done' };
+        const editor = this.captureAssetEditBase(), next = clone(editor.document);
+        const check = (current) => {
+            const item = current.oneTime?.find(x => x.id === planned.id);
+            if (!sameContract(item, planned) && !sameContract(item, done))
+                throw new CloudEditCancelledError('入出金の内容が変更または削除されました。最新情報を確認してください。');
+        };
+        check(next);
+        const index = next.oneTime.findIndex(x => x.id === planned.id);
+        if (next.oneTime[index].status === 'done')
+            return;
+        next.oneTime[index] = done;
+        await this.commitAssets(next, undefined, undefined, check, undefined, editor);
+    }
     async deleteOneTime(id) {
         if (!this.key)
             throw new Error('OneDrive保管庫を解除してください。');
