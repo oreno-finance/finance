@@ -21,7 +21,7 @@ const original='12345678-1234-1234-1234-123456789abc';
 function fakeDrive(){
   const folders=new Map([
     ['root/finance','f'],['f/statements','s'],['f/settings','a'],
-    ['f/originals','o'],['o/2026','y'],['y/11','m'],['root/payroll','p'],['p/income','pi'],
+    ['f/originals','o'],['o/2026','y'],['y/11','m'],['root/payroll','p'],['p/statements','pi'],
   ]);
   const files=new Map();const stats={gets:0,downloads:0,retries:0};
   const http=async (url,init={})=>{
@@ -203,7 +203,7 @@ test('v2.2.1: a replaced common ancestor invalidates its other cached descendant
 
 test('Payroll ciphertext reuses the bounded cache only after fresh ID/ETag metadata',async()=>{
   const f=fakeDrive(),file=f.add('pi','2026.enc','small encrypted income');
-  const read=()=>f.api.readPayrollPublishedFile(['income'],'2026.enc',30_000_000);
+  const read=()=>f.api.readPayrollPublishedFile(['statements'],'2026.enc',30_000_000);
   assert.equal((await read()).text,file.text);
   const cold={...f.stats};assert.equal((await read()).text,file.text);
   assert.equal(f.stats.gets,cold.gets+1,'warm read still observes metadata');

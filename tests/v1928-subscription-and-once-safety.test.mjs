@@ -69,8 +69,8 @@ test('one-time draft detects actual edits and reversals, including radios, check
 
 test('all dismissal paths use the same changed-only guard and successful save bypasses it',()=>{
   const code=readFileSync(new URL('../src/ui/assets-settings.ts',import.meta.url),'utf8');
-  assert.match(code,/const onceHasChanges=\(\):boolean=>onceSnapshot\(\)!==onceBaseline/);
-  assert.match(code,/onceBaseline=onceSnapshot\(\);\s*onceDialog\.showModal\(\)/);
+  assert.match(code,/const onceHasChanges=\(\):boolean=>onceDialog\.open&&onceSemanticSnapshot\(\)!==onceBaseline/);
+  assert.match(code,/onceBaseline=onceSemanticSnapshot\(\);\s*onceDialog\.showModal\(\)/);
   assert.match(code,/if\(onceHasChanges\(\)\)\{[\s\S]*?if\(!await requestConfirmation\(\{owner:confirmationOwner,parent:onceDialog,[\s\S]*?destructive:true\}\)\)return/);
   assert.match(code,/\('assets-once-close'\)\.addEventListener\('click',closeOnce\)/);
   assert.match(code,/\('assets-once-cancel'\)\.addEventListener\('click',closeOnce\)/);

@@ -916,3 +916,26 @@ test('targeted post-save sync reads changed rules and repeats the metadata fence
  await a.saveBatch([perfPdf('next','2026-02'),perfPdf('more','2026-03')]);
  assert.deepEqual(calls,{assets:1,rules:1,fence:2});assert.equal(a.merchantRules()[0].displayName,'REMOTE');assert.equal(a.takeMutationWarning(),null);
 });
+
+test('confirmation-only save reuses its locked year snapshot, keeps closing fence and leaves original rows intact',async()=>{
+ const [a,b,mock]=drivers();await a.create(secret);
+ const prior={...statement(),confirmation:'provisional'};
+ await a.saveBatch([{id:'confirm-only',statement:prior}]);
+ const calls={index:0,list:0,year:0,fence:0};const index=mock.readFinanceIndex.bind(mock),list=mock.listYearFiles.bind(mock),read=mock.readYearVault.bind(mock);
+ mock.readFinanceIndex=async()=>{calls.index++;return index();};mock.listYearFiles=async()=>{calls.list++;return list();};mock.readYearVault=async year=>{calls.year++;return read(year);};
+ mock.readFinanceMetadata=async kind=>{if(kind==='index'){calls.fence++;return index();}return null;};
+ mock.writeYearVault=async function(year,text,ref){this.write('year',year,text,ref);return {id:`year-${year}`,etag:`"${this.file('year',year).revision}"`};};
+ const confirmed={...prior,confirmation:'confirmed'};
+ await a.saveBatch([{id:'confirm-only',statement:confirmed}]);
+ assert.deepEqual(calls,{index:1,list:2,year:0,fence:1});
+ assert.deepEqual(a.records()[0].statement,confirmed);
+ await b.unlock(secret);assert.deepEqual(b.records()[0].statement,confirmed);
+});
+
+test('confirmation-only rejects a conditional write conflict without reusing a stale locked snapshot',async()=>{
+ const [a,,mock]=drivers();await a.create(secret);
+ const prior={...statement(),confirmation:'provisional'};await a.saveBatch([{id:'confirm-conflict',statement:prior}]);
+ let attempts=0;mock.writeYearVault=async()=>{attempts++;throw new GraphError(412,'preconditionFailed');};
+ await assert.rejects(a.saveBatch([{id:'confirm-conflict',statement:{...prior,confirmation:'confirmed'}}]),/確定する明細が更新/);
+ assert.equal(attempts,1);assert.equal(a.records()[0].statement.confirmation,'provisional');assert.equal(a.hasPendingYearBatch,false);
+});

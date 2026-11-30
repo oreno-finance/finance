@@ -17,7 +17,7 @@ test('opening a recurring editor does not count as a change or prompt on switchi
   const baseline=recurringDraftSnapshot(initial);
   assert.equal(recurringDraftSnapshot(copy()),baseline);
   assert.equal(recurringSwitchNeedsConfirmation(false,'insurance','internet'),false);
-  assert.match(source,/recurringBaseline=recurringSnapshot\(\);/g);
+  assert.match(source,/recurringBaseline=recurringSemanticSnapshot\(\);/g);
   assert.match(source,/if\(recurringHasChanges\(\)\)\{\s*if\(!await requestConfirmation\(/);
   assert.match(source,/isDirty:\(\)=>onceHasChanges\(\)\|\|recurringHasChanges\(\)/);
   assert.doesNotMatch(source,/editingId=item\.id;dirty=true/);
@@ -44,6 +44,6 @@ test('editing text, amount, select or checkbox prompts before switching to a dif
 test('a new unsaved recurring draft remains protected, but unchanged defaults do not prompt',()=>{
   assert.equal(recurringSwitchNeedsConfirmation(true,null,'internet'),true);
   assert.equal(recurringSwitchNeedsConfirmation(false,null,'internet'),false);
-  assert.match(source,/const recurringHasChanges=\(\):boolean=>recurringSnapshot\(\)!==recurringBaseline/);
+  assert.match(source,/const recurringHasChanges=\(\):boolean=>recurringSemanticSnapshot\(\)!==recurringBaseline/);
   assert.match(source,/recurringSwitchNeedsConfirmation\(recurringHasChanges\(\),editingId,item\.id\)/);
 });

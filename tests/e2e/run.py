@@ -252,19 +252,17 @@ window.financeImportTest={
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
     renderManager();
   },
-  rulesPicker(records,registered){
-    liveVault={unlocked:true,merchantRules:()=>registered,merchantCategories:()=>[],assetSettings:()=>({}),cardPreferenceName:()=>undefined};
+  rulesPicker(records,registered,source=null){
+    const definitions=listCategories({});let categoryWrites=0,ruleWrites=0,failCategory=false;
+    liveVault={unlocked:true,merchantRules:()=>structuredClone(registered),merchantCategories:()=>structuredClone(definitions),assetSettings:()=>({}),cardPreferenceName:()=>undefined,takeMutationWarning:()=>null,
+      async upsertMerchantRule(rule){const {validateRule}=await import('finance-fixture/cloud/merchant-rules.js');const valid=validateRule(rule);const i=registered.findIndex(r=>r.id===valid.id);if(i<0)registered.push(valid);else registered[i]=valid;ruleWrites++;},
+      async applyCategoryBatch(changes){if(failCategory)throw Error('fixture rejected');for(const id of changes.removeIds){const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);}for(const c of changes.upserts){const i=definitions.findIndex(x=>x.id===c.id);if(i<0)definitions.push(c);else definitions[i]=c;}categoryWrites++;}};
+    if(source)analysisSourceProvider=()=>source;
     for(const record of records){statements.push(record.statement);savedIds.set(record.statement,record.id);}
-    for(const id of ['rule-card','recent-merchants-card'])for(const card of CARDS)$(id).append(new Option(card.name,card.id));
+    if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=> 'synthetic-rule-'+String(++n).padStart(6,'0');}
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='rules-view');
-    $('rules-pick-merchant').addEventListener('click',openRecentMerchants);
-    $('recent-merchants-card').addEventListener('change',renderRecentMerchants);
-    $('recent-merchants-search').addEventListener('input',renderRecentMerchants);
-    $('recent-merchants-close').addEventListener('click',()=>$('recent-merchants-dialog').close());
-    $('rules-form').addEventListener('input',updateFixedRulePreview);
-    $('rules-form').addEventListener('change',updateFixedRulePreview);
-    $('rule-reset').addEventListener('click',resetRuleEditor);
-    resetRuleEditor();renderRules();
+    bindMerchantRuleControls();resetRuleEditor();renderRules();
+    window.ruleFixture={dirty:()=>ruleFormHasChanges(),view:v=>showView(v),openFixed:id=>openCardFixedRule({rule:registered.find(r=>r.id===id)}),removeCategory(id){const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);for(const r of registered)if(r.categoryId===id)r.categoryId=null;renderRules();},state:()=>({registered:structuredClone(registered),definitions:structuredClone(definitions),ruleWrites,categoryWrites}),failCategory(v){failCategory=v;},candidate(rule,fixed){populateRuleEditor(rule,fixed,fixedRuleKey(rule),true);},presentation(row,cardId){return merchantPresentation()(row,{cardId});}};
   },
   stored(id){return liveVault.readonlyRecords().find(r=>r.id===id)},
   openUploader(){openImportAddDialog();},
@@ -988,6 +986,13 @@ window.financeImportTest={
                     for theme in ('light','dark'):
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
                         self.assertTrue(page.locator('.assets-balance-form').evaluate_all('forms=>forms.length===4&&forms.every(f=>{const a=f.querySelector("input").getBoundingClientRect(),b=f.querySelector("button").getBoundingClientRect();return b.left>=a.right&&Math.abs(b.bottom-a.bottom)<=2&&f.scrollWidth<=f.clientWidth+2})'))
+                    panel.locator('summary').click()
+                    threshold=page.locator('#balance-warning-rakuten-bank');before=threshold.input_value()
+                    threshold.fill('30000');self.assertTrue(page.evaluate('balanceTest.dirty()'))
+                    threshold.fill(before);self.assertFalse(page.evaluate('balanceTest.dirty()'))
+                    panel.locator('summary').click()
+                    recur=page.locator('#assets-recurring-name');recur.fill('Temporary');self.assertTrue(page.evaluate('balanceTest.dirty()'))
+                    recur.fill('');self.assertFalse(page.evaluate('balanceTest.dirty()'))
                     rak=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True);miz=page.get_by_role('spinbutton',name='みずほ銀行の残高',exact=True)
                     rak.fill('12345');miz.fill('-1')
                     page.get_by_role('button',name='楽天銀行の残高を保存').click();page.wait_for_function('balanceTest.writes.length===1')
@@ -1074,6 +1079,8 @@ window.financeImportTest={
                     form=page.locator('.fixed-cost-form');visible=lambda:form.locator('.fixed-cost-field:visible [name]').evaluate_all('xs=>xs.map(x=>x.name)')
                     self.assertEqual(visible(),['name','amount','method','accountId','category','frequency','startOn','day','priceAction','status','note'])
                     self.assertTrue(form.locator('[name="startOn"]').evaluate('e=>e.readOnly'));self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
+                    form.locator('[name="note"]').fill('temporary');self.assertFalse(form.get_by_role('button',name='保存',exact=True).is_disabled())
+                    form.locator('[name="note"]').fill('元のメモ');self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
                     form.locator('[name="note"]').fill('更新したメモ')
                     form.get_by_role('button',name='保存',exact=True).click()
                     page.wait_for_function('window.financePhase2.writes.length===1')
@@ -1902,7 +1909,7 @@ window.financeImportTest={
                       const {OneDriveTestClient}=await import('finance-fixture/cloud/onedrive-api.js');
                       const generation='12345678-1234-1234-1234-123456789abc';
                       const prefix='https://graph.microsoft.com/v1.0/me/drive/items/app:/';
-                      const base=`finance/versions/${generation}/`,payroll=`payroll/versions/${generation}/income/2026.enc`;
+                      const base=`finance/versions/${generation}/`,payroll=`payroll/versions/${generation}/statements/2026.enc`;
                       const calls=[];let revision=1,deny=false;
                       const item=(name,id,etag='1')=>({name,id,eTag:etag,'@microsoft.graph.downloadUrl':`https://download.test/${id}/${etag}`});
                       const transport=async(url,init={})=>{
@@ -1928,12 +1935,12 @@ window.financeImportTest={
                       };
                       const client=new OneDriveTestClient('fixture-token',transport);
                       await client.appFolderId();client.setVaultDataSet(generation);calls.length=0;
-                      const [rules,assets,years,income]=await Promise.all([client.readMerchantRules(true),client.readAssetSettings(true),client.listYearFiles(true,true),client.readPayrollPublishedFile(['versions',generation,'income'],'2026.enc',1024)]);
+                      const [rules,assets,years,income]=await Promise.all([client.readMerchantRules(true),client.readAssetSettings(true),client.listYearFiles(true,true),client.readPayrollPublishedFile(['versions',generation,'statements'],'2026.enc',1024)]);
                       const year=await client.readListedYearVault(years[0]);
                       const initialGets=calls.filter(x=>x.startsWith(prefix)).length;
                       const initialDownloads=calls.filter(x=>x.startsWith('https://download.test/')).length;
                       revision=2;calls.length=0;
-                      const [r,a,y,p]=await Promise.all([client.readFinanceMetadata('rules'),client.readFinanceMetadata('assets'),client.listYearFiles(true),client.readPayrollPublishedMetadata(['versions',generation,'income'],'2026.enc')]);
+                      const [r,a,y,p]=await Promise.all([client.readFinanceMetadata('rules'),client.readFinanceMetadata('assets'),client.listYearFiles(true),client.readPayrollPublishedMetadata(['versions',generation,'statements'],'2026.enc')]);
                       const closingGets=calls.length,closingOnlyMetadata=calls.every(x=>x.startsWith(prefix));
                       const newAssets=await client.readAssetSettings(true);deny=true;calls.length=0;
                       let denied=false;try{await client.readAssetSettings(true);}catch(e){denied=e.status===403;}
@@ -2723,10 +2730,206 @@ window.financeImportTest={
                     self.assertTrue(evidence.is_visible());self.assertIn('1,200円',evidence.inner_text());self.assertFalse(page.locator('#rule-fixed-cost').is_checked())
                     page.locator('#rule-card').select_option('recruit-jcb');self.assertIn('800円',evidence.inner_text())
                     page.locator('#rule-fixed-cost').check();self.assertTrue(evidence.is_visible());self.assertIn('800円',evidence.inner_text())
-                    page.locator('#rule-reset').click();self.assertFalse(evidence.is_visible())
+                    page.locator('#rule-reset').click();page.locator('.finance-confirm-dialog').get_by_role('button',name='破棄する').click();self.assertFalse(evidence.is_visible())
                     page.locator('#rules-pick-merchant').click();items.filter(has_text='PARTIAL SHOP').click();self.assertEqual(page.locator('#rule-card').input_value(),'recruit-jcb');self.assertIn('650円',evidence.inner_text())
                     page.locator('#rule-pattern').fill('OTHER');self.assertFalse(evidence.is_visible())
                     self.assertTrue(page.locator('.rules-list-tools').evaluate('e=>{const a=e.querySelector("button").getBoundingClientRect(),b=e.querySelector("span").getBoundingClientRect();return a.right<=b.left&&Math.abs(a.top+a.height/2-b.top-b.height/2)<3&&e.scrollWidth<=e.clientWidth+2}'))
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_recent_merchant_picker_focused_predicate_and_original_title(self):
+        html=self.offline_document(import_workspace=True)
+        for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
+            with self.subTest(width=width,theme=theme):
+                context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme=theme,has_touch=width<600)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const rows=['HISTORY A','HISTORY B','HISTORY C','HISTORY D'].map(merchant=>({merchant,usedOn:'2026-11-20',amount:123}));
+                      const records=[{id:'history',statement:{cardId:'smbc-nl',billingMonth:'2026-11',rows}}];
+                      const rule={id:'original-title',pattern:'PRIMARY SHOP',patterns:['SECOND SHOP','THIRD SHOP'],mode:'exact',displayName:'',cardId:null,enabled:true,priority:100,categoryId:'food'};
+                      financeImportTest.rulesPicker(records,[rule,{...rule,id:'custom-title',pattern:'CUSTOM SHOP',patterns:[],displayName:'独自の表示名'}]);
+                    }""")
+                    original=page.locator('.rules-item').filter(has_text='PRIMARY SHOP')
+                    self.assertEqual(original.locator('.rules-item-name').inner_text(),'PRIMARY SHOP / SECOND SHOP / THIRD SHOP')
+                    self.assertEqual(original.locator('.rules-item-source').inner_text(),'完全一致')
+                    self.assertEqual(page.locator('.rules-item').filter(has_text='CUSTOM SHOP').locator('.rules-item-name').inner_text(),'独自の表示名')
+                    original.get_by_role('button',name='編集').click()
+                    primary=page.locator('#rule-pattern');alternatives=page.locator('input[data-rule-alternative]')
+                    button=page.locator('#rules-pick-merchant');picker=page.locator('#recent-merchants-dialog')
+                    def pick(name):
+                        if width<600:button.tap()
+                        else:button.click()
+                        picker.locator('.recent-merchant-item').filter(has_text=name).click()
+                    alternatives.nth(1).focus();pick('HISTORY B')
+                    self.assertEqual(primary.input_value(),'PRIMARY SHOP');self.assertEqual(alternatives.nth(0).input_value(),'SECOND SHOP');self.assertEqual(alternatives.nth(1).input_value(),'HISTORY B')
+                    self.assertTrue(alternatives.nth(1).evaluate('e=>document.activeElement===e'))
+                    self.assertEqual(page.locator('#rule-card').input_value(),'');self.assertEqual(page.locator('#rule-category').input_value(),'food')
+                    self.assertIn('123円',page.locator('#rule-history-evidence').inner_text())
+                    alternatives.nth(0).focus();pick('HISTORY A')
+                    self.assertEqual(alternatives.nth(0).input_value(),'HISTORY A');self.assertEqual(alternatives.nth(1).input_value(),'HISTORY B')
+                    primary.focus();pick('HISTORY C')
+                    self.assertEqual(primary.input_value(),'HISTORY C');self.assertEqual(alternatives.nth(0).input_value(),'HISTORY A')
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===1')
+                    saved=page.evaluate("ruleFixture.state().registered.find(r=>r.id==='original-title')")
+                    self.assertEqual(saved['pattern'],'HISTORY C');self.assertEqual(saved['patterns'],['HISTORY A','HISTORY B']);self.assertEqual(saved['categoryId'],'food');self.assertIsNone(saved['cardId'])
+                    self.assertEqual(page.evaluate('ruleFixture.state().registered.length'),2)
+                    # Removing the focused alternative must not write into a detached input.
+                    page.locator('#rule-pattern-add').click();alternatives.nth(0).focus()
+                    page.locator('.rule-pattern-row').nth(0).get_by_role('button',name='この利用先を削除').click()
+                    self.assertEqual(alternatives.count(),0)
+                    pick('HISTORY D');self.assertEqual(primary.input_value(),'HISTORY D')
+                    self.assertTrue(primary.evaluate('e=>document.activeElement===e'))
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_unsaved_rule_only_confirms_actual_replacement(self):
+        html=self.offline_document(import_workspace=True)
+        for width in (1100,390):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':850},has_touch=width<600)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const first={id:'rule-a',pattern:'SHOP A',mode:'exact',displayName:'',cardId:'smbc-nl',categoryId:'food',enabled:true,priority:100};
+                      const rules=[first,{...first,id:'rule-b',pattern:'SHOP B',categoryId:null}];
+                      financeImportTest.rulesPicker([],rules,{assets:emptyAssets(),rules,records:[],categories:[]});
+                    }""")
+                    confirm=page.locator('.finance-confirm-dialog');pattern=page.locator('#rule-pattern')
+                    edit=lambda name:page.locator('.rules-item').filter(has_text=name).get_by_role('button',name='編集').click()
+                    edit('SHOP A');self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    page.locator('#rule-pattern-add').click();self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    page.locator('input[name="rule-display-choice"][value="custom"]').check()
+                    page.locator('#rule-display-name').fill('Temporary')
+                    page.locator('input[name="rule-display-choice"][value="original"]').check()
+                    self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    page.evaluate("ruleFixture.removeCategory('food')");self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    pattern.fill('CHANGED');self.assertTrue(page.evaluate('ruleFixture.dirty()'))
+                    page.evaluate("ruleFixture.view('subscriptions')");self.assertEqual(confirm.count(),0)
+                    page.evaluate("ruleFixture.openFixed('rule-a')");self.assertEqual(pattern.input_value(),'CHANGED');self.assertEqual(confirm.count(),0)
+                    edit('SHOP A');self.assertEqual(pattern.input_value(),'CHANGED');self.assertEqual(confirm.count(),0)
+                    page.locator('.rules-item').filter(has_text='SHOP A').get_by_role('button',name='無効にする').click()
+                    confirm.get_by_role('button',name='編集を続ける').click();self.assertEqual(pattern.input_value(),'CHANGED');self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0)
+                    edit('SHOP B');confirm.get_by_role('button',name='編集を続ける').click();self.assertEqual(pattern.input_value(),'CHANGED')
+                    pattern.fill('SHOP A');self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    edit('SHOP B');self.assertEqual(pattern.input_value(),'SHOP B');self.assertEqual(confirm.count(),0)
+                    pattern.fill('UNSAVED');page.locator('#rule-reset').click();confirm.get_by_role('button',name='破棄する').click();self.assertEqual(pattern.input_value(),'')
+                    self.assertFalse(page.evaluate('ruleFixture.dirty()'))
+                    page.evaluate("ruleFixture.view('import');document.getElementById('paste-pane').open=true");page.locator('#paste-input').fill('synthetic unsaved paste')
+                    page.evaluate("ruleFixture.view('home');ruleFixture.view('import')")
+                    self.assertEqual(page.locator('#paste-input').input_value(),'synthetic unsaved paste');self.assertEqual(confirm.count(),0)
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
+    def test_merchant_rule_save_original_names_and_category_palette(self):
+        html=self.offline_document(import_workspace=True)
+        for width,theme in ((1100,'light'),(390,'dark'),(320,'light')):
+            with self.subTest(width=width,theme=theme):
+                context=self.browser.new_context(viewport={'width':width,'height':850},color_scheme=theme)
+                try:
+                    page=context.new_page();page.set_default_timeout(6000);errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate('''async()=>{
+                      await import('finance-fixture/main.js');
+                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      const rule={id:'saved-ordinary-rule',pattern:'LEGACY SHOP',mode:'exact',displayName:'旧表示名',cardId:'smbc-nl',enabled:true,priority:100,categoryId:'food'};
+                      const fixed={...rule,id:'saved-fixed-rule',pattern:'FIXED SHOP',fixedCost:{frequency:'monthly',state:'active',startOn:'2026-01-01'}};
+                      const assets=emptyAssets();assets.fixedCosts=[{id:'legacy-fixed-demo',name:'Legacy',payment:'card',cardId:'smbc-nl',merchantKey:'smbc-nl|legacy shop',startOn:'2026-01-01',endOn:null,frequency:'monthly',pauses:[]}];
+                      const records=[{id:'history',statement:{cardId:'smbc-nl',billingMonth:'2026-11',rows:[{merchant:'HISTORY SHOP',usedOn:'2026-11-20',amount:100},{merchant:'MULTI SHOP',usedOn:'2026-11-20',amount:200}]}},{id:'history2',statement:{cardId:'recruit-jcb',billingMonth:'2026-11',rows:[{merchant:'MULTI SHOP',usedOn:'2026-11-19',amount:300}]}}];
+                      const rules=[rule,fixed,{...rule,id:'saved-multi-rule',pattern:'MULTI SHOP',cardId:null},{...rule,id:'saved-exact-rule',pattern:'EXACT SHOP'}];financeImportTest.rulesPicker(records,rules,{assets,rules,records:[]});
+                      document.documentElement.dataset.theme=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+                    }''')
+                    state=lambda:page.evaluate('ruleFixture.state()')
+                    # Legacy recurring metadata must not implicitly turn on the ordinary rule checkbox.
+                    page.locator('.rules-item').filter(has_text='LEGACY SHOP').get_by_role('button',name='編集').click()
+                    self.assertFalse(page.locator('#rule-fixed-cost').is_checked());self.assertEqual(page.locator('#rule-display-name').input_value(),'旧表示名')
+                    page.locator('#rule-card').select_option('');page.locator('input[name="rule-mode-choice"][value="contains"]').check()
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===1')
+                    self.assertNotIn('fixedCost',next(r for r in state()['registered'] if r['id']=='saved-ordinary-rule'))
+                    # Selecting an unregistered history item from a saved fixed-rule editor starts a new rule.
+                    page.locator('.rules-item').filter(has_text='FIXED SHOP').get_by_role('button',name='編集').click()
+                    self.assertTrue(page.locator('#rule-fixed-cost').is_checked())
+                    page.locator('#rules-pick-merchant').click();page.locator('.recent-merchant-item').filter(has_text='HISTORY SHOP').click()
+                    self.assertFalse(page.locator('#rule-fixed-cost').is_checked());self.assertTrue(page.locator('#rule-display-name').is_hidden())
+                    page.locator('#rule-category').select_option('food');page.locator('#rule-card').select_option('')
+                    self.assertTrue(page.locator('.rules-category-select').evaluate('e=>{const a=e.querySelector("span").getBoundingClientRect(),b=e.querySelector("select").getBoundingClientRect();return a.right<=b.left&&b.width>0&&e.scrollWidth<=e.clientWidth+2}'))
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===2')
+                    history=next(r for r in state()['registered'] if r['pattern']=='HISTORY SHOP');self.assertEqual(history['displayName'],'');self.assertNotIn('fixedCost',history)
+                    self.assertTrue(next(r for r in state()['registered'] if r['id']=='saved-fixed-rule')['fixedCost'])
+                    self.assertEqual(page.evaluate('ruleFixture.presentation({merchant:"ＨＩＳＴＯＲＹ ＳＨＯＰ"},"smbc-nl").name'),'ＨＩＳＴＯＲＹ ＳＨＯＰ')
+                    # Fixed-cost validation is still enforced when explicitly enabled.
+                    page.locator('#rule-pattern').fill('NEW SHOP');page.locator('#rule-fixed-cost').check();page.locator('#rule-save').click()
+                    self.assertEqual(state()['ruleWrites'],2)
+                    page.locator('#rule-fixed-cost').uncheck();page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===3')
+                    # An unsaved fixed-cost candidate can become an ordinary rule without retaining phantom history.
+                    page.evaluate("ruleFixture.candidate({id:'preview-rule',pattern:'CANDIDATE SHOP',mode:'exact',displayName:'',cardId:'smbc-nl',enabled:true,priority:100,categoryId:null},{frequency:'monthly',state:'active',startOn:'2026-01-01'})")
+                    self.assertTrue(page.locator('#rule-fixed-cost').is_checked());page.locator('#rule-fixed-cost').uncheck()
+                    page.locator('#rule-card').select_option('');page.locator('input[name="rule-mode-choice"][value="prefix"]').check()
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===4')
+                    self.assertNotIn('fixedCost',next(r for r in state()['registered'] if r['pattern']=='CANDIDATE SHOP'))
+                    # Explicitly enabled fixed cost with a valid exact single-card route remains supported.
+                    page.locator('#rule-pattern').fill('VALID FIXED');page.locator('#rule-card').select_option('smbc-nl')
+                    page.locator('#rule-fixed-cost').check();page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===5')
+                    self.assertEqual(next(r for r in state()['registered'] if r['pattern']=='VALID FIXED')['fixedCost']['state'],'active')
+                    # Reproduce the reported operation: edit an existing all-card rule and simply enable fixed costs.
+                    page.locator('.rules-item').filter(has_text='HISTORY SHOP').get_by_role('button',name='編集').click()
+                    page.locator('#rule-fixed-cost').check()
+                    self.assertTrue(page.locator('#rule-fixed-route').is_visible())
+                    self.assertEqual(page.locator('#rule-fixed-card').input_value(),'smbc-nl')
+                    self.assertEqual(page.locator('#rule-fixed-pattern').input_value(),'HISTORY SHOP')
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===6')
+                    matches=[r for r in state()['registered'] if r['pattern']=='HISTORY SHOP']
+                    self.assertEqual(len(matches),2)
+                    self.assertEqual(next(r for r in matches if r['id']==history['id']),history)
+                    route=next(r for r in matches if r['id']!=history['id']);self.assertEqual(route['cardId'],'smbc-nl');self.assertEqual(route['mode'],'exact');self.assertEqual(route['categoryId'],'food');self.assertEqual(route['fixedCost']['state'],'active')
+                    # A broader rule with no uniquely identifiable payment route requires an explicit card and name.
+                    page.locator('.rules-item').filter(has_text='LEGACY SHOP').get_by_role('button',name='編集').click();page.locator('#rule-fixed-cost').check()
+                    self.assertEqual(page.locator('#rule-fixed-card').input_value(),'')
+                    page.locator('#rule-fixed-card').select_option('recruit-jcb');page.locator('#rule-fixed-pattern').fill('LEGACY SHOP SUBSCRIPTION')
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===7')
+                    self.assertEqual(next(r for r in state()['registered'] if r['id']=='saved-ordinary-rule')['mode'],'contains')
+                    self.assertEqual(next(r for r in state()['registered'] if r['pattern']=='LEGACY SHOP SUBSCRIPTION')['fixedCost']['state'],'active')
+                    # A known exact single-card rule is updated in place, not duplicated.
+                    page.locator('.rules-item').filter(has_text='EXACT SHOP').get_by_role('button',name='編集').click();page.locator('#rule-fixed-cost').check()
+                    self.assertTrue(page.locator('#rule-fixed-route').is_hidden());page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===8')
+                    self.assertTrue(next(r for r in state()['registered'] if r['id']=='saved-exact-rule')['fixedCost']);self.assertEqual(len([r for r in state()['registered'] if r['pattern']=='EXACT SHOP']),1)
+                    # Never guess the card when the same merchant appears on two cards.
+                    page.locator('.rules-item').filter(has_text='MULTI SHOP').get_by_role('button',name='編集').click();page.locator('#rule-fixed-cost').check()
+                    self.assertEqual(page.locator('#rule-fixed-card').input_value(),'');page.locator('#rule-save').click();self.assertEqual(state()['ruleWrites'],8)
+                    page.locator('#rule-fixed-card').select_option('recruit-jcb');self.assertEqual(page.locator('#rule-fixed-pattern').input_value(),'MULTI SHOP')
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===9')
+                    self.assertEqual(next(r for r in state()['registered'] if r['id']=='saved-multi-rule')['cardId'],None)
+                    self.assertEqual(next(r for r in state()['registered'] if r['pattern']=='MULTI SHOP' and r.get('fixedCost'))['cardId'],'recruit-jcb')
+                    # One palette for creation; existing rows stay compact with a native select and live swatch.
+                    page.locator('#rules-category-jump').click();dialog=page.locator('#categories-dialog');new=dialog.locator('#rules-category-color-picker')
+                    self.assertEqual(new.get_by_role('button').count(),12);self.assertEqual(new.locator('details,summary,select').count(),0)
+                    self.assertTrue(new.get_by_role('button',name='桃',exact=True).is_visible())
+                    self.assertTrue(new.locator('.category-color-options').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+                    self.assertTrue(new.get_by_role('button',name='桃',exact=True).locator('.rules-category-dot').evaluate('e=>getComputedStyle(e).backgroundColor==="rgb(215, 103, 164)"'))
+                    new.get_by_role('button',name='桃',exact=True).click();self.assertEqual(new.get_by_role('button',name='桃',exact=True).get_attribute('aria-pressed'),'true')
+                    page.locator('#rules-category-name').fill('テスト分類');page.locator('#rules-category-add').click()
+                    row=dialog.locator('.rules-category-row').filter(has=page.get_by_role('textbox',name='テスト分類の名前'))
+                    self.assertEqual(dialog.locator('.category-color-picker').count(),1)
+                    self.assertEqual(row.locator('details,summary').count(),0);self.assertEqual(row.locator('select').count(),1)
+                    color=row.get_by_role('combobox',name='テスト分類の色');self.assertEqual(color.input_value(),'pink')
+                    self.assertTrue(color.evaluate('e=>getComputedStyle(e).appearance==="auto"&&getComputedStyle(e).backgroundImage==="none"'))
+                    color.select_option('green');self.assertEqual(color.input_value(),'green')
+                    self.assertTrue(row.locator('.rules-category-dot').evaluate('e=>getComputedStyle(e).backgroundColor==="rgb(67, 167, 120)"'))
+                    self.assertTrue(row.evaluate('e=>{const [n,c,d]=e.children;const a=n.getBoundingClientRect(),b=c.getBoundingClientRect(),z=d.getBoundingClientRect();return a.right<=b.left&&b.right<=z.left&&e.scrollWidth<=e.clientWidth+1}'))
+                    self.assertEqual(state()['categoryWrites'],0)
+                    page.evaluate('ruleFixture.failCategory(true)');page.locator('#categories-dialog-save').click();page.wait_for_function('document.getElementById("rules-category-status").classList.contains("bad")')
+                    self.assertTrue(dialog.is_visible());self.assertEqual(row.locator('select').input_value(),'green');self.assertEqual(state()['categoryWrites'],0)
+                    page.evaluate('ruleFixture.failCategory(false)');page.locator('#categories-dialog-save').click();dialog.wait_for(state='hidden')
+                    self.assertEqual(state()['categoryWrites'],1);self.assertEqual(next(c for c in state()['definitions'] if c['name']=='テスト分類')['color'],'green')
+                    page.locator('#rules-category-jump').click();self.assertEqual(dialog.locator('.rules-category-row').filter(has=page.get_by_role('textbox',name='テスト分類の名前')).locator('select').input_value(),'green')
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -2871,6 +3074,8 @@ window.financeImportTest={
                     }''')
                     page.locator('input[name="card-setting-selected"][value="rakuten-mizuho"]').check()
                     panel=page.locator('.card-setting-item:visible');date=panel.locator('.card-setting-rate-edit input[type=date]');operation=panel.get_by_label('変更予定の操作')
+                    original_date=date.input_value();date.fill(page.evaluate('pointSchedule.earlier'));self.assertTrue(page.evaluate('pointSchedule.ui.isDirty()'))
+                    date.fill(original_date);self.assertFalse(page.evaluate('pointSchedule.ui.isDirty()'))
                     earlier=page.evaluate('pointSchedule.earlier');date.fill(earlier)
                     self.assertTrue(page.evaluate('pointSchedule.ui.isDirty()'))
                     page.locator('#settings-card-save').click()
@@ -3267,6 +3472,98 @@ window.financeImportTest={
         finally:
             context.close()
 
+
+    def test_payroll_direct_projection_and_read_boundary(self):
+        html=self.offline_document()
+        context=self.browser.new_context(viewport={'width':390,'height':850},is_mobile=True,has_touch=True)
+        try:
+            page=context.new_page();errors=[]
+            page.on('pageerror',lambda exc:errors.append(str(exc)))
+            page.route('**/*',lambda route:route.abort());page.set_content(html)
+            result=page.evaluate('''async()=>{
+              const {projectPayrollAnnual,combineAnnualProjections,adaptPayrollSource}=await import('finance-fixture/cloud/payroll-bridge.js');
+              const {OneDriveTestClient}=await import('finance-fixture/cloud/onedrive-api.js');
+              const row={id:101,revision:2,form:{targetMonth:'2026-12',paymentDate:'2027-01-25',job:'main',kind:'salary',net:'200000',gross:'250000',taxable:'230000',incomeTax:'9999'},fileName:'synthetic-private.pdf',originalId:'11111111-2222-4333-8444-555555555555',originalMonth:'2026-12',pdfSize:100};
+              const current=combineAnnualProjections([projectPayrollAnnual({format:'payroll-annual-v1',records:[],deleted:[101]},'2025'),projectPayrollAnnual({format:'payroll-annual-v1',records:[row],deleted:[]},'2026')]);
+              const old=adaptPayrollSource({format:'payroll-income-v1',year:'2027',records:[{id:101,revision:2,paymentDate:row.form.paymentDate,targetMonth:row.form.targetMonth,job:'main',kind:'salary',netPaymentYen:200000,grossPaymentYen:250000,taxablePaymentYen:230000}]}).entries;
+              const legacy={...row,revision:undefined,form:{...row.form,targetMonth:'2026-03',net:'',gross:'',taxable:''}};
+              const latest=combineAnnualProjections([projectPayrollAnnual({format:'payroll-annual-v1',records:[legacy],deleted:[]},'2025'),projectPayrollAnnual({format:'payroll-annual-v1',records:[{...row,revision:1}],deleted:[]},'2026')]);
+              const legacyOnly=combineAnnualProjections([projectPayrollAnnual({format:'payroll-annual-v1',records:[legacy],deleted:[]},'2025')]);
+              const calls=[];let busy=true;const api=new OneDriveTestClient('fixture-token',async(url,init={})=>{
+                if((init.method??'GET')!=='GET')throw Error('unexpected write');calls.push(url);
+                if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'app'});
+                if(url.endsWith('/app:/payroll-write-lock-v1.bin'))return busy?Response.json({name:'payroll-write-lock-v1.bin',id:'lock',eTag:'active'}):Response.json({error:{code:'itemNotFound'}},{status:404});
+                if(url.endsWith('/app:/payroll/statements/2026.enc'))return Response.json({name:'2026.enc',id:'annual',eTag:'same','@microsoft.graph.downloadUrl':'https://download.test/annual'});
+                if(url==='https://download.test/annual')return new Response('synthetic-ciphertext');
+                throw Error('Unexpected read');
+              });
+              await api.appFolderId();const locked=!!await api.readPayrollWriteLockMetadata();busy=false;const released=await api.readPayrollWriteLockMetadata()===null;
+              await api.readPayrollPublishedFile(['statements'],'2026.enc',30_000_000);await api.readPayrollPublishedFile(['statements'],'2026.enc',30_000_000);
+              let denied=0;for(const parts of [['originals'],['year-end-assist'],['income']]){try{await api.readPayrollPublishedMetadata(parts,'2026.enc');}catch{denied++;}}
+              return {legacyRank:latest[0].netPay===200000&&latest[0].revision===1,legacyBlank:legacyOnly[0].netPay===0&&legacyOnly[0].taxablePay===null&&legacyOnly[0].revision===1,same:JSON.stringify(current)===JSON.stringify(old),noDetail:!JSON.stringify(current).includes('synthetic-private')&&!JSON.stringify(current).includes('incomeTax'),locked,released,denied,downloads:calls.filter(url=>url==='https://download.test/annual').length};
+            }''')
+            self.assertEqual(result,{'legacyRank':True,'legacyBlank':True,'same':True,'noDetail':True,'locked':True,'released':True,'denied':3,'downloads':1})
+            self.assertFalse(errors,errors)
+        finally:context.close()
+
+    def test_payroll_direct_annual_read_and_cutover(self):
+        # Real WebCrypto and compiled bridge over a mocked read-only transport.
+        # Fulfilled loopback fixture grants a secure context without external network.
+        html=self.offline_document()
+        context=self.browser.new_context(viewport={'width':390,'height':850},is_mobile=True,has_touch=True)
+        try:
+            page=context.new_page();errors=[]
+            page.on('pageerror',lambda exc:errors.append(str(exc)))
+            url=self.base+'/tests/e2e/finance-fixture.html'
+            page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=html) if route.request.url==url else route.abort())
+            page.goto(url)
+            result=page.evaluate('''async()=>{
+              const {PayrollReadSession,adaptPayrollSource}=await import('finance-fixture/cloud/payroll-bridge.js');
+              const {OneDriveTestClient}=await import('finance-fixture/cloud/onedrive-api.js');
+              const pass='synthetic-annual-passphrase',enc=new TextEncoder(),salt=crypto.getRandomValues(new Uint8Array(16));
+              const b64=bytes=>{const a=new Uint8Array(bytes);let text='';for(let i=0;i<a.length;i+=16384)text+=String.fromCharCode(...a.subarray(i,i+16384));return btoa(text);};
+              const base=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
+              const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt']);
+              const encrypted=async(kind,data)=>{const iv=crypto.getRandomValues(new Uint8Array(12));const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(kind==='index'?'Payroll OneDrive index v1':'Payroll OneDrive annual records v1')},key,enc.encode(JSON.stringify(data)));return JSON.stringify({format:'payroll-cloud-envelope-v1',kind,salt:b64(salt),iterations:310000,iv:b64(iv),data:b64(body)});};
+              const form={targetMonth:'2026-12',paymentDate:'2027-01-25',job:'main',kind:'salary',net:'200000',gross:'250000',taxable:'230000',incomeTax:'9999'};
+              const row={id:101,revision:2,form,employerId:'emp_'+'a'.repeat(32),originalId:'11111111-2222-4333-8444-555555555555',originalMonth:'2026-12',pdfSize:123,fileName:'synthetic-private.pdf'};
+              let version=1,lock=false,missing=false,index=await encrypted('index',{format:'payroll-index-v1',years:['2026'],incomeYears:['2027']});
+              let annual=await encrypted('year',{format:'payroll-annual-v1',records:[row],deleted:[]}),annualETag='small';
+              const cacheLimit=8*1024*1024;
+              if(annual.length*2>=cacheLimit)throw Error('small fixture exceeds cache budget');
+              const calls=[],notFound=()=>Response.json({error:{code:'itemNotFound'}},{status:404});
+              const item=(name,id,etag)=>({name,id,eTag:etag,'@microsoft.graph.downloadUrl':`https://download.test/${id}/${etag}`});
+              const api=new OneDriveTestClient('fixture-token',async(url,init={})=>{
+                if((init.method??'GET')!=='GET')throw Error('unexpected write');calls.push(url);
+                if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'app'});
+                if(url.endsWith('/app:/payroll'))return Response.json({id:'payroll',folder:{}});
+                if(url.endsWith('/app:/payroll-write-lock-v1.bin'))return lock?Response.json({name:'payroll-write-lock-v1.bin',id:'lock',eTag:'active'}):notFound();
+                if(url.endsWith('/payroll:/index.enc'))return Response.json(item('index.enc','index',String(version)));
+                if(url.endsWith('/app:/payroll/statements/2026.enc')||url.endsWith('/annual-folder:/2026.enc'))return missing?notFound():Response.json(item('2026.enc','annual',annualETag));
+                if(url.endsWith('/payroll:/statements'))return missing?notFound():Response.json({id:'annual-folder',folder:{}});
+                if(url.startsWith('https://download.test/index/'))return new Response(index);
+                if(url.startsWith('https://download.test/annual/'))return new Response(annual);
+                throw Error('Unexpected read');
+              });
+              const {session,items}=await PayrollReadSession.connectAndRefresh(api,pass,()=>{});
+              const old=adaptPayrollSource({format:'payroll-income-v1',year:'2027',records:[{id:101,revision:2,employerId:row.employerId,paymentDate:form.paymentDate,targetMonth:form.targetMonth,job:form.job,kind:form.kind,netPaymentYen:200000,grossPaymentYen:250000,taxablePaymentYen:230000}]}).entries;
+              version=2;index=await encrypted('index',{format:'payroll-index-v2',years:['2026']});const next=await session.refresh();
+              const downloads=()=>calls.filter(url=>url.startsWith('https://download.test/annual/')).length;
+              const downloadCount=downloads();
+              // The large authenticated payload must decode, but exceeds the existing
+              // 8 MiB UTF-16 encrypted cache budget. Keep the production limit intact.
+              annual=await encrypted('year',{format:'payroll-annual-v1',records:[{...row,form:{...form,syntheticDetail:'x'.repeat(4_000_000)}}],deleted:[]});annualETag='large';
+              if(annual.length*2<=cacheLimit||annual.length>30_000_000)throw Error('large fixture outside intended bounds');
+              const largeFirst=await session.refresh(),largeAgain=await session.refresh();
+              const largeSame=JSON.stringify(largeFirst)===JSON.stringify(old)&&JSON.stringify(largeAgain)===JSON.stringify(old);
+              const largeDownloads=downloads()-downloadCount;
+              lock=true;let blocked=false;try{await session.refresh();}catch(e){blocked=e.message.includes('保存処理中');}
+              lock=false;missing=true;let rejected=false;try{await session.refresh();}catch(e){rejected=e.message.includes('見つかりません');}
+              return {same:JSON.stringify(items)===JSON.stringify(old)&&JSON.stringify(next)===JSON.stringify(old),noDetail:!JSON.stringify(items).includes('synthetic-private')&&!JSON.stringify(items).includes('incomeTax'),downloadCount,largeSame,largeDownloads,blocked,rejected,noLegacy:!calls.some(url=>url.includes('/income/'))};
+            }''')
+            self.assertEqual(result,{'same':True,'noDetail':True,'downloadCount':1,'largeSame':True,'largeDownloads':2,'blocked':True,'rejected':True,'noLegacy':True})
+            self.assertFalse(errors,errors)
+        finally:context.close()
 
     def test_payroll_revocation_and_late_results(self):
         html=self.offline_document()

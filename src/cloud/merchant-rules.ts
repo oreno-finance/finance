@@ -90,6 +90,7 @@ export interface MerchantRule {
   /** Additional alternatives sharing this rule's display name, category and priority. */
   patterns?: string[];
   mode: MatchMode;
+  /** Empty string explicitly preserves each original issuer merchant name. */
   displayName: string;
   cardId: string | null;
   enabled: boolean;
@@ -149,7 +150,7 @@ function validateRuleFixedCost(rule:MerchantRule):RuleFixedCost|undefined {
 export function validateRule(rule:MerchantRule): MerchantRule {
   if(!rule || typeof rule!=='object' || typeof rule.id!=='string' || !/^[a-zA-Z0-9-]{6,80}$/.test(rule.id) ||
     typeof rule.pattern!=='string' || !normalizeMerchant(rule.pattern) || rule.pattern.length>200 ||
-    !allowed.has(rule.mode) || typeof rule.displayName!=='string' || !rule.displayName.trim() || rule.displayName.length>120 ||
+    !allowed.has(rule.mode) || typeof rule.displayName!=='string' || (rule.displayName!==''&&!rule.displayName.trim()) || rule.displayName.length>120 ||
     (rule.cardId!==null && (typeof rule.cardId!=='string' || !/^[a-z0-9-]{1,60}$/.test(rule.cardId))) ||
     typeof rule.enabled!=='boolean' || !Number.isSafeInteger(rule.priority) || rule.priority<0 || rule.priority>1000 ||
     (rule.categoryId !== undefined && rule.categoryId !== null && !categoryIds.has(rule.categoryId) && !customCategoryId.test(rule.categoryId)))

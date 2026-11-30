@@ -1,6 +1,6 @@
 /** Read-only, minimal bridge contract for Payroll -> Finance.
- * The producer belongs in Payroll. Finance must never need payroll PDFs,
- * line items or Payroll's internal storage schema to calculate income.
+ * The projection contract is kept separate from Payroll annual storage.
+ * Downstream Finance code never needs PDFs or detailed salary fields.
  * No raw income documents or decryption keys are persisted by this module.
  */
 export const PAYROLL_INCOME_FORMAT = 'payroll-income-v1' as const;

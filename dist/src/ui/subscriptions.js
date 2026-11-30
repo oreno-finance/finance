@@ -46,7 +46,7 @@ export function initSubscriptions(deps) {
         throw new Error('固定費管理画面が見つかりません。');
     let tab = 'registered', busy = false, notice = '';
     let editing = null;
-    let baseline = '', initialAmount = '', initialTerms = null;
+    let baseline = '', rawBaseline = '', initialAmount = '', initialTerms = null;
     let newContractId = null;
     let futurePaymentDate = null, futurePriceDate = null;
     const confirmationOwner = {};
@@ -241,8 +241,10 @@ export function initSubscriptions(deps) {
     const set = (name, value) => { input(name).value = value; };
     const get = (name) => input(name).value;
     const formSnapshot = () => JSON.stringify([...form.elements].filter(e => (e instanceof HTMLInputElement || e instanceof HTMLSelectElement || e instanceof HTMLTextAreaElement) && e.name !== 'priceKindChoice').map(e => [e.name, e.value]));
-    const isDirty = () => editorOpen() && formSnapshot() !== baseline;
-    const resetDirty = () => { baseline = formSnapshot(); };
+    // Hidden controls are retained for switching modes, not part of the saved draft.
+    const semanticSnapshot = () => JSON.stringify([...form.elements].filter(e => (e instanceof HTMLInputElement || e instanceof HTMLSelectElement || e instanceof HTMLTextAreaElement) && e.name !== 'priceKindChoice' && (e.name === 'priceKind' || !e.closest('.fixed-cost-field')?.hasAttribute('hidden'))).map(e => [e.name, e.value]));
+    const isDirty = () => editorOpen() && semanticSnapshot() !== baseline;
+    const resetDirty = () => { baseline = semanticSnapshot(); rawBaseline = formSnapshot(); };
     const origin = () => editing?.contract ?? editing?.bank;
     const readTerms = () => ({ payment: get('method'), cardId: get('method') === 'card' ? get('cardId') : null,
         merchantKey: get('method') === 'card' && get('merchant').trim() ? cardRecurringKey(get('cardId'), get('merchant').trim()) : null,
@@ -357,7 +359,7 @@ export function initSubscriptions(deps) {
         initialAmount = '';
         futurePaymentDate = null;
         futurePriceDate = null;
-        baseline = '';
+        baseline = rawBaseline = '';
         error.textContent = '';
         form.reset();
         context.textContent = '';
@@ -373,7 +375,7 @@ export function initSubscriptions(deps) {
             return;
         if (revision !== epoch || editing !== item || !dialog.open || busy || deps.vault() !== vault || !vault?.unlocked || formSnapshot() !== snapshot)
             return;
-        for (const [name, value] of JSON.parse(baseline))
+        for (const [name, value] of JSON.parse(rawBaseline))
             set(name, value);
         error.textContent = '';
         updateConditional();
@@ -491,7 +493,7 @@ export function initSubscriptions(deps) {
         }
         for (const { rule, charge, categoryId, status } of fixedCostRuleViews(source, today)) {
             const categoryName = source.categories.find(c => c.id === categoryId)?.name ?? '未分類';
-            list.push({ kind: 'card', id: rule.fixedCost.legacyId ?? rule.id, name: rule.displayName, amount: charge?.amount ?? 0, frequency: rule.fixedCost.frequency,
+            list.push({ kind: 'card', id: rule.fixedCost.legacyId ?? rule.id, name: rule.displayName || rule.pattern, amount: charge?.amount ?? 0, frequency: rule.fixedCost.frequency,
                 payment: source.assets.cardPreferences?.[rule.cardId ?? '']?.name ?? CARDS.find(c => c.id === rule.cardId)?.name ?? 'カード', status, priceKind: 'fixed', rule, automatic: true, unknownAmount: !charge, usedOn: charge?.usedOn, previousRoute: charge?.previousRoute, categoryName });
         }
         for (const [key, decision] of Object.entries(decisions)) {
@@ -860,7 +862,7 @@ export function initSubscriptions(deps) {
             button.disabled = busy;
     }
     function reset() { epoch++; newContractId = null; cancelConfirmation(confirmationOwner); tab = 'registered'; busy = false; form.inert = false; notice = ''; if (dialog.open)
-        dialog.close(); editing = null; initialTerms = null; initialAmount = ''; futurePaymentDate = null; futurePriceDate = null; baseline = ''; save.disabled = false; form.reset(); input('category').replaceChildren(); input('cardId').replaceChildren(); input('paymentDate').removeAttribute('min'); input('statusDate').removeAttribute('min'); context.textContent = ''; equivalent.textContent = ''; error.textContent = ''; histories.replaceChildren(); root.replaceChildren(); }
+        dialog.close(); editing = null; initialTerms = null; initialAmount = ''; futurePaymentDate = null; futurePriceDate = null; baseline = rawBaseline = ''; save.disabled = false; form.reset(); input('category').replaceChildren(); input('cardId').replaceChildren(); input('paymentDate').removeAttribute('min'); input('statusDate').removeAttribute('min'); context.textContent = ''; equivalent.textContent = ''; error.textContent = ''; histories.replaceChildren(); root.replaceChildren(); }
     const openFixedCost = (id) => { const source = deps.source(); const item = source ? itemsFromSource(source).find(x => x.id === id) : undefined; if (item)
         openDetails(item); };
     const selectCandidates = () => { tab = 'candidate'; };
