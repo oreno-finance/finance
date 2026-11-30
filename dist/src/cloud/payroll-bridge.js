@@ -155,17 +155,22 @@ export function combineAnnualProjections(groups) {
 export class PayrollWriteBusyError extends Error {
     constructor() { super('Payrollの保存処理中です。完了後に再取得してください。'); this.name = 'PayrollWriteBusyError'; }
 }
+/** A read raced a writer; the previous verified projection remains valid for this session. */
+export class PayrollReadChangedError extends Error {
+}
 /** Key is non-extractable and lives in memory until Finance is locked/closed. */
 export class PayrollReadSession {
     client;
     key;
     salt;
     generation;
-    constructor(client, key, salt, generation) {
+    indexId;
+    constructor(client, key, salt, generation, indexId) {
         this.client = client;
         this.key = key;
         this.salt = salt;
         this.generation = generation;
+        this.indexId = indexId;
     }
     static async open(client, passphrase) {
         const file = await client.readPayrollPublishedFile([], 'index.enc', 1_000_000);
@@ -176,7 +181,7 @@ export class PayrollReadSession {
             throw Error('Payrollの暗号索引のソルトが不正です。');
         const key = await keyFrom(passphrase, head.salt);
         const ix = indexCheck(await decoded(head, key, indexAAD));
-        return { session: new PayrollReadSession(client, key, head.salt, ix.generation), file, ix };
+        return { session: new PayrollReadSession(client, key, head.salt, ix.generation, file.id), file, ix };
     }
     static async connect(client, passphrase) {
         return (await this.open(client, passphrase)).session;
@@ -190,8 +195,8 @@ export class PayrollReadSession {
     }
     async refresh() {
         const file = await this.client.readPayrollPublishedFile([], 'index.enc', 1_000_000);
-        if (!file)
-            throw Error('Payrollの索引が見つかりません。');
+        if (!file || file.id !== this.indexId)
+            throw Error('Payrollの索引が見つかりません。保管庫を確認してください。');
         const head = envelope(file.text, 'index');
         if (head.salt !== this.salt)
             throw Error('Payroll側でパスフレーズが変更されました。再接続してください。');
@@ -228,10 +233,13 @@ export class PayrollReadSession {
         for (let start = 0; start < versions.length; start += 4) {
             const checks = await Promise.all(versions.slice(start, start + 4).map(async (before) => unchanged(before, await this.client.readPayrollPublishedMetadata(paths, before.name))));
             if (checks.some(valid => !valid))
-                throw Error('Payrollの年度明細が取得中に更新されました。再取得してください。');
+                throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
         }
-        if (!unchanged(file, await this.client.readPayrollPublishedMetadata([], 'index.enc')))
+        const closingIndex = await this.client.readPayrollPublishedMetadata([], 'index.enc');
+        if (!closingIndex || closingIndex.id !== file.id)
             throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
+        if (!unchanged(file, closingIndex))
+            throw new PayrollReadChangedError('Payrollの索引が取得中に更新されました。再取得してください。');
         if (await this.client.readPayrollWriteLockMetadata())
             throw new PayrollWriteBusyError();
         return combineAnnualProjections(groups);

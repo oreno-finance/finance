@@ -347,3 +347,27 @@ test('Graph書込みヘッダー・本文の期限超過とセッション準備
   await assert.rejects(stalled.httpWithReadTimeout('https://graph.microsoft.com/test',{method:'DELETE'}),e=>e.name==='GraphWriteTimeoutError');
  }finally{globalThis.setTimeout=original;}
 });
+
+test('refresh recovery releases only a previously completed marker; it does not start another save',async()=>{
+ const {s,api}=fixture();const release=await api.acquireVaultMutation(guard);s.mode='delete-rejected';await assert.rejects(release(),/403/);s.mode='normal';
+ const from=s.requests.length;await api.recoverCompletedVaultMutation(guard);assert.equal(s.marker,null);
+ assert.deepEqual(s.requests.slice(from).map(r=>r.method),['GET','GET','DELETE']);
+ await api.recoverCompletedVaultMutation(guard);assert.equal(s.requests.length,from+3);
+});
+test('refresh recovery never deletes successors, uncertain writes or active locks',async()=>{
+ for(const mode of ['successor','uncertain','active','nonempty','failed']){
+   const {s,api}=fixture(),release=await api.acquireVaultMutation(guard);
+   if(mode==='uncertain'){
+     s.mode='lost-uncommitted';await assert.rejects(api.uploadDatedOriginal(id(1),'synthetic-cipher','2026-01'));await assert.rejects(release());
+   }else if(mode!=='active'){
+     s.mode='delete-rejected';await assert.rejects(release());s.mode='normal';
+     if(mode==='successor')s.marker={...s.marker,id:'marker-successor'};
+     if(mode==='nonempty')s.children=[{id:'unexpected-child'}];
+     if(mode==='failed')s.mode='delete-rejected';
+   }
+   const before=s.deleteCalls;
+   if(mode==='active'||mode==='uncertain')await api.recoverCompletedVaultMutation(guard);
+   else await assert.rejects(api.recoverCompletedVaultMutation(guard));
+   assert.ok(s.marker);assert.equal(s.deleteCalls,before+(mode==='failed'?1:0));
+ }
+});

@@ -1292,10 +1292,11 @@ function attachSource(statement, source) {
     if (source)
         pendingSources.set(statement, source);
 }
-function replaceCloudRecords(records, redraw = true) {
+function replaceCloudRecords(records, redraw = true, preserveSelection = false) {
     // Never discard an unsaved local draft while reloading remote data.
     if (pending().length && statements.length)
         throw new Error('未保存の編集があるため再読み込みできません。');
+    const selected = preserveSelection && active() ? savedIds.get(active()) : undefined;
     statements.splice(0);
     activeIndex = -1;
     for (const record of records) {
@@ -1308,8 +1309,10 @@ function replaceCloudRecords(records, redraw = true) {
         importedSignatures.set(statement, statementSignature(statement));
         statements.push(statement);
     }
-    if (statements.length)
-        activeIndex = 0;
+    if (statements.length) {
+        const index = selected ? statements.findIndex(s => savedIds.get(s) === selected) : -1;
+        activeIndex = index >= 0 ? index : 0;
+    }
     if (redraw)
         render();
 }
@@ -1622,7 +1625,7 @@ async function refreshCloud(interactive = true) {
             if (keepStatementBaseline)
                 render();
             else
-                replaceCloudRecords(fresh);
+                replaceCloudRecords(fresh, true, true);
             // Assets also owns the NISA/Payroll controls on the settings page.
             if (!$('assets-page').classList.contains('hidden') || !$('settings-view').classList.contains('hidden'))
                 assetsUi?.render();
@@ -3199,6 +3202,7 @@ async function saveRule(rule, submittedFromEditor = false) {
     $('rules-sync-status').className = 'rules-sync-status';
     $('rules-sync-status').textContent = '';
     showActivity('利用先ルールを保存中…', 'working');
+    let saved = false;
     try {
         await vault.upsertMerchantRule(rule, submittedFromEditor ? ruleRecoveryBase : undefined);
         if (editingRuleId === rule.id || (submittedFromEditor && editingRuleId === editor && rule.id === splitRuleId)) {
@@ -3209,7 +3213,7 @@ async function saveRule(rule, submittedFromEditor = false) {
         }
         $('rules-sync-status').textContent = '';
         operationResult('利用先ルールを保存しました。');
-        render();
+        saved = true;
     }
     catch (error) {
         const unknown = error instanceof CloudWriteUncertainError;
@@ -3236,7 +3240,13 @@ async function saveRule(rule, submittedFromEditor = false) {
         rulesBusy = false;
         form.inert = false;
         $('rule-save').disabled = false;
-        renderRules();
+        if (saved) {
+            render();
+            if (filesBusy && !revisionBusy)
+                renderRules();
+        }
+        else
+            renderRules();
     }
 }
 async function deleteRule(rule) {
@@ -3260,6 +3270,7 @@ async function deleteRule(rule) {
     rulesBusy = true;
     if (editingRuleId === rule.id)
         form.inert = true;
+    let saved = false;
     try {
         $('rules-sync-status').textContent = '';
         showActivity('利用先ルールを削除中…', 'working');
@@ -3270,7 +3281,7 @@ async function deleteRule(rule) {
             resetRuleEditor();
         $('rules-sync-status').textContent = '';
         operationResult('利用先ルールを削除しました。');
-        render();
+        saved = true;
     }
     catch (error) {
         const unknown = error instanceof CloudWriteUncertainError;
@@ -3279,7 +3290,13 @@ async function deleteRule(rule) {
     finally {
         rulesBusy = false;
         form.inert = false;
-        renderRules();
+        if (saved) {
+            render();
+            if (filesBusy && !revisionBusy)
+                renderRules();
+        }
+        else
+            renderRules();
     }
 }
 async function refreshVaultControls() {
@@ -4613,7 +4630,7 @@ function init() {
         canNavigate: () => confirmInterruption('認証画面へ移動'),
         recoveryPending: () => !!(liveVault?.hasPendingYearBatch || liveVault?.hasSettingsWriteRecovery),
         runRecoveryAuthentication: async (run) => {
-            if (!(liveVault?.hasPendingYearBatch || liveVault?.hasSettingsWriteRecovery) || interruptionState().busy.length || currentModal !== null || $('legacy-cleanup-dialog').open)
+            if (interruptionState().busy.length || currentModal !== null || $('legacy-cleanup-dialog').open)
                 throw new Error('実行中の操作が完了してから再認証してください。');
             cloudRefreshing = true;
             updateCloudStatus();
@@ -4626,6 +4643,8 @@ function init() {
                 updateCloudStatus();
                 render();
             }
+            if (!liveVault?.unlocked && !interruptionState().unsaved.length)
+                await startCloud();
         },
         confirmationContext,
         onRecoverSaveLock: async (approve, purpose) => {

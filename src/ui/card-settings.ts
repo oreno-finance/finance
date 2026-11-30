@@ -167,6 +167,11 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
       try{
         const settings=recoveryBase?.document??vault.assetSettings(),prior=settings.cardPreferences??{};
         if(JSON.stringify([prior,settings.cardDebitAccounts??{},settings.cardDebitAccountHistory??{}])!==configurationBaseline)throw new Error('カード設定が更新されました。最新情報を確認して編集し直してください。');
+        // An untouched local draft is not a request to confirm remote state.
+        // Recovery and explicit schedule changes must still use the save path.
+        if(draftSnapshot()===draftBaseline&&!recoveryBase&&!vault.hasUnconfirmedSettings){
+          simpleActivity('変更はありません。');return;
+        }
         const next:Record<string,CardPreference>={};
         const nextDebit:Record<string,AssetAccountId>={};
         for(const card of CARDS){

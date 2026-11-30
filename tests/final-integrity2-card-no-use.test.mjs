@@ -5,6 +5,8 @@ import {LiveVault,CloudWriteUncertainError,CardNoUseRefreshRequired} from './hel
 import {GraphError,OneDriveTestClient} from '../dist/src/cloud/onedrive-api.js';
 import {monthlyReport} from '../dist/src/summary/monthly-summary.js';
 import {emptyAssets} from '../dist/src/cloud/assets.js';
+import {encryptIndex} from '../dist/src/cloud/cloud-crypto.js';
+import {emptyIndex} from '../dist/src/cloud/layout.js';
 import {estimatedCardFixedBills} from '../dist/src/cloud/card-fixed-estimates.js';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const phrase='synthetic words for this isolated vault';
@@ -167,4 +169,23 @@ test('v2.2.1: delete reuses assets read under the mutation lease and still check
  ga.writeYearVault=async(...args)=>{const saved=await write(...args);const old=state.get('assets');state.set('assets',{...old,rev:old.rev+1});return saved;};
  await a.delete('bill-a');assert.match(a.takeMutationWarning(),/削除は確認できましたが/);
  assert.deepEqual(calls,[['body',true],['fence',true]]);assert.equal(a.records().length,0);
+});
+
+// No-use confirmation needs the same generation and full year validation.
+// v4 can reuse the already authenticated index from its own mutation lease.
+test('利用なし確認はv4の同一操作内の索引を再利用し、旧形式は従来の確認を維持する',async()=>{
+ for(const format of ['v3','v4']){
+  const {a,ga}=await fixture();
+  if(format==='v4'){
+   await ga.writeFinanceIndex(await encryptIndex(emptyIndex(),a.key,a.salt,null,'v4'),ga.read('index'));
+   await a.refresh();
+  }
+  let reads=0,lists=0;
+  const read=ga.readFinanceIndex.bind(ga),list=ga.listYearFiles.bind(ga);
+  ga.readFinanceIndex=async()=>{reads++;return read();};
+  ga.listYearFiles=async()=>{lists++;return list();};
+  await a.setCardNoUseMonth(month,true);
+  assert.equal(reads,format==='v4'?2:3);
+  assert.equal(lists,1);assert.deepEqual(flags(a),[month]);
+ }
 });

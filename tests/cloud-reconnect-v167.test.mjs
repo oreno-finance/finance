@@ -15,7 +15,7 @@ test('reconnect button remains available with a cached account and allows accoun
   const handler=cloud.split("$('cloud-login').addEventListener('click'")[1]?.split("$('cloud-reauth').addEventListener('click'")[0]??'';
   assert.match(handler,/await graphClientWithoutRedirect\(\)/);
   assert.match(handler,/loginRedirect\(\{scopes:SCOPES,\.\.\./);
-  assert.match(cloud,/await instance.acquireTokenRedirect\(\{scopes:SCOPES,account:current,prompt:'login'\}\)/);
+  assert.match(cloud,/await instance.acquireTokenPopup\(\{scopes:SCOPES,account:current,prompt:'login'\}\)/);
   assert.match(cloud,/await instance.loginRedirect\(\{scopes:SCOPES,prompt:'select_account'\}\)/);
   assert.doesNotMatch(handler,/if\(!reauthenticationRequired\)return/);
 });

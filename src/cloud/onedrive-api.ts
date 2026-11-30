@@ -29,7 +29,7 @@ export class UploadChunkTimeoutError extends Error {
 export class UploadSessionTimeoutError extends Error {
   constructor(){super('OneDriveのアップロード準備が時間内に完了しませんでした。再試行してください。');this.name='UploadSessionTimeoutError';}
 }
-class GraphReadTimeoutError extends Error {
+export class GraphReadTimeoutError extends Error {
   constructor(timeoutMs:number){super(`OneDriveの読み取りが${Math.ceil(timeoutMs/1000)}秒以内に完了しませんでした。`);this.name='GraphReadTimeoutError';}
 }
 export class GraphWriteTimeoutError extends Error {
@@ -72,12 +72,7 @@ export class OneDriveTestClient {
     guard();const parent=await this.folderPath([FINANCE_DIR],true);
     if(!parent)throw new Error('保管庫の操作領域を確認できません。');
     guard();
-    if(this.completedMarker?.parent===parent){
-      const previous=this.completedMarker;
-      const current=await this.readRecoveryMarker(parent,previous.id);guard();
-      if(current)await this.releaseMutationMarker(current,guard);
-      this.completedMarker=null;
-    }
+    await this.releaseCompletedMarker(parent,guard);
     guard();let item:DriveItem;
     try{
       const response=await this.graph(`/me/drive/items/${encodeURIComponent(parent)}/children`,{
@@ -136,6 +131,23 @@ export class OneDriveTestClient {
     });
     }finally{this.mutationAcquiring=false;}
     });
+  }
+  private async releaseCompletedMarker(parent:string,guard:()=>void):Promise<void>{
+    if(this.completedMarker?.parent!==parent)return;
+    const previous=this.completedMarker;
+    const current=await this.readRecoveryMarker(parent,previous.id);guard();
+    if(current)await this.releaseMutationMarker(current,guard);
+    this.completedMarker=null;
+  }
+  /** Recover only a completed marker owned by this client, without starting a write. */
+  async recoverCompletedVaultMutation(guard:()=>void):Promise<void>{
+    if(!this.completedMarker)return;
+    if(this.mutationLease||this.mutationAcquiring)throw new VaultOperationBusyError();
+    this.mutationAcquiring=true;
+    try{
+      guard();const parent=await this.folderPath([FINANCE_DIR],false);guard();
+      if(parent)await this.releaseCompletedMarker(parent,guard);
+    }finally{this.mutationAcquiring=false;}
   }
   /** Read-only inspection. Never infer ownership or expiry from the marker age. */
   async inspectVaultMutationLock():Promise<{state:'absent'|'present';createdAt:string|null}>{

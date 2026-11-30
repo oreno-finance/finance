@@ -1003,9 +1003,10 @@ function attachSource(statement: ParsedStatement, source?: LocalSource): void {
   if (source) pendingSources.set(statement, source);
 }
 
-function replaceCloudRecords(records: VaultRecordView[],redraw=true): void {
+function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSelection=false): void {
   // Never discard an unsaved local draft while reloading remote data.
   if (pending().length && statements.length) throw new Error('未保存の編集があるため再読み込みできません。');
+  const selected=preserveSelection&&active()?savedIds.get(active()!):undefined;
   statements.splice(0);
   activeIndex=-1;
   for(const record of records) {
@@ -1017,7 +1018,7 @@ function replaceCloudRecords(records: VaultRecordView[],redraw=true): void {
     importedSignatures.set(statement,statementSignature(statement));
     statements.push(statement);
   }
-  if(statements.length)activeIndex=0;
+  if(statements.length){const index=selected?statements.findIndex(s=>savedIds.get(s)===selected):-1;activeIndex=index>=0?index:0;}
   if(redraw)render();
 }
 function appendCloudRecordsKeepingDrafts(records:VaultRecordView[],redraw=true):void {
@@ -1267,7 +1268,7 @@ async function refreshCloud(interactive=true):Promise<boolean> {
     // Never overwrite local state if a different vault has been connected.
     if(current!==liveVault||!current.unlocked)throw new Error('更新中に保管庫が変更されました。');
     const payrollHint=current.payrollCredentialHint();
-    if(keepStatementBaseline)render();else replaceCloudRecords(fresh);
+    if(keepStatementBaseline)render();else replaceCloudRecords(fresh,true,true);
     // Assets also owns the NISA/Payroll controls on the settings page.
     if(!$('assets-page').classList.contains('hidden')||!$('settings-view').classList.contains('hidden'))assetsUi?.render();
     if(!$('settings-view').classList.contains('hidden'))cardSettingsUi?.render();
@@ -2414,6 +2415,7 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
   rulesBusy=true;form.inert=true;$<HTMLButtonElement>('rule-save').disabled=true;
   $('rules-sync-status').className='rules-sync-status';$('rules-sync-status').textContent='';
   showActivity('利用先ルールを保存中…','working');
+  let saved=false;
   try {
     await vault.upsertMerchantRule(rule,submittedFromEditor?ruleRecoveryBase:undefined);
     if(editingRuleId===rule.id||(submittedFromEditor&&editingRuleId===editor&&rule.id===splitRuleId)){
@@ -2421,7 +2423,7 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
     }
     $('rules-sync-status').textContent='';
     operationResult('利用先ルールを保存しました。');
-    render();
+    saved=true;
   } catch(error) {
     const unknown=error instanceof CloudWriteUncertainError;
     const draftValid=()=>valid()&&editingRuleId===editor&&ruleFormFingerprint()===submitted;
@@ -2434,7 +2436,11 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
         if(acknowledged){fixedRuleDraft=acknowledged.fixedCost;fixedDraftKey=acknowledged.fixedCost?fixedRuleKey(acknowledged):undefined;ruleEditorBaseline=submittedDraft;}
       }}))removeRecovery=offerSettingsDraftRecovery($('rules-sync-status'));
     operationResult(`利用先ルールの${unknown?'保存結果未確認':'保存失敗'}：${error instanceof Error?error.message:'不明なエラー'}。${unknown?'最新データを取得して確認してください。':'編集内容を保持しています。'}`,unknown?'warn':'bad');
-  } finally{rulesBusy=false;form.inert=false;$<HTMLButtonElement>('rule-save').disabled=false;renderRules();}
+  } finally{
+    rulesBusy=false;form.inert=false;$<HTMLButtonElement>('rule-save').disabled=false;
+    if(saved){render();if(filesBusy&&!revisionBusy)renderRules();}
+    else renderRules();
+  }
 }
 async function deleteRule(rule:MerchantRule):Promise<void> {
   const vault=liveVault,epoch=lockSequence;
@@ -2448,17 +2454,21 @@ async function deleteRule(rule:MerchantRule):Promise<void> {
   if(!unchanged()||editingRuleId!==editor||ruleFormFingerprint()!==fingerprint){toast('ルールまたは入力が更新されました。再確認してください。');return;}
   const form=$<HTMLFormElement>('rules-form');
   rulesBusy=true;if(editingRuleId===rule.id)form.inert=true;
+  let saved=false;
   try {
     $('rules-sync-status').textContent='';showActivity('利用先ルールを削除中…','working');
     await vault.removeMerchantRule(rule.id);
     if(epoch!==lockSequence||liveVault!==vault)return;
     if(editingRuleId===rule.id)resetRuleEditor();
     $('rules-sync-status').textContent='';
-    operationResult('利用先ルールを削除しました。');render();
+    operationResult('利用先ルールを削除しました。');saved=true;
   } catch(error) {
     const unknown=error instanceof CloudWriteUncertainError;
     operationResult(`利用先ルールの${unknown?'削除結果未確認':'削除失敗'}：${error instanceof Error?error.message:'不明なエラー'}。${unknown?'最新データを取得して確認してください。':''}`,unknown?'warn':'bad');
-  } finally{rulesBusy=false;form.inert=false;renderRules();}
+  } finally{
+    rulesBusy=false;form.inert=false;
+    if(saved){render();if(filesBusy&&!revisionBusy)renderRules();}else renderRules();
+  }
 }
 
 async function refreshVaultControls():Promise<void> {
@@ -3384,10 +3394,11 @@ function init(): void {
     canNavigate:()=>confirmInterruption('認証画面へ移動'),
     recoveryPending:()=>!!(liveVault?.hasPendingYearBatch||liveVault?.hasSettingsWriteRecovery),
     runRecoveryAuthentication:async run=>{
-      if(!(liveVault?.hasPendingYearBatch||liveVault?.hasSettingsWriteRecovery)||interruptionState().busy.length||currentModal!==null||$<HTMLDialogElement>('legacy-cleanup-dialog').open)
+      if(interruptionState().busy.length||currentModal!==null||$<HTMLDialogElement>('legacy-cleanup-dialog').open)
         throw new Error('実行中の操作が完了してから再認証してください。');
       cloudRefreshing=true;updateCloudStatus();render();
       try{await run();}finally{cloudRefreshing=false;updateCloudStatus();render();}
+      if(!liveVault?.unlocked&&!interruptionState().unsaved.length)await startCloud();
     },
     confirmationContext,
     onRecoverSaveLock:async (approve,purpose)=>{

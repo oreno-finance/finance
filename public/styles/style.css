@@ -1097,7 +1097,5 @@ body{overflow:hidden}
 .cloud-auth-state[data-state="temporary"]{color:var(--warning,#b7791f)}
 
 /* Finance v1.9.31: stale Payroll preview is never silently treated as current. */
-.assets-payroll-stale {display:flex;align-items:flex-start;gap:.55rem;margin-top:.7rem;font-size:.9rem;line-height:1.5;}
-.assets-payroll-stale input {flex:none;margin-top:.3rem;}
 
 .rule-fixed-settings{margin-bottom:17px}.rule-fixed-settings .rules-check{padding-bottom:8px}.rule-fixed-settings .rules-field{margin-bottom:8px}.rule-fixed-settings .rule-fixed-evidence{padding:0;margin:0;overflow-wrap:anywhere}.rule-fixed-settings [hidden]{display:none!important}.rule-fixed-settings #rule-history-evidence{margin:0 0 9px}

@@ -2581,11 +2581,14 @@ export class LiveVault {
                         guard();
                         let writeReturned = false, writeAttempted = false;
                         try {
-                            await this.withMutation(guard, async () => {
+                            await this.withMutation(guard, async (_lease, index) => {
                                 if (noUse?.confirmed) {
                                     let current;
+                                    // The v4 index was authenticated under this same mutation lease.
+                                    // Older layouts retain their independent observation; no evidence
+                                    // survives the lease or a generation change.
                                     try {
-                                        current = await this.readCurrent(key, this.salt, undefined, guard);
+                                        current = await this.readCurrent(key, this.salt, this.activeWriterV4 ? index : undefined, guard);
                                         guard();
                                     }
                                     catch (error) {
@@ -3525,6 +3528,10 @@ export class LiveVault {
                         throw new CloudEditCancelledError('別の保存操作が進行中か保存ロックが残っています。完了後に最新データを取得してください。');
                 }
             };
+            if (!lease && !inspectPending && !this.hasPendingYearBatch && !this.hasUnconfirmedSettings && typeof this.client.recoverCompletedVaultMutation === 'function') {
+                await this.client.recoverCompletedVaultMutation(() => { verifyLocalRevision(); guard(); });
+                guard();
+            }
             await verifyRemoteLock();
             guard();
             const targeted = hint && lease && !this.hasUnconfirmedSettings && typeof this.client.readFinanceMetadata === 'function';

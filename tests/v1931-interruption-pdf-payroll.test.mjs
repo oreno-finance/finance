@@ -52,13 +52,11 @@ test('oversized and excessive-page PDFs are rejected before extraction',async()=
   assert.match(code,/finally \{\s*active\.removeEventListener\(\x27abort\x27,abort\);\s*const cleanup=destroy\(\);/);
 });
 
-test('stale Payroll data are retained in memory but excluded until explicit opt-in',()=>{
+test('temporarily stale Payroll data remain available only for the same verified session',()=>{
   assert.match(payroll,/const lastVerified=payrollOwner===vault&&payrollSyncedAt>0/);
-  assert.match(payroll,/payrollStale=lastVerified/);
-  assert.match(payroll,/if\(!lastVerified\)\{clearPayroll\(\);\}/);
-  assert.match(payroll,/payrollStale&&payrollUseStale&&payrollOwner===vault/);
-  assert.match(payroll,/payrollUseStale=\(event.target as HTMLInputElement\).checked/);
-  assert.match(payroll,/payrollStale=false;payrollUseStale=false/);
-  assert.match(html,/id="assets-payroll-stale"/);
-  assert.match(html,/id="assets-payroll-use-stale" type="checkbox"/);
+  assert.match(payroll,/const retained=lastVerified&&temporary/);
+  assert.match(payroll,/if\(retained\)\{payrollSynced=false;payrollStale=true;\}else clearPayroll\(\)/);
+  assert.match(payroll,/payrollOwner===vault&&\(payrollSynced\|\|payrollStale\)/);
+  assert.doesNotMatch(payroll,/payrollUseStale/);
+  assert.doesNotMatch(html,/id="assets-payroll-use-stale"/);
 });

@@ -195,7 +195,7 @@ async function silentToken(instance:MsalInstance,user:MsalAccount,forceRefresh=f
       reauthenticationRequired=kind==='interaction';
       authState=kind==='interaction'?'reauth':'temporary';
       updateUi();
-      throw new Error(authErrorMessage(kind));
+      throw new Error(authErrorMessage(kind),{cause:error});
     }
     if(account()?.homeAccountId!==user.homeAccountId||
        (result.account&&result.account.homeAccountId!==user.homeAccountId))
@@ -258,11 +258,12 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     const instance=msal,id=activeId,user=account()?.homeAccountId,input=$<HTMLInputElement>('cloud-client-id').value.trim(),stored=localStorage.getItem(CLIENT_KEY);
     return ()=>instance===msal&&id===activeId&&user===account()?.homeAccountId&&input===$<HTMLInputElement>('cloud-client-id').value.trim()&&stored===localStorage.getItem(CLIENT_KEY);
   }
-  // A redirect reloads the page and destroys the in-memory recovery plan.
+  // A redirect reloads the page and destroys in-memory drafts and recovery plans.
   // Reauthenticate only the existing account, in a user-initiated popup.
   async function recoverAuthentication(instance:MsalInstance,current:MsalAccount|null):Promise<boolean> {
-    if(!handlers.recoveryPending?.())return false;
-    if(!current||!handlers.runRecoveryAuthentication)throw new Error('保存結果未確認の保管庫と同じアカウントを確認してください。');
+    const recovering=!!handlers.recoveryPending?.();
+    if(!current){if(recovering)throw new Error('保存結果未確認の保管庫と同じアカウントを確認してください。');return false;}
+    if(!handlers.runRecoveryAuthentication)throw new Error('再認証を開始できません。');
     const auth=authContext(),valid=handlers.confirmationContext();
     await handlers.runRecoveryAuthentication(async()=>{
       let result:MsalResult;
@@ -271,7 +272,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       if(!auth()||!valid()||!result.accessToken||result.account?.homeAccountId!==current.homeAccountId)
         throw new Error('同じMicrosoftアカウントで再認証してください。編集中の内容は保持しています。');
       reauthenticationRequired=false;lastAuthIssue=null;authState='connected';updateUi();
-      status('再認証しました。保存結果を確認して再開してください。','ok');
+      status(recovering?'再認証しました。保存結果を確認して再開してください。':'再認証しました。編集内容を保持しています。','ok');
     });
     return true;
   }
@@ -338,8 +339,8 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     const current=account();
     // Explicitly interactive even if cached credentials exist. No sign-out,
     // no clearing another account's cached token, no unattended redirect.
-    if(current)await instance.acquireTokenRedirect({scopes:SCOPES,account:current,prompt:'login'});
-    else await instance.loginRedirect({scopes:SCOPES,prompt:'select_account'});
+    if(current)throw new Error('Microsoftアカウントが切り替わりました。再試行してください。');
+    await instance.loginRedirect({scopes:SCOPES,prompt:'select_account'});
   });});
   $('cloud-switch-account').addEventListener('click',()=>{void action(async()=>{
     const instance=await ensureMsal();

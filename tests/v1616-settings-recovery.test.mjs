@@ -104,6 +104,8 @@ test('v2.0.3 recovery authentication uses only an explicit same-account popup an
   ctx.authState='reauth';resultAccount='account-b';await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);assert.equal(ctx.authState,'reauth');
   resultAccount='account-a';valid=false;await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);valid=true;
   reject=true;await assert.rejects(ctx.recover(instance,account),/ポップアップ/);assert.equal(pending,true);
-  pending=false;assert.equal(await ctx.recover(instance,account),false);assert.equal(popupCalls,4);
+  pending=false;reject=false;assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');
+  assert.equal(await ctx.recover(instance,null),false);assert.equal(popupCalls,5);
+  pending=true;await assert.rejects(ctx.recover(instance,null),/同じアカウント/);
   assert.match(ts,/hasPendingYearBatch\)unsaved\.push/);assert.doesNotMatch(ts,/hasPendingYearBatch\)busy\.push/);
 });
