@@ -1980,10 +1980,13 @@ export class LiveVault {
         guard();
         let writeReturned=false,writeAttempted=false;
         try {
-          await this.withMutation(guard,async()=>{
+          await this.withMutation(guard,async(_lease,index)=>{
           if(noUse?.confirmed){
             let current:Awaited<ReturnType<LiveVault['readCurrent']>>;
-            try{current=await this.readCurrent(key,this.salt,undefined,guard);guard();}
+            // The v4 index was authenticated under this same mutation lease.
+            // Older layouts retain their independent observation; no evidence
+            // survives the lease or a generation change.
+            try{current=await this.readCurrent(key,this.salt,this.activeWriterV4?index:undefined,guard);guard();}
             catch(error){guard();throw new CardNoUseRefreshRequired('最新のカード明細を確認できないため「利用なし」の保存を停止しました。');}
             if([...current.shards.values()].some(shard=>shard.document.records.some(record=>statementPeriod(record.statement)===noUse.month)))
               throw new CardNoUseRefreshRequired('OneDriveにカード明細がある月は「利用なし」と確認できません。最新データを取得してください。');
@@ -2628,6 +2631,9 @@ export class LiveVault {
         if(lock.state==='present')throw new CloudEditCancelledError('別の保存操作が進行中か保存ロックが残っています。完了後に最新データを取得してください。');
       }
     };
+    if(!lease&&!inspectPending&&!this.hasPendingYearBatch&&!this.hasUnconfirmedSettings&&typeof this.client.recoverCompletedVaultMutation==='function'){
+      await this.client.recoverCompletedVaultMutation(()=>{verifyLocalRevision();guard();});guard();
+    }
     await verifyRemoteLock();guard();
     const targeted=hint&&lease&&!this.hasUnconfirmedSettings&&typeof this.client.readFinanceMetadata==='function';
     const [current,rules,assets]=await measureFinancePhase('vault.refresh',async()=>{

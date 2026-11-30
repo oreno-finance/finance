@@ -118,6 +118,7 @@ export function initSubscriptions(deps) {
     field('frequency', '支払周期', 'select', [['monthly', '毎月'], ['yearly', '毎年'], ['weekly', '毎週']]);
     field('startOn', '契約開始日', 'date');
     field('paymentDate', '適用日', 'date');
+    field('priceDate', '料金の適用日', 'date');
     field('priceAction', '将来の料金変更予定', 'select', [['append', '新しい変更を追加'], ['revise', '最新の変更予定を修正'], ['cancel', '変更予定を取り消す']]);
     field('paymentAction', '将来の支払条件の変更予定', 'select', [['append', '新しい変更を追加'], ['revise', '最新の変更予定を修正'], ['cancel', '変更予定を取り消す']]);
     field('month', '支払月（毎年の場合）', 'select', Array.from({ length: 12 }, (_, i) => [String(i + 1), `${i + 1}月`]));
@@ -280,30 +281,49 @@ export function initSubscriptions(deps) {
             if (futurePriceDate)
                 shown.add('priceAction');
             const route = get('paymentAction'), price = get('priceAction');
-            const editPrice = price !== 'cancel' && (amountChanged() || price === 'revise');
-            if (editPrice || (route !== 'cancel' && (termsChanged() || route === 'revise')))
-                shown.add('paymentDate');
-            if (shown.has('paymentDate')) {
-                const today = localDate(), dates = [today, existing.startOn];
+            const editPrice = price !== 'cancel' && (amountChanged() || price === 'revise' || !!futurePriceDate && price === 'append');
+            const editRoute = route !== 'cancel' && (termsChanged() || route === 'revise' || !!futurePaymentDate && route === 'append');
+            const split = !!futurePaymentDate || editRoute && !!futurePriceDate;
+            const today = localDate(), dates = [today, existing.startOn];
+            const priceMin = () => { const prices = existing.pricing ?? []; return [...dates, price === 'revise' ? nextDay(today) : futurePriceDate ? nextDay(futurePriceDate) : prices.at(-1)?.effectiveOn ?? existing.startOn, ...(price === 'revise' ? [nextDay(prices.at(-2).effectiveOn)] : [])].sort().at(-1); };
+            const routeMin = () => { const history = contractPaymentHistory(existing); return [...dates, route === 'revise' ? nextDay(today) : history.length === 1 && today < existing.startOn ? existing.startOn : nextDay(history.at(-1).effectiveOn), ...(route === 'revise' ? [nextDay(history.at(-2).effectiveOn)] : [])].sort().at(-1); };
+            const configure = (name, min, preferred, role) => {
+                const control = input(name), previous = control.dataset.defaultDate;
+                const next = preferred && preferred >= min ? preferred : min;
+                if (!control.value || control.dataset.dateRole !== role || control.value === previous)
+                    control.value = next;
+                control.min = min;
+                control.dataset.defaultDate = next;
+                control.dataset.dateRole = role;
+                shown.add(name);
+            };
+            if (split) {
                 if (editPrice) {
-                    const prices = existing.pricing ?? [];
-                    dates.push(price === 'revise' ? nextDay(today) : futurePriceDate ? nextDay(futurePriceDate) : prices.at(-1)?.effectiveOn ?? existing.startOn);
-                    if (price === 'revise')
-                        dates.push(nextDay(prices.at(-2).effectiveOn));
+                    const shared = input('paymentDate'), priceControl = input('priceDate');
+                    if (shared.dataset.dateRole === 'price' && shared.value !== shared.dataset.defaultDate) {
+                        priceControl.value = shared.value;
+                        priceControl.dataset.dateRole = 'price';
+                    }
+                    configure('priceDate', priceMin(), price === 'revise' ? futurePriceDate : null, 'price');
                 }
-                if (route !== 'cancel' && (termsChanged() || route === 'revise')) {
-                    const history = contractPaymentHistory(existing);
-                    dates.push(route === 'revise' ? nextDay(today) : history.length === 1 && today < existing.startOn ? existing.startOn : nextDay(history.at(-1).effectiveOn));
-                    if (route === 'revise')
-                        dates.push(nextDay(history.at(-2).effectiveOn));
+                if (editRoute)
+                    configure('paymentDate', routeMin(), route === 'revise' ? futurePaymentDate : null, 'route');
+            }
+            else if (editPrice || editRoute) {
+                const priceControl = input('priceDate'), shared = input('paymentDate');
+                if (editPrice && !editRoute && priceControl.value && priceControl.value !== priceControl.dataset.defaultDate) {
+                    shared.value = priceControl.value;
+                    shared.dataset.dateRole = 'price';
                 }
-                const min = dates.sort().at(-1), previousMin = input('paymentDate').min;
-                input('paymentDate').min = min;
-                if (!get('paymentDate') || (get('paymentDate') === previousMin && min !== previousMin))
-                    set('paymentDate', min);
+                const min = [...(editPrice ? [priceMin()] : []), ...(editRoute ? [routeMin()] : [])].sort().at(-1);
+                const preferred = editPrice && price === 'revise' ? futurePriceDate : editRoute && route === 'revise' ? futurePaymentDate : null;
+                configure('paymentDate', min, preferred, editPrice && editRoute ? 'both' : editPrice ? 'price' : 'route');
             }
             else
                 set('paymentDate', '');
+            if (!split || !editPrice)
+                set('priceDate', '');
+            input('paymentDate').closest('label').querySelector('span').textContent = split ? '支払条件の適用日' : '適用日';
         }
         for (const box of form.querySelectorAll('.fixed-cost-field')) {
             const control = box.querySelector('[name]');
@@ -336,10 +356,6 @@ export function initSubscriptions(deps) {
         clear.disabled = !isDirty();
         save.disabled = busy || (!creating && !isDirty());
     }
-    input('priceAction').addEventListener('change', () => { if (get('priceAction') === 'revise' && futurePriceDate)
-        set('paymentDate', futurePriceDate); });
-    input('paymentAction').addEventListener('change', () => { if (get('paymentAction') === 'revise' && futurePaymentDate)
-        set('paymentDate', futurePaymentDate); });
     form.addEventListener('input', event => { const target = event.target; if (target instanceof HTMLInputElement && target.name === 'priceKindChoice' && target.checked)
         set('priceKind', target.value); updateConditional(); });
     form.addEventListener('change', updateConditional);
@@ -390,7 +406,7 @@ export function initSubscriptions(deps) {
         error.textContent = '';
         const existing = origin(), today = localDate();
         form.classList.add('fixed-cost-create-mode');
-        const order = ['name', 'amount', 'method', 'cardId', 'accountId', 'merchant', 'choices', 'category', 'priceKind', 'frequency', 'startOn', 'month', 'day', 'weekday', 'priceAction', 'paymentAction', 'paymentDate', 'status', 'statusDate', 'note'];
+        const order = ['name', 'amount', 'method', 'cardId', 'accountId', 'merchant', 'choices', 'category', 'priceKind', 'frequency', 'startOn', 'month', 'day', 'weekday', 'priceAction', 'paymentAction', 'priceDate', 'paymentDate', 'status', 'statusDate', 'note'];
         for (const name of order)
             form.insertBefore(name === 'choices' ? priceChoices : input(name).closest('.fixed-cost-field'), equivalent);
         title.textContent = existing ? '固定費を編集' : item?.candidate ? '検出候補の内容を確認して登録' : '固定費を登録';
@@ -431,8 +447,9 @@ export function initSubscriptions(deps) {
         set('priceKind', existing?.priceKind ?? 'fixed');
         set('amount', item ? String(item.amount) : '');
         set('paymentDate', '');
-        set('paymentAction', 'append');
-        set('priceAction', 'append');
+        set('priceDate', '');
+        set('paymentAction', futurePaymentDate ? 'revise' : 'append');
+        set('priceAction', futurePriceDate ? 'revise' : 'append');
         set('frequency', terms?.frequency ?? item?.frequency ?? 'monthly');
         set('startOn', existing?.startOn ?? (legacy && item?.candidate?.months[0] ? `${item.candidate.months[0]}-01` : today));
         set('month', String(terms?.monthOfYear ?? new Date().getMonth() + 1));
@@ -561,15 +578,15 @@ export function initSubscriptions(deps) {
                         throw new Error('金額を元に戻してから料金変更予定を取り消してください。');
                     edit.price = { cancelDate: futurePriceDate };
                 }
-                else if (amountChanged() || priceAction === 'revise')
-                    edit.price = { amount, effectiveOn: get('paymentDate'), ...(priceAction === 'revise' && futurePriceDate ? { replaceDate: futurePriceDate } : {}) };
+                else if (amountChanged() || !!futurePriceDate && (priceAction === 'append' || priceAction === 'revise' && get(input('priceDate').disabled ? 'paymentDate' : 'priceDate') !== futurePriceDate))
+                    edit.price = { amount, effectiveOn: get(input('priceDate').disabled ? 'paymentDate' : 'priceDate'), ...(priceAction === 'revise' && futurePriceDate ? { replaceDate: futurePriceDate } : {}) };
                 const action = get('paymentAction');
                 if (action === 'cancel' && futurePaymentDate) {
                     if (termsChanged())
                         throw new Error('支払条件を元に戻してから変更予定を取り消してください。');
                     edit.payment = { cancelDate: futurePaymentDate };
                 }
-                else if (termsChanged() || action === 'revise') {
+                else if (termsChanged() || !!futurePaymentDate && (action === 'append' || action === 'revise' && get('paymentDate') !== futurePaymentDate)) {
                     const terms = validatePaymentTerms(readTerms());
                     if (terms.payment === 'bank' && terms.accountId === 'nisa')
                         throw new Error('銀行引落の口座を指定してください。');
@@ -646,20 +663,18 @@ export function initSubscriptions(deps) {
                 dialog.close();
                 startEdit(item, acknowledged);
                 for (const [name, value] of later) {
-                    if (value !== sent.get(name) && !['startOn', 'priceAction', 'paymentAction', 'paymentDate'].includes(name))
+                    if (value !== sent.get(name) && !['startOn', 'priceAction', 'paymentAction', 'priceDate', 'paymentDate'].includes(name))
                         set(name, value);
                 }
                 if (amountChanged() && futurePriceDate)
                     set('priceAction', 'revise');
                 if (termsChanged() && futurePaymentDate)
                     set('paymentAction', 'revise');
-                for (const name of ['priceAction', 'paymentAction', 'paymentDate']) {
+                for (const name of ['priceAction', 'paymentAction', 'priceDate', 'paymentDate']) {
                     const value = later.get(name);
                     if (value !== undefined && value !== sent.get(name))
                         set(name, value);
                 }
-                if (!get('paymentDate') && (get('priceAction') === 'revise' || get('paymentAction') === 'revise'))
-                    set('paymentDate', futurePriceDate ?? futurePaymentDate ?? '');
                 updateConditional();
             }))
                 removeRecovery = offerSettingsDraftRecovery(error);
@@ -737,7 +752,7 @@ export function initSubscriptions(deps) {
         const table = el('table', 'fixed-cost-conversion');
         table.setAttribute('aria-label', '固定費の月額・年額換算');
         const head = el('thead'), header = el('tr');
-        for (const label of ['支払方法', '月額換算', '年額換算']) {
+        for (const label of ['支払方法', '利用中の月額換算', '利用中の年額換算']) {
             const cell = el('th', '', label);
             cell.scope = 'col';
             header.append(cell);

@@ -211,6 +211,15 @@ window.financeImportTest={
     bindImportCardChoices();if(allowNew){bindManualZeroDialog();$('batch-import').addEventListener('click',()=>void saveAllPending());if(!crypto.randomUUID)crypto.randomUUID=()=> 'synthetic-'+Math.random().toString(36).slice(2);}
     render();
   },
+  selectionRefresh(records){
+    this.prepare(records);activeIndex=1;
+    const chosen=savedIds.get(active());
+    replaceCloudRecords([records[1],records[2],records[0]],false,true);
+    const after=savedIds.get(active());
+    replaceCloudRecords(records.filter(r=>r.id!==chosen),false,true);
+    const deleted=savedIds.get(active());
+    return {chosen,after,deleted};
+  },
   async recoverWithDrafts(mode){
     const original={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-10',paymentDate:'2026-11-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:'2026-10-05',merchant:'SHOP',amount:100}]};
     this.prepare([{id:'saved',statement:original}]);
@@ -1092,7 +1101,7 @@ window.financeImportTest={
                     self.assertIn('次回支払予定',detail.inner_text())
                     self.assertIn('適用予定',detail.inner_text())
                     form=page.locator('.fixed-cost-form');visible=lambda:form.locator('.fixed-cost-field:visible [name]').evaluate_all('xs=>xs.map(x=>x.name)')
-                    self.assertEqual(visible(),['name','amount','method','accountId','category','frequency','startOn','day','priceAction','status','note'])
+                    self.assertEqual(visible(),['name','amount','method','accountId','category','frequency','startOn','day','priceAction','paymentDate','status','note'])
                     self.assertTrue(form.locator('[name="startOn"]').evaluate('e=>e.readOnly'));self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
                     form.locator('[name="note"]').fill('temporary');self.assertFalse(form.get_by_role('button',name='保存',exact=True).is_disabled())
                     form.locator('[name="note"]').fill('元のメモ');self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
@@ -1103,7 +1112,8 @@ window.financeImportTest={
                     self.assertEqual(saved['note'],'更新したメモ');self.assertEqual(saved['amount'],1300)
                     self.assertEqual([x['amount'] for x in saved['pricing']],[1000,1300]);self.assertEqual(saved['fromAccountId'],'rakuten-bank')
                     page.locator('.fixed-cost-item').filter(has_text='銀行固定費テスト').get_by_role('button',name='詳細・編集').click()
-                    form.locator('[name="priceAction"]').select_option('revise')
+                    self.assertEqual(form.locator('[name="priceAction"]').input_value(),'revise')
+                    self.assertEqual(form.locator('[name="paymentDate"]').input_value(),page.evaluate('window.financePhase2.future'))
                     form.locator('[name="amount"]').fill('1500')
                     form.locator('[name="paymentDate"]').fill(page.evaluate('window.financePhase2.future'))
                     form.get_by_role('button',name='保存',exact=True).click()
@@ -1165,7 +1175,7 @@ window.financeImportTest={
                     # Change a bank contract to a card today, then schedule a later cash change.
                     cost=page.locator('.fixed-cost-item').filter(has_text='銀行固定費テスト')
                     cost.get_by_role('button',name='詳細・編集').click()
-                    self.assertIn('amount',visible());self.assertIn('name',visible());self.assertNotIn('paymentDate',visible())
+                    self.assertIn('amount',visible());self.assertIn('name',visible());self.assertEqual(form.locator('[name="priceAction"]').input_value(),'revise')
                     form.locator('[name="method"]').select_option('card')
                     self.assertIn('cardId',visible());self.assertNotIn('accountId',visible())
                     form.locator('[name="cardId"]').select_option('smbc-nl');form.locator('[name="merchant"]').fill('SYNTHETIC SERVICE');form.locator('[name="note"]').fill('同時変更')
@@ -1277,7 +1287,8 @@ window.financeImportTest={
                     # The newest future route can be corrected, then cancelled with approval.
                     page.evaluate('window.financePhase2.showCosts()');cost.get_by_role('button',name='詳細・編集').click()
                     self.assertIn('次回支払予定',detail.inner_text());self.assertIn('1,500円',detail.inner_text())
-                    form.locator('[name="paymentAction"]').select_option('revise')
+                    self.assertEqual(form.locator('[name="paymentAction"]').input_value(),'revise')
+                    self.assertEqual(form.locator('[name="priceAction"]').input_value(),'revise')
                     self.assertEqual(form.locator('[name="method"]').input_value(),'cash')
                     form.locator('[name="method"]').select_option('bank');form.locator('[name="accountId"]').select_option('mizuho-bank')
                     form.get_by_role('button',name='保存',exact=True).click();page.wait_for_function('window.financePhase2.writes.length===11')
@@ -3229,13 +3240,17 @@ window.financeImportTest={
                     page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("""async()=>{await import('finance-fixture/main.js');financeImportTest.rulesPicker([],[{id:'rule-demo',pattern:'SHOP',mode:'exact',displayName:'',cardId:null,enabled:true,priority:100,categoryId:null}]);}""")
                     page.locator('.rules-item').get_by_role('button',name='編集').click();field=page.locator('#rule-pattern');field.fill('UPDATED SHOP')
+                    page.evaluate('''()=>{window.ruleListRenders=0;const list=document.getElementById('rules-list'),replace=list.replaceChildren.bind(list);list.replaceChildren=(...nodes)=>{window.ruleListRenders++;return replace(...nodes);};}''')
                     for fail in (True,False):
                         page.evaluate('ruleFixture.pauseRule()');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.rulePending()')
                         self.assertTrue(page.locator('#rules-form').evaluate('e=>e.inert'))
                         self.assertTrue(field.evaluate('e=>{e.focus();return document.activeElement!==e}'));page.keyboard.type('LATE')
                         self.assertEqual(field.input_value(),'UPDATED SHOP')
+                        renders_before=page.evaluate('window.ruleListRenders')
                         page.evaluate('fail=>ruleFixture.finishRule(fail)',fail)
                         page.wait_for_function('!document.getElementById("rules-form").inert')
+                        self.assertEqual(page.evaluate('window.ruleListRenders')-renders_before,1)
+                        self.assertFalse(page.locator('.rules-item').get_by_role('button',name='編集').is_disabled())
                         if fail:self.assertEqual(field.input_value(),'UPDATED SHOP');self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0)
                     self.assertEqual(page.evaluate('ruleFixture.state().registered[0].pattern'),'UPDATED SHOP');self.assertEqual(field.input_value(),'');self.assertEqual(errors,[])
                 finally:context.close()
@@ -3274,7 +3289,14 @@ window.financeImportTest={
                             if after_fail:after_fail()
                             page.evaluate('fail=>saveFixture.finish(fail)',fail);page.wait_for_function('(id)=>!document.getElementById(id).inert',arg=form.get_attribute('id'))
                             if fail:self.assertEqual(field.input_value(),original)
-                    card=page.locator('#settings-card-form');panel=card.locator('.card-setting-item:visible');field=panel.get_by_label('表示名');field.fill('編集カード')
+                    card=page.locator('#settings-card-form');panel=card.locator('.card-setting-item:visible');field=panel.get_by_label('表示名')
+                    card_save=page.locator('#settings-card-save');card_save.click()
+                    expect(page.locator('#toast')).to_contain_text('変更はありません。')
+                    self.assertFalse(page.evaluate('saveFixture.pending()'));self.assertEqual(page.evaluate('saveFixture.writes'),[])
+                    field.fill('TEMPORARY');field.fill('');card_save.click()
+                    expect(page.locator('#toast')).to_contain_text('変更はありません。')
+                    self.assertFalse(page.evaluate('saveFixture.pending()'));self.assertEqual(page.evaluate('saveFixture.writes'),[])
+                    field.fill('編集カード')
                     def card_switch_blocked():
                         radios=card.locator('input[name="card-setting-selected"]');self.assertTrue(radios.evaluate_all('xs=>xs.filter(x=>!x.checked).every(x=>{x.focus();return document.activeElement!==x})'))
                     check_busy(card,field,page.locator('#settings-card-save'),card_switch_blocked)
@@ -3285,6 +3307,10 @@ window.financeImportTest={
                     def unrelated_edit():
                         self.assertFalse(bank.evaluate('e=>!!e.closest("[inert]")'));bank.fill('4567')
                         self.assertFalse(page.locator('#assets-once-toggle').evaluate('e=>e.disabled'))
+                        self.assertTrue(page.locator('#assets-once-add').is_disabled())
+                        self.assertTrue(page.get_by_role('button',name='楽天銀行の残高を保存').is_disabled())
+                        page.evaluate('saveFixture.refresh()')
+                        self.assertTrue(page.locator('#assets-once-add').is_disabled())
                     check_busy(recurring,name,page.locator('#assets-recurring-save'),unrelated_edit)
                     self.assertEqual(bank.input_value(),'4567');self.assertEqual(page.evaluate('saveFixture.data.recurring[0].amount'),1234);self.assertEqual(name.input_value(),'')
                     page.locator('#assets-once-add').click();dialog=page.locator('#assets-once-dialog');once=page.locator('#assets-once-form');amount=page.locator('#assets-once-amount')
@@ -3325,6 +3351,8 @@ window.financeImportTest={
                         self.assertTrue(button.evaluate('e=>{const r=e.getBoundingClientRect(),p=e.closest(".assets-once-item").getBoundingClientRect();return r.left>=p.left-1&&r.right<=p.right+1;}'))
                     draft=page.locator('#assets-recurring-name');draft.fill('未保存の定期入金')
                     complete.click();page.wait_for_function('quickOnce.pending()');expect(complete).to_be_disabled()
+                    expect(row.get_by_role('button',name='編集',exact=True)).to_be_disabled()
+                    expect(done.get_by_role('button',name='削除',exact=True)).to_be_disabled()
                     complete.evaluate('e=>e.click()');self.assertEqual(page.evaluate('quickOnce.writes.length'),1)
                     expect(page.locator('#assets-once-dialog')).not_to_be_visible();expect(draft).to_have_value('未保存の定期入金')
                     page.evaluate('quickOnce.finish(true)');expect(complete).to_be_enabled();self.assertEqual(page.evaluate('quickOnce.data.oneTime[0].status'),'planned')
@@ -3429,7 +3457,7 @@ window.financeImportTest={
                     }''')
                     metrics=page.get_by_role('table',name='固定費の月額・年額換算')
                     self.assertEqual(page.locator('.fixed-cost-metrics').count(),1)
-                    self.assertEqual(metrics.locator('thead th').all_inner_texts(),['支払方法','月額換算','年額換算'])
+                    self.assertEqual(metrics.locator('thead th').all_inner_texts(),['支払方法','利用中の月額換算','利用中の年額換算'])
                     self.assertEqual(metrics.locator('tbody th').all_inner_texts(),['全体\n判明分','カード払い\n判明分','銀行・現金払い'])
                     self.assertEqual(metrics.locator('tbody td').all_inner_texts(),['4,020円','48,240円','1,500円','18,000円','2,520円','30,240円'])
                     self.assertTrue(metrics.evaluate("t=>t.scrollWidth<=t.clientWidth+1 && [...t.querySelectorAll('th,td')].every(c=>c.scrollWidth<=c.clientWidth+1)"))
@@ -4182,6 +4210,19 @@ window.financeImportTest={
                     self.assertFalse(errors,errors)
                 finally:context.close()
 
+    def test_refresh_selection_uses_saved_id(self):
+        context=self.browser.new_context()
+        try:
+            page=context.new_page();page.route('**/*',lambda route:route.abort())
+            page.set_content(self.offline_document(import_workspace=True))
+            result=page.evaluate("""async()=>{
+              await import('finance-fixture/main.js');
+              const records=[1,2,3].map(i=>({id:'synthetic-'+i,statement:{provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-0'+i,paymentDate:'2026-0'+i+'-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row-'+i,usedOn:'2026-0'+i+'-01',merchant:'SHOP',amount:100}]}}));
+              return financeImportTest.selectionRefresh(records);
+            }""")
+            self.assertEqual(result,{'chosen':'synthetic-2','after':'synthetic-2','deleted':'synthetic-1'})
+        finally:context.close()
+
     def test_payroll_writer_busy_retries_without_discarding_income(self):
         html=self.offline_document()
         for width,mobile in ((1100,False),(390,True)):
@@ -4209,7 +4250,7 @@ window.financeImportTest={
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
                         async readPayrollCredential(){return remote;},payrollReadClient(){return {};}};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
-                      const session={async refresh(){reads++;const next=plan.shift();if(next==='busy')throw new PayrollWriteBusyError();if(next==='error')throw Error('synthetic failure');return [{...result,netPay:next??200000}];}};
+                      const session={async refresh(){reads++;const next=plan.shift();if(next==='busy')throw new PayrollWriteBusyError();if(next==='network')throw new TypeError('Failed to fetch');if(next==='error')throw Error('synthetic failure');return [{...result,netPay:next??200000}];}};
                       PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{const items=await session.refresh();guard();return {session,items};};
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{});ui.render();
                       window.writerRetry={start(next){offset+=11*60*1000;plan=[...next];task=ui.refreshPayroll();},settled:()=>task,
@@ -4233,25 +4274,35 @@ window.financeImportTest={
                     page.evaluate("writerRetry.start(['busy','busy','busy',999999])")
                     page.wait_for_function('writerRetry.waiting()');page.evaluate('writerRetry.fire()')
                     page.wait_for_function('writerRetry.waiting()');page.evaluate('writerRetry.fire();writerRetry.settled()')
-                    self.assertFalse(page.evaluate('writerRetry.snapshot().ready || writerRetry.waiting()'))
+                    self.assertTrue(page.evaluate('writerRetry.snapshot().ready && !writerRetry.waiting()'))
+                    self.assertEqual(page.evaluate('writerRetry.snapshot().entries[0].netPay'),210000)
+                    self.assertEqual(page.locator('#assets-payroll-use-stale').count(),0)
                     self.assertEqual(page.evaluate('writerRetry.reads()'),7)
                     self.assertIn('更新失敗',page.locator('#assets-payroll-last').text_content())
-                    # Authentication/format/network failures do not use this retry path.
+                    # Repeated transient network failures retain the same verified data and timestamp.
+                    stamp=page.evaluate('writerRetry.snapshot().syncedAt')
+                    for _ in range(2):
+                        page.evaluate("writerRetry.start(['network']);writerRetry.settled()")
+                        self.assertTrue(page.evaluate('writerRetry.snapshot().ready'))
+                        self.assertEqual(page.evaluate('writerRetry.snapshot().entries[0].netPay'),210000)
+                        self.assertEqual(page.evaluate('writerRetry.snapshot().syncedAt'),stamp)
+                    # Unknown failures fail closed and do not use the busy retry path.
                     page.evaluate("writerRetry.start(['error']);writerRetry.settled()")
-                    self.assertEqual(page.evaluate('writerRetry.reads()'),8)
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),10)
+                    self.assertFalse(page.evaluate('writerRetry.snapshot().ready'))
                     self.assertEqual(page.evaluate('writerRetry.delays'),[5000,10000,5000,10000])
                     # Revocation while waiting prevents any subsequent Payroll read.
                     page.evaluate('writerRetry.start([220000]);writerRetry.settled()')
                     page.evaluate("writerRetry.start(['busy',999999])");page.wait_for_function('writerRetry.waiting()')
                     page.evaluate('writerRetry.remote(null);writerRetry.fire();writerRetry.settled()')
                     self.assertFalse(page.evaluate('writerRetry.snapshot().ready'))
-                    self.assertEqual(page.evaluate('writerRetry.reads()'),10)
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),12)
                     # A lock/reopen during the delay invalidates the old operation.
                     page.evaluate("writerRetry.remote('synthetic-credential');writerRetry.start(['busy',999999])")
                     page.wait_for_function('writerRetry.waiting()')
                     page.evaluate('writerRetry.lock();writerRetry.fire();writerRetry.settled()')
                     self.assertFalse(page.evaluate('writerRetry.snapshot().ready || writerRetry.snapshot().loading'))
-                    self.assertEqual(page.evaluate('writerRetry.reads()'),11)
+                    self.assertEqual(page.evaluate('writerRetry.reads()'),13)
                     self.assertTrue(page.locator('#assets-payroll-connect input').is_enabled())
                     self.assertFalse(errors,errors)
                 finally:context.close()

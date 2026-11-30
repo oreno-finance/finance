@@ -135,16 +135,18 @@ export function combineAnnualProjections(groups:readonly AnnualProjection[][]):P
 export class PayrollWriteBusyError extends Error {
  constructor(){super('Payrollの保存処理中です。完了後に再取得してください。');this.name='PayrollWriteBusyError';}
 }
+/** A read raced a writer; the previous verified projection remains valid for this session. */
+export class PayrollReadChangedError extends Error {}
 /** Key is non-extractable and lives in memory until Finance is locked/closed. */
 export class PayrollReadSession {
- private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string,private readonly generation:string|undefined){}
+ private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string,private readonly generation:string|undefined,private readonly indexId:string){}
  private static async open(client:OneDriveTestClient,passphrase:string){
   const file=await client.readPayrollPublishedFile([],'index.enc',1_000_000);
   if(!file)throw Error('Payrollの暗号保管庫がOneDriveにありません。Payrollの保管庫を確認してください。');
   const head=envelope(file.text,'index');if(!head.salt||head.iterations!==310000)throw Error('Payrollの暗号索引のソルトが不正です。');
   const key=await keyFrom(passphrase,head.salt);
   const ix=indexCheck(await decoded<PayrollIndex>(head,key,indexAAD));
-  return {session:new PayrollReadSession(client,key,head.salt,ix.generation),file,ix};
+  return {session:new PayrollReadSession(client,key,head.salt,ix.generation,file.id),file,ix};
  }
  static async connect(client:OneDriveTestClient,passphrase:string):Promise<PayrollReadSession>{
   return (await this.open(client,passphrase)).session;
@@ -156,7 +158,7 @@ export class PayrollReadSession {
  }
  async refresh():Promise<PayrollIncomeEntry[]>{
   const file=await this.client.readPayrollPublishedFile([],'index.enc',1_000_000);
-  if(!file)throw Error('Payrollの索引が見つかりません。');
+  if(!file||file.id!==this.indexId)throw Error('Payrollの索引が見つかりません。保管庫を確認してください。');
   const head=envelope(file.text,'index');
   if(head.salt!==this.salt)throw Error('Payroll側でパスフレーズが変更されました。再接続してください。');
   const ix=indexCheck(await decoded<PayrollIndex>(head,this.key,indexAAD));
@@ -186,10 +188,11 @@ export class PayrollReadSession {
   for(let start=0;start<versions.length;start+=4){
    const checks=await Promise.all(versions.slice(start,start+4).map(async before=>
     unchanged(before,await this.client.readPayrollPublishedMetadata(paths,before.name))));
-   if(checks.some(valid=>!valid))throw Error('Payrollの年度明細が取得中に更新されました。再取得してください。');
+   if(checks.some(valid=>!valid))throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
   }
-  if(!unchanged(file,await this.client.readPayrollPublishedMetadata([],'index.enc')))
-   throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
+  const closingIndex=await this.client.readPayrollPublishedMetadata([],'index.enc');
+  if(!closingIndex||closingIndex.id!==file.id)throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
+  if(!unchanged(file,closingIndex))throw new PayrollReadChangedError('Payrollの索引が取得中に更新されました。再取得してください。');
   if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
   return combineAnnualProjections(groups);
  }
