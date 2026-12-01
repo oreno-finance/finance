@@ -88,8 +88,6 @@
 }
 .settings-view .cloud-troubleshooting .cloud-diagnostic-report:empty{display:none}
 .settings-view .cloud-troubleshooting .cloud-diagnostic-report:not(:empty){margin-top:12px}
-.settings-view .cloud-troubleshooting .cloud-tool-migration:has(> .hidden){display:none}
-.settings-view .cloud-troubleshooting .cloud-tool-migration .cloud-button{margin-top:9px}
 @media(max-width:1160px){
   .settings-view .cloud-troubleshooting .cloud-tool-check{grid-template-columns:1fr}
   .settings-view .cloud-troubleshooting .cloud-tool-check .cloud-button{justify-self:start}

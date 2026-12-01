@@ -89,10 +89,15 @@ export async function decryptRules(text:string,key:CryptoKey,expectedSalt:string
   const env=JSON.parse(text) as {format:string;salt:string;iterations:number;iv:string;data:string};
   if(env?.format!=='finance-cloud-rules-envelope-v1'||env.salt!==expectedSalt||env.iterations!==ITERATIONS||un64(env.iv).length!==12)
     throw new Error('利用先ルールの暗号形式またはソルトが不正です。');
+  let raw:unknown;
   try {
     const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(env.iv),additionalData:RULES_DOMAIN},key,un64(env.data));
-    return validateRules(JSON.parse(dec.decode(bytes)));
+    raw=JSON.parse(dec.decode(bytes));
   }catch {throw new Error('利用先ルールの復号または整合性確認に失敗しました。');}
+  const format=raw&&typeof raw==='object'&&'format' in raw?raw.format:null;
+  if(typeof format==='string'&&/^finance-merchant-rules-v[0-9]+$/.test(format)&&Number(format.slice('finance-merchant-rules-v'.length))>5)
+    throw new Error('利用先ルールは新しいFinanceの形式です。最新版を再読み込みして保管庫を開き直してください。データは変更していません。');
+  try{return validateRules(raw);}catch {throw new Error('利用先ルールの復号または整合性確認に失敗しました。');}
 }
 
 /** Assets settings have their own authenticated domain, independent from rules and statements. */

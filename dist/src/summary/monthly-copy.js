@@ -1,7 +1,7 @@
 import { monthlyReport, isNisaCardRow } from './monthly-summary.js';
 import { pointRate } from './point-benefits.js';
 import { CARDS, getCard, isZeroUsage } from '../models/types.js';
-import { displayMerchant, matchingRule, fixedRuleKey } from '../cloud/merchant-rules.js';
+import { displayMerchant, matchingRule, fixedRuleMatchesKey, fixedRouteMatchesKey } from '../cloud/merchant-rules.js';
 import { ASSET_ACCOUNTS, payrollDepositAccountOnDay, cardRecurringKey, recurringOneTimeMatch } from '../cloud/assets.js';
 import { fixedCostsForCalculation, recurringForCalculation } from '../fixed-costs/payment-history.js';
 import { pausedOnDay, fixedCostState } from '../fixed-costs/contracts.js';
@@ -48,9 +48,9 @@ export function monthlyCopyText(period, source) {
             const f = r.fixedCost;
             if (f.endOn && day > f.endOn)
                 return false;
-            if (fixedRuleKey(r) === key && day >= f.startOn && !(f.state === 'ended' && !f.endOn) && !(f.state === 'paused' && !f.pauses?.some(p => p.endOn === null)) && !pausedOnDay(f.pauses ?? [], day))
+            if (fixedRuleMatchesKey(r, key) && day >= f.startOn && !(f.state === 'ended' && !f.endOn) && !(f.state === 'paused' && !f.pauses?.some(p => p.endOn === null)) && !pausedOnDay(f.pauses ?? [], day))
                 return true;
-            return (f.previous ?? []).some(p => p.key === key && !!p.startOn && !!p.pauses && day >= p.startOn && day < p.through && !pausedOnDay(p.pauses, day));
+            return (f.previous ?? []).some(p => fixedRouteMatchesKey(p.key, p.mode ?? 'exact', key) && !!p.startOn && !!p.pauses && day >= p.startOn && day < p.through && !pausedOnDay(p.pauses, day));
         });
         return { fixed: !!contract || rule, note: contract?.note, categoryId: contract?.categoryId };
     };

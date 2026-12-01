@@ -150,7 +150,7 @@ export function incomeByYear(entries) {
     return summary;
 }
 /** For bank projections use paidOn/netPay. Never infer a bank account from employer or salary type. */
-export function depositedIncomeBetween(entries, startExclusive, endInclusive) {
+export function depositedIncomeBetween(entries, startExclusive, endInclusive, onIncluded) {
     if (!validDate(startExclusive) || !validDate(endInclusive))
         throw new Error('収入の集計期間が不正です。');
     let sum = 0;
@@ -161,8 +161,10 @@ export function depositedIncomeBetween(entries, startExclusive, endInclusive) {
         seen.add(item.id);
         if (!validDate(item.paidOn) || !money(item.netPay))
             throw new Error('給与支給日または手取り額が不正です。');
-        if (item.paidOn > startExclusive && item.paidOn <= endInclusive)
+        if (item.paidOn > startExclusive && item.paidOn <= endInclusive) {
             sum = safeAdd(sum, item.netPay);
+            onIncluded?.(item);
+        }
     }
     return sum;
 }

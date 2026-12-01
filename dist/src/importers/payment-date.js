@@ -1,3 +1,34 @@
+export const validBillingMonth = (value) => /^20(?:2[4-9]|[3-9]\d)-(0[1-9]|1[0-2])$/.test(value);
+/** Once a dated schedule exists, an earlier unknown period or explicit unset remains unknown. */
+export function paymentTimingForMonth(settings, billingMonth, allowLegacy = true) {
+    if (!settings || !validBillingMonth(billingMonth))
+        return null;
+    if (settings.paymentHistory) {
+        for (let i = settings.paymentHistory.length - 1; i >= 0; i--) {
+            const change = settings.paymentHistory[i];
+            if (change.effectiveMonth <= billingMonth)
+                return change.timing;
+        }
+        return null;
+    }
+    return allowLegacy ? settings.payment ?? null : null;
+}
+/** Do not retroactively assign an unknown start date to the old undated setting. */
+export function editCardPaymentTiming(settings, effectiveMonth, timing, todayMonth) {
+    if (!validBillingMonth(effectiveMonth) || !validBillingMonth(todayMonth))
+        throw new Error('引落日の適用開始月を確認してください。');
+    const history = structuredClone(settings?.paymentHistory ?? []);
+    if (!settings?.paymentHistory && settings?.payment && effectiveMonth > todayMonth)
+        history.push({ effectiveMonth: todayMonth, timing: structuredClone(settings.payment) });
+    const i = history.findIndex(x => x.effectiveMonth === effectiveMonth);
+    const change = { effectiveMonth, timing };
+    if (i >= 0)
+        history[i] = change;
+    else
+        history.push(change);
+    history.sort((a, b) => a.effectiveMonth.localeCompare(b.effectiveMonth));
+    return history;
+}
 function dateOf(y, m, d) {
     return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }

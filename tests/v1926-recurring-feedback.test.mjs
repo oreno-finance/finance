@@ -15,7 +15,8 @@ test('a different recurring edit cannot discard the unsaved form without confirm
   assert.match(source,/return openRecurringEditor\(match\)/);
   assert.match(source,/if\(recurringSwitchNeedsConfirmation\(recurringHasChanges\(\),editingId,item\.id\)\)\{[\s\S]*?!await requestConfirmation/);
   assert.match(source,/if\(editingId===item\.id&&recurringHasChanges\(\)\)\{scrollRecurringEditor\(\);return true;\}/);
-  assert.match(source,/\('assets-recurring-clear'\)[\s\S]*?if\(recurringHasChanges\(\)\)\{[\s\S]*?!await requestConfirmation/);
+  const clear=source.split("$('assets-recurring-clear').addEventListener")[1].split("$<HTMLFormElement>('assets-recurring-form')")[0];
+  assert.match(clear,/resetForm\(\)/);assert.doesNotMatch(clear,/requestConfirmation/);
 });
 
 test('asset operation errors use toast outside dialogs, validation remains inside dialogs and financial warnings stay visible',()=>{

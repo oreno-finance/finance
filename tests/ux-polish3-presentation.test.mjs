@@ -27,6 +27,7 @@ test('固定費・資産予測の表示変更は契約履歴の更新経路と�
   assert.match(future,/yearListOpen=false/);
   assert.match(future,/find\('future-scenario-hint'\)\.textContent=''/);
   assert.match(assets,/assets-payroll-stale-note','assets-payroll-mapping-warning'/);
-  assert.match(assets,/使途不明金とは断定できません/);
+  assert.doesNotMatch(assets,/使途不明金とは断定できません|assets-reconcile-footnote/);
+  assert.match(assets,/assets-reconcile-breakdown/);
   assert.doesNotMatch(html,/>4口座<|>残高予測に反映中</);
 });

@@ -117,6 +117,8 @@ test('reconciliation identifies salary and predicted funding on the balance obse
  const doc=data();doc.snapshots.push(snap('latest-r','rakuten-bank',70000,'2026-11-24T00:00:00Z'));
  const result=reconcileBalance(doc,'rakuten-bank',[bill(24245)],[],null,true,'2026-11-26');
  assert.equal(result.sameDayEntries,true);
+ assert.deepEqual(result.movements.map(e=>[e.date,e.source,e.delta,e.included]),[['2026-11-24','みずほ送金予測',-30000,true]]);
+ assert.equal(result.previous.balance+result.movements.reduce((sum,e)=>sum+e.delta,0),result.predicted);
  const income=[{id:'salary-test',employerId:'main',kind:'salary',paidOn:'2026-11-24',payPeriod:'2026-11',netPay:10000,grossPay:null,taxablePay:null,currency:'JPY',revision:1}];
  assert.equal(reconcileBalance(doc,'rakuten-bank',[],income,'rakuten-bank',true,'2026-11-26').sameDayEntries,true);
 });

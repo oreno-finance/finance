@@ -25,13 +25,12 @@ test('Rakuten card choice uses selected full-card design with no redundant card 
   assert.match(css,/import-rakuten-choice label\.card-setting-choice:has\(input:checked\)/);
 });
 
-test('management month/date are shown as facts and are no longer editable',()=>{
+test('management billing month stays fixed and the payment date can be corrected',()=>{
   assert.match(html,/<output id="manage-month"/);
-  assert.match(html,/<output id="manage-payment"/);
-  assert.doesNotMatch(html,/<input id="manage-(?:month|payment)"/);
-  assert.doesNotMatch(main,/\$<HTMLInputElement>\('manage-(?:month|payment)'\)\.addEventListener/);
+  assert.match(html,/<input id="manage-payment" type="date"/);
+  assert.doesNotMatch(html,/<input id="manage-month"/);
+  assert.match(main,/managed\.addEventListener\('input'/);
   assert.match(main,/\$\('manage-month'\)\.textContent/);
-  assert.match(main,/\$\('manage-payment'\)\.textContent/);
 });
 
 test('theme icon alignment is preserved across expanded and collapsed desktop navigation',()=>{

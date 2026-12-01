@@ -1,3 +1,6 @@
+/** Imported PDF or other original file bytes. */
+export interface LocalSource { bytes: Uint8Array; mime: string }
+
 export type Provider = 'rakuten' | 'jcb' | 'view' | 'smbc' | 'goldpoint' | 'unknown';
 export type SourceKind = 'pdf' | 'paste' | 'csv' | 'manual';
 export type ConfirmationState = 'confirmed' | 'provisional' | 'unknown';

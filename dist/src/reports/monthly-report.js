@@ -1,7 +1,7 @@
 import { localDay } from '../cloud/asset-projection.js';
 /** Archived monthly snapshots. Generated solely from Finance's existing payment-month summary. */
 import { ASSET_ACCOUNTS } from '../cloud/assets.js';
-import { changePeriod, isValidPeriod, monthlyReport, monthlyCashflow, expenseComparable, hasScheduledSalary } from '../summary/monthly-summary.js';
+import { PAYROLL_STALE_NOTICE, changePeriod, isValidPeriod, monthlyReport, monthlyCashflow, expenseComparable, hasScheduledSalary } from '../summary/monthly-summary.js';
 import { monthlyPointBenefits } from '../summary/point-benefits.js';
 const integer = (v) => typeof v === 'number' && Number.isSafeInteger(v);
 const nullable = (v) => v === null || integer(v);
@@ -85,6 +85,8 @@ export function reportSnapshot(period, source) {
         quality.push('手動の給与入金予定を含む');
     if (!now.payrollReady)
         quality.push('Payroll未同期');
+    else if (now.payrollStale)
+        quality.push(PAYROLL_STALE_NOTICE);
     if (!expenseComparable(now))
         quality.push('当月の支出は確定的な比較に利用できません');
     if (!expenseComparable(prev))

@@ -37,11 +37,30 @@ export function coalesceSilentToken<T>(jobs:Map<string,Promise<T>>,id:string,run
 /** Retry token acquisition only, never the Graph operation. A changed account
  * must abort both attempts, and interaction/network failures are not replayed. */
 export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void):Promise<T> {
+  let active=true;
+  const check=()=>{if(!active)throw {errorCode:'auth_timeout'};guard();};
+  try{return await withinMicrosoftAuthDeadline(async()=>{
+    check();
+    try{const result=await run();check();return result;}
+    catch(error){check();if(classifyMicrosoftAuthError(error)!=='timeout')throw error;}
+    const result=await run();check();return result;
+  },25000);}
+  finally{active=false;}
+}
+
+/** Bound app-side waits even when a browser iframe or SDK operation stalls.
+ * MSAL also bounds its iframe lifetime. Late results cannot select an account. */
+export async function withinMicrosoftAuthDeadline<T>(run:()=>Promise<T>,ms=15000):Promise<T> {
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{return await Promise.race([run(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject({errorCode:'auth_timeout'}),ms);})]);}
+  finally{if(timer!==undefined)clearTimeout(timer);}
+}
+/** Reuse a Microsoft session only when the returned identity matches the pinned account. */
+export async function restoreMicrosoftSession<T extends AccountIdentity>(
+  expected:string,run:()=>Promise<{account:T|null;accessToken:string}>,guard:()=>void,
+):Promise<T|null> {
+  if(!expected)return null;
   guard();
-  try{const result=await run();guard();return result;}
-  catch(error){
-    guard();
-    if(classifyMicrosoftAuthError(error)!=='timeout')throw error;
-  }
-  const result=await run();guard();return result;
+  const result=await withinMicrosoftAuthDeadline(run);guard();
+  return result.account?.homeAccountId===expected&&result.accessToken?result.account:null;
 }

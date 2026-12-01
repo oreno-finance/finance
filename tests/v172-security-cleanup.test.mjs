@@ -1,38 +1,15 @@
 import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { webcrypto } from 'node:crypto';
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { verifyLegacyMigration, verifyDownloadedBackup } from '../dist/src/storage/legacy-cleanup.js';
-if(!globalThis.crypto)globalThis.crypto=webcrypto;
-const statement=(amount=100)=>({provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'pdf',sourceName:'statement.pdf',billingMonth:'2026-10',paymentDate:'2026-11-27',statedTotal:amount,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:'2026-10-01',merchant:'TEST',amount}]});
-const legacy=[{id:'id-a',statement:statement(),hasSource:true}];
-const cloud=[{id:'id-a',statement:statement()}];
-const bytes=new Uint8Array([1,2,3,4]);
-test('legacy cleanup requires exact statement and PDF source comparison',async()=>{
-  assert.deepEqual(await verifyLegacyMigration(legacy,cloud,async()=>bytes,async()=>bytes),{statementCount:1,sourceCount:1});
-  await assert.rejects(verifyLegacyMigration(legacy,[],async()=>bytes,async()=>bytes),/未移行/);
-  await assert.rejects(verifyLegacyMigration(legacy,[{id:'id-a',statement:statement(999)}],async()=>bytes,async()=>bytes),/一致しません/);
-  await assert.rejects(verifyLegacyMigration(legacy,cloud,async()=>bytes,async()=>new Uint8Array([1,2,9,4])),/原本/);
-  await assert.rejects(verifyLegacyMigration(legacy,cloud,async()=>bytes,async()=>null),/原本/);
-});
-test('backup selection needs a cryptographically identical exported file',async()=>{
-  assert.equal(await verifyDownloadedBackup(new Blob(['secret-cipher']),new Blob(['secret-cipher'])),true);
-  assert.equal(await verifyDownloadedBackup(new Blob(['secret-cipher']),new Blob(['secret-CIPHER'])),false);
-  assert.equal(await verifyDownloadedBackup(new Blob(['secret-cipher']),new Blob([''])),false);
-});
-test('legacy cleanup is only available from an explicit settings flow',()=>{
-  const html=readFileSync('public/index.html','utf8');const main=readFileSync('src/main.ts','utf8');
-  assert.match(html,/id="cloud-legacy-cleanup"/);
-  assert.match(html,/id="legacy-cleanup-dialog"/);
-  assert.match(main,/await verifyDownloadedBackup\(backup,backupInput.files\[0\]\)/);
-  assert.match(main,/await compare\(\)/);assert.match(main,/if\(!await requestConfirmation\(\{owner:securityConfirmationOwner,parent:dialog,title:'この端末の旧データを削除しますか？'/);assert.ok(main.includes("JSON.stringify(exported)!==JSON.stringify(current)"));
-  assert.match(main,/await deleteLegacyVault\(\)/);
-  assert.match(main,/if\(!await hasVault\(\)\)/);
-  assert.match(readFileSync('src/storage/encrypted-vault.ts','utf8'),/indexedDB.deleteDatabase\(DB_NAME\)/);
+test('retired browser vault is absent from UI, runtime and generated modules',()=>{
+  for(const file of ['public/index.html','dist/index.html','src/main.ts','dist/src/main.js','src/cloud/cloud-settings.ts','dist/src/cloud/cloud-settings.js']){
+    assert.doesNotMatch(readFileSync(file,'utf8'),/legacy-cleanup|cloud-live-migrate|cloud-legacy-cleanup|encrypted-vault|migrateLegacy|onMigration/);
+  }
+  for(const file of ['src/storage/encrypted-vault.ts','src/storage/legacy-cleanup.ts','dist/src/storage/encrypted-vault.js','dist/src/storage/legacy-cleanup.js'])assert.equal(existsSync(file),false);
 });
 test('all major sections and connection status share one outer gutter',()=>{
   const css=readFileSync('public/styles/layout-v172.css','utf8');

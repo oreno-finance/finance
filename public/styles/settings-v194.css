@@ -35,6 +35,9 @@
 .card-setting-basic-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
 .card-setting-basic-fields .card-setting-field{max-width:none}
 .card-setting-payment-fields,.card-setting-review{display:grid;grid-template-columns:repeat(2,minmax(0,220px));gap:12px}
+.card-setting-payment-fields{grid-template-columns:repeat(3,minmax(0,220px))}
+.card-setting-payment-history{margin-top:10px;font-size:12px;color:var(--muted)}
+.card-setting-payment-history button{display:block;margin-top:6px;text-align:left}
 .card-setting-review[hidden]{display:none!important}
 .card-setting-field{display:grid;gap:8px;min-width:0;max-width:480px;font-size:12px;font-weight:650;color:var(--muted)}
 .card-setting-field :is(input,select){width:100%;min-width:0;max-width:100%;min-height:42px;padding:10px 12px;font-size:13px;
@@ -69,6 +72,7 @@
  .settings-card-picker{grid-template-columns:repeat(2,minmax(0,1fr))}
  .settings-card-panels>.card-setting-item{padding:3px 13px}
 }
+@media(max-width:720px){.card-setting-payment-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.card-setting-payment-fields,.card-setting-review{grid-template-columns:1fr}}
 
 @media(max-width:720px){.card-setting-basic-fields{grid-template-columns:1fr}}
@@ -86,7 +90,7 @@
 .assets-reconcile-difference{font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums;text-align:right}
 .assets-reconcile-card.is-investment .assets-reconcile-difference{color:var(--ink)}
 .assets-reconcile-body{border-top:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:9px}
-.assets-reconcile-period,.assets-reconcile-footnote,.assets-reconcile-unavailable{font-size:10px;color:var(--muted);line-height:1.65;margin:0}
+.assets-reconcile-period,.assets-reconcile-unavailable{font-size:10px;color:var(--muted);line-height:1.65;margin:0}
 .assets-reconcile-figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .assets-reconcile-figure{min-width:0;display:flex;flex-direction:column;gap:4px}
 .assets-reconcile-figure span{font-size:9px;color:var(--muted)}
@@ -114,3 +118,17 @@
 .settings-payroll-body .assets-operation-status:empty{display:none}
 @media(max-width:720px){.settings-view .settings-payroll-body{padding:13px}}
 @media(max-width:630px){#assets-payroll-connect .settings-payroll-fields{grid-template-columns:minmax(0,1fr)}.settings-view .settings-payroll-fields>button{justify-self:end}}
+
+.assets-reconcile-breakdown{min-width:0;font-size:12px;color:var(--ink)}
+.assets-reconcile-breakdown>summary{cursor:pointer;font-weight:650;color:var(--accent);overflow-wrap:anywhere}
+.assets-reconcile-ledger{display:flex;flex-direction:column;gap:0;margin-top:8px;min-width:0}
+.assets-reconcile-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
+.assets-reconcile-line-label{min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:2px}
+.assets-reconcile-line-label small{font-size:10px;color:var(--muted);font-weight:400}
+.assets-reconcile-line strong{font-size:12px;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere;min-width:0}
+.assets-reconcile-line.is-total{font-weight:700}
+.assets-reconcile-line.is-excluded{color:var(--muted)}
+.assets-reconcile-ledger>.assets-reconcile-advice{margin:8px 0 0}
+.assets-reconcile-same-day{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+
+.assets-reconcile-card.is-accepted .assets-reconcile-difference{color:var(--muted)}.assets-reconcile-actions{display:flex;flex-wrap:wrap;gap:6px}

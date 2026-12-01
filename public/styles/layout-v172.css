@@ -15,14 +15,3 @@
 @media(max-width:430px){
   .workspace > .content{padding-left:9px!important;padding-right:9px!important}
 }
-.legacy-cleanup-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}
-.legacy-cleanup-actions button{margin:0}
-.legacy-cleanup-field{display:grid;gap:7px;margin-top:14px;font-size:12px;font-weight:650}
-.legacy-cleanup-field input{width:100%;min-width:0}
-.legacy-cleanup-status{font-size:12px;color:var(--muted);line-height:1.6;margin:13px 0 0;overflow-wrap:anywhere}
-.legacy-cleanup-status.error{color:#b94747}
-#legacy-cleanup-dialog{--modal-width:520px}
-
-
-#legacy-cleanup-dialog input[type=password]{min-height:42px;border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--panel);color:var(--ink)}
-#legacy-cleanup-file{max-width:100%;font-size:12px}

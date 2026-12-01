@@ -139,8 +139,6 @@ body dialog .finance-modal-x:focus-visible{outline:2px solid var(--accent);outli
 .settings-view #cloud-auth-state{margin:0;font-size:14px;font-weight:720;overflow-wrap:anywhere;color:var(--ink)}
 .settings-view #cloud-auth-state:is([data-state="reauth"],[data-state="temporary"],[data-state="restore"],[data-state="mismatch"]){color:var(--warning,#b7791f)}
 .card-setting-rate-history-list>summary{font-weight:600;cursor:pointer;font-size:12px;min-height:32px}
-.assets-reconcile-footnote>summary{cursor:pointer;font-weight:650}
-.assets-reconcile-footnote>p{margin:8px 0 0}
 @media(max-width:480px){.settings-view .cloud-overview-info{grid-template-columns:minmax(0,1fr)}}
 
 /* Keep all fixed-cost tabs reachable at narrow widths, including 320px. */
@@ -296,5 +294,3 @@ body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height
 .rules-form-panel .rules-advanced .rule-mode-fieldset{min-width:0;margin:0 0 8px}
 .rules-form-panel .rule-fixed-settings #rule-history-evidence{margin:8px 0 0}
 #rules-form>.rules-form-pair>.rules-field:only-child,#rule-fixed-fields>.rules-form-pair>.rules-field:only-child{grid-column:1/-1}
-#rule-fixed-route .rules-form-pair:not(:has(>.rules-field:not([hidden]))){display:none}
-#rule-fixed-route .rules-form-pair:has(>.rules-field[hidden])>.rules-field:not([hidden]){grid-column:1/-1}

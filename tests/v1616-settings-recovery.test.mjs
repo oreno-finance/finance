@@ -92,20 +92,26 @@ test('v2.0.3 recovery UI leaves every draft intact on cancellation',async()=>{
   assert.equal(h.ctx.liveVault.hasPendingYearBatch,true);assert.equal(h.ctx.batchBusy,false);
   assert.deepEqual(h.ctx.statements,[h.conflict,h.remaining,h.unrelated,h.later]);
 });
-test('v2.0.3 recovery authentication uses only an explicit same-account popup and preserves the pending plan',async()=>{
+test('recovery authentication refreshes silently first, falls back only when necessary, and preserves the same-account plan',async()=>{
+  const {retrySilentTimeout,classifyMicrosoftAuthError}=await import('../dist/src/cloud/msal-auth.js');
   const start=compiledAuth.indexOf('async function recoverAuthentication('),end=compiledAuth.indexOf('async function confirmAction(',start);
   assert.ok(start>=0&&end>start);
-  let popupCalls=0,pending=true,valid=true,resultAccount='account-a',reject=false;
+  let popupCalls=0,silentCalls=0,pending=true,valid=true,resultAccount='account-a',failure=null,reject=false;
   const account={homeAccountId:'account-a'};
-  const ctx={Error,handlers:{recoveryPending:()=>pending,confirmationContext:()=>()=>valid,runRecoveryAuthentication:async fn=>fn()},authContext:()=>()=>true,SCOPES:['synthetic-scope'],reauthenticationRequired:true,lastAuthIssue:{},authState:'reauth',updateUi(){},status(){}};
+  const ctx={Error,retrySilentTimeout,classifyMicrosoftAuthError,rememberFailure(){},authErrorMessage:kind=>kind,handlers:{recoveryPending:()=>pending,confirmationContext:()=>()=>valid,runRecoveryAuthentication:async fn=>fn()},authContext:()=>()=>true,SCOPES:['synthetic-scope'],reauthenticationRequired:true,lastAuthIssue:{},authState:'reauth',updateUi(){},status(){}};
   vm.createContext(ctx);vm.runInContext(compiledAuth.slice(start,end)+'\nthis.recover=recoverAuthentication;',ctx);
-  const instance={async acquireTokenPopup(request){popupCalls++;assert.equal(request.account,account);if(reject)throw new Error('synthetic failure');return {account:{homeAccountId:resultAccount},accessToken:'synthetic'};}};
-  assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');assert.equal(pending,true);
-  ctx.authState='reauth';resultAccount='account-b';await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);assert.equal(ctx.authState,'reauth');
-  resultAccount='account-a';valid=false;await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);valid=true;
-  reject=true;await assert.rejects(ctx.recover(instance,account),/ポップアップ/);assert.equal(pending,true);
-  pending=false;reject=false;assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');
-  assert.equal(await ctx.recover(instance,null),false);assert.equal(popupCalls,5);
-  pending=true;await assert.rejects(ctx.recover(instance,null),/同じアカウント/);
+  const response=()=>({account:{homeAccountId:resultAccount},accessToken:'synthetic'});
+  const instance={async acquireTokenSilent(request){silentCalls++;assert.equal(request.account,account);assert.equal(request.forceRefresh,true);if(failure)throw {errorCode:failure};return response();},async acquireTokenPopup(request){popupCalls++;assert.equal(request.account,account);assert.equal('prompt' in request,false);if(reject)throw new Error('synthetic failure');return response();}};
+  assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');assert.equal(popupCalls,0);assert.equal(pending,true);
+  ctx.authState='reauth';resultAccount='account-b';await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);assert.equal(ctx.authState,'reauth');assert.equal(popupCalls,0);
+  resultAccount='account-a';failure='network_error';await assert.rejects(ctx.recover(instance,account),/network/);assert.equal(popupCalls,0);assert.equal(ctx.authState,'temporary');
+  failure='server_error';await assert.rejects(ctx.recover(instance,account),/server/);assert.equal(popupCalls,0);
+  failure='interaction_required';assert.equal(await ctx.recover(instance,account),true);assert.equal(popupCalls,1);
+  failure='monitor_window_timeout';const before=silentCalls;assert.equal(await ctx.recover(instance,account),true);assert.equal(silentCalls-before,2);assert.equal(popupCalls,2);
+  failure='interaction_required';resultAccount='account-b';await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);assert.equal(popupCalls,3);
+  resultAccount='account-a';valid=false;await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);valid=true;assert.equal(popupCalls,3);
+  reject=true;await assert.rejects(ctx.recover(instance,account),/ポップアップ/);assert.equal(pending,true);assert.equal(popupCalls,4);
+  pending=false;reject=false;failure=null;assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');assert.equal(popupCalls,4);
+  assert.equal(await ctx.recover(instance,null),false);pending=true;await assert.rejects(ctx.recover(instance,null),/同じアカウント/);
   assert.match(ts,/hasPendingYearBatch\)unsaved\.push/);assert.doesNotMatch(ts,/hasPendingYearBatch\)busy\.push/);
 });

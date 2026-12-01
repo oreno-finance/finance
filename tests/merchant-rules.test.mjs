@@ -235,3 +235,40 @@ test('original display mode retains every issuer spelling, classification, overr
  assert.equal(merged.rules.find(x=>x.id===original.id).displayName,'新表示名');
  assert.equal(merged.rules.find(x=>x.id===original.id).categoryId,'daily');
 });
+
+
+test('LiveVault saves and reopens a corrected fixed-cost prefix without changing the original statement or migration receipt',async()=>{
+ const {editRuleFixedDraft}=await import('../dist/src/fixed-costs/rule-fixed-costs.js');
+ const store=new Map(),a=new LiveVault(fixedGraph(store));await a.create(secret);
+ const old={...fixedRule,pattern:'SERVICE 11月11日',fixedCost:{frequency:'monthly',state:'active',startOn:'2026-08-01'}};
+ await a.upsertMerchantRule(old);
+ const ordinary={...old,id:'aaa-old-classification',pattern:'SERVICE',mode:'prefix',displayName:'旧表示名',fixedCost:undefined};await a.upsertMerchantRule(ordinary);
+ const next={...old,pattern:'SERVICE',mode:'prefix',displayName:'新表示名'};
+ next.fixedCost=editRuleFixedDraft(next,old.fixedCost,'smbc-nl|service 11月11日','active','monthly','2026-12-01',null,'exact');
+ await a.upsertMerchantRule(next,a.captureRuleEditBase());
+ const reopened=new LiveVault(fixedGraph(store));await reopened.unlock(secret);
+ const rules=reopened.merchantRules();assert.equal(rules.length,2);assert.equal(rules.find(x=>x.id===next.id).mode,'prefix');
+ assert.equal(rules.find(x=>x.id===next.id).pattern,'SERVICE');
+ // The older, equal-priority classification still wins; explicitly raising priority changes it.
+ assert.equal(displayMerchant('SERVICE 12月11日','smbc-nl',rules),'旧表示名');
+ assert.equal(displayMerchant('SERVICE 12月11日','smbc-nl',rules.map(r=>r.id===next.id?{...r,priority:101}:r)),'新表示名');
+ assert.equal(rules.find(x=>x.id===next.id).fixedCost.startOn,old.fixedCost.startOn);assert.equal(store.get('rules').text.includes('SERVICE'),false);
+ assert.deepEqual(reopened.fixedCostMigrations(),[]);assert.deepEqual([...store.keys()].sort(),['index','rules']);
+ // The persisted format, not only the in-memory validator, must recover.
+ const broad={...rules.find(x=>x.id===next.id),cardId:null};await reopened.upsertMerchantRule(broad,reopened.captureRuleEditBase());
+ const readStored=async()=>{const cipher=store.get('rules').text,salt=JSON.parse(cipher).salt;return decryptRules(cipher,await deriveCloudKey(secret,salt),salt);};
+ assert.equal((await readStored()).format,'finance-merchant-rules-v4');
+ const {fixedCost:removed,...unflagged}=broad;await reopened.upsertMerchantRule(unflagged,reopened.captureRuleEditBase());
+ const downgraded=await readStored();assert.equal(downgraded.format,'finance-merchant-rules-v2');assert.equal(downgraded.rules.find(r=>r.id===next.id).fixedCost,undefined);
+ await a.refresh();assert.equal(a.merchantRules().find(r=>r.id===next.id).fixedCost,undefined);assert.equal(a.merchantRules().length,2);
+});
+
+
+test('authenticated future rule format reports upgrade rather than password failure; corrupt data still fails closed',async()=>{
+ const salt=freshSalt(),key=await deriveCloudKey(secret,salt),enc=new TextEncoder();
+ const seal=async doc=>{const iv=crypto.getRandomValues(new Uint8Array(12));return JSON.stringify({format:'finance-cloud-rules-envelope-v1',salt,iterations:310000,iv:Buffer.from(iv).toString('base64'),data:Buffer.from(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('Finance OneDrive merchant rules v1')},key,enc.encode(JSON.stringify(doc)))).toString('base64')});};
+ const future=await seal({...emptyRules(),format:'finance-merchant-rules-v6'});
+ await assert.rejects(decryptRules(future,key,salt),/最新版を再読み込み/);
+ const invalid=await seal({...emptyRules(),rules:[{id:'invalid'}]});
+ await assert.rejects(decryptRules(invalid,key,salt),/整合性確認に失敗/);
+});

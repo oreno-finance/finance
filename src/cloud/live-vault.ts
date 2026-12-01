@@ -8,7 +8,7 @@ import { validateFixedCosts, type FixedCostEntry } from '../fixed-costs/contract
 import { isZeroUsage, statementPeriod, type ParsedStatement } from '../models/types.js';
 import {importErrors} from '../importers/batch-policy.js';
 import {isConfirmationRegression} from '../importers/import-policy.js';
-import type { LocalSource } from '../storage/encrypted-vault.js';
+import type { LocalSource } from '../models/types.js';
 import { OneDriveTestClient, GraphError, UploadChunkTimeoutError, UploadSessionTimeoutError, VaultMutationUncertainError, type CleanupFile, type DatedOriginalFile, type CleanupSnapshot } from './onedrive-api.js';
 import { decryptDocument, decryptIndex, decryptOriginal, originalDigest, verifyOriginalDigest, deriveCloudKey, encryptDocument, encryptIndex, encryptOriginal, encryptRules, decryptRules, freshSalt, parseEnvelope, parseIndexEnvelope } from './cloud-crypto.js';
 import { statementMonthKey, statementMonthsConflict } from '../importers/import-policy.js';
@@ -18,7 +18,7 @@ import { assertAccountRouteContinuity, updateCardDebitRoutes, updatePayrollDepos
 import { encryptAssets, decryptAssets, encryptMonthlyReport, decryptMonthlyReport } from './cloud-crypto.js';
 import { reportRevision, revisedDocument, snapshotHash, type ReportSnapshot, type MonthlyReportDocument } from '../reports/monthly-report.js';
 import { migratableCardCost, legacyRuleFixedCost, ruleOverlapsContract } from '../fixed-costs/rule-fixed-costs.js';
-import { fixedRuleKey, emptyRules, mergeRules, detectRuleEditCollisions, labelRuleEditCollisions, type RuleEditCollision, validateRule, validateCategory, listCategories, PALETTE, CATEGORIES, type CategoryDefinition, type CategoryId, type PaletteId, type MerchantRule, type MerchantRulesDocument } from './merchant-rules.js';
+import { fixedRuleKey, fixedRuleMatchesKey, fixedRouteMatchesKey, emptyRules, mergeRules, detectRuleEditCollisions, labelRuleEditCollisions, type RuleEditCollision, validateRule, validateCategory, listCategories, PALETTE, CATEGORIES, type CategoryDefinition, type CategoryId, type PaletteId, type MerchantRule, type MerchantRulesDocument } from './merchant-rules.js';
 
 const clone=<T>(value:T):T=>structuredClone(value);
 // Field order may change during merge; history array order remains significant.
@@ -35,7 +35,7 @@ function sameCleanupFiles(a:readonly CleanupFile[],b:readonly CleanupFile[]):boo
 
 type FileRef={id:string;etag:string};
 const sameRef=(a:FileRef|null,b:FileRef|null)=>a===null||b===null?a===b:a.id===b.id&&!!a.etag&&a.etag===b.etag;
-const keysOfRule=(rule:MerchantRule)=>new Set([fixedRuleKey(rule),...(rule.fixedCost?.previous??[]).map(x=>x.key)]);
+const matchesRuleRoute=(rule:MerchantRule,key:string)=>fixedRuleMatchesKey(rule,key)||(rule.fixedCost?.previous??[]).some(p=>fixedRouteMatchesKey(p.key,p.mode??'exact',key));
 function changedContracts(base:AssetsDocument,local:AssetsDocument):Set<string>{
   const before=new Map(originContracts(base).map(x=>[x.id,x])),after=new Map(originContracts(local).map(x=>[x.id,x]));
   return new Set([...new Set([...before.keys(),...after.keys()])].filter(id=>{
@@ -46,7 +46,7 @@ function changedFixedRules(base:MerchantRulesDocument,local:MerchantRulesDocumen
   const before=new Map(base.rules.map(x=>[x.id,x])),after=new Map(local.rules.map(x=>[x.id,x]));
   return new Set([...new Set([...before.keys(),...after.keys()])].filter(id=>{
     const a=before.get(id),b=after.get(id);
-    return !!(a?.fixedCost||b?.fixedCost)&&JSON.stringify([a?.fixedCost,a&&fixedRuleKey(a)])!==JSON.stringify([b?.fixedCost,b&&fixedRuleKey(b)]);
+    return !!(a?.fixedCost||b?.fixedCost)&&JSON.stringify([a?.fixedCost,a&&fixedRuleKey(a),a?.mode])!==JSON.stringify([b?.fixedCost,b&&fixedRuleKey(b),b?.mode]);
   }));
 }
 type Shard={document:CloudDocument;ref:FileRef};
@@ -1237,15 +1237,15 @@ export class LiveVault {
     let valid=validateRule(rule);
     this.checkEditBase(editor);const next=clone(editor?.document??this.rulesDocument);
     if(valid.fixedCost){
-      const key=fixedRuleKey(valid),receipts=new Set(next.fixedCostMigrations??[]);
-      const matching=(this.assetsDocument.fixedCosts??[]).filter(x=>migratableCardCost(x)&&!receipts.has(x.id)&&x.merchantKey===key&&ruleOverlapsContract(valid,x));
+      const receipts=new Set(next.fixedCostMigrations??[]);
+      const matching=(this.assetsDocument.fixedCosts??[]).filter(x=>migratableCardCost(x)&&!receipts.has(x.id)&&!!x.merchantKey&&fixedRuleMatchesKey(valid,x.merchantKey)&&ruleOverlapsContract(valid,x));
       if(matching.length>1)throw new Error('同じ利用先の旧固定費が複数あります。固定費管理で確認してください。');
       if(!valid.fixedCost.legacyId&&matching.length===1){
         const legacy=matching[0]!;valid=validateRule({...valid,fixedCost:{...legacyRuleFixedCost(legacy),...valid.fixedCost,legacyId:legacy.id}});
       }
       if(valid.fixedCost?.legacyId&&!receipts.has(valid.fixedCost.legacyId)){
         const legacy=(this.assetsDocument.fixedCosts??[]).find(x=>x.id===valid.fixedCost!.legacyId);
-        if(!legacy||!migratableCardCost(legacy)||legacy.merchantKey&&legacy.merchantKey!==key&&!valid.fixedCost.previous?.some(p=>p.key===legacy.merchantKey))throw new Error('旧固定費との紐付けを確認できません。');
+        if(!legacy||!migratableCardCost(legacy)||legacy.merchantKey&&!matchesRuleRoute(valid,legacy.merchantKey))throw new Error('旧固定費との紐付けを確認できません。');
       }
       for(const contract of originContracts(this.assetsDocument)){
         if(receipts.has(contract.id)||contract.id===valid.fixedCost?.legacyId)continue;
@@ -1433,7 +1433,7 @@ export class LiveVault {
           if(!remote.rules.some(x=>x.id===rule.id&&x.fixedCost?.legacyId===legacyId))reject();
         }else{
           const before=(base.fixedCosts??[]).find(x=>x.id===legacyId),now=(current.fixedCosts??[]).find(x=>x.id===legacyId);
-          if(!before||!now||!migratableCardCost(now)||!sameContract(now,before)||(now.merchantKey?!keysOfRule(rule).has(now.merchantKey):now.cardId!==rule.cardId))reject();
+          if(!before||!now||!migratableCardCost(now)||!sameContract(now,before)||(now.merchantKey?!matchesRuleRoute(rule,now.merchantKey):now.cardId!==rule.cardId))reject();
         }
       }
       for(const contract of contracts){
@@ -1528,6 +1528,22 @@ export class LiveVault {
       next.snapshots.push(valid);
     }
     await this.commitAssets(next);
+  }
+  /** Acknowledges an exact reconciliation without changing either balance or any movement. */
+  async setBalanceReconciliationAccepted(expected:BalanceSnapshot,previous:BalanceSnapshot,predicted:number,accepted:boolean):Promise<void> {
+    if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
+    const editor=this.captureAssetEditBase(),next=clone(editor.document);
+    const check=(current:AssetsDocument)=>{
+      const items=current.snapshots.filter(s=>s.accountId===expected.accountId).sort((a,b)=>b.observedAt.localeCompare(a.observedAt)||b.id.localeCompare(a.id));
+      if(!sameContract(items[0],expected)||!sameContract(items.find(s=>s.id===previous.id),previous))
+        throw new CloudEditCancelledError('残高記録が更新されました。最新の照合結果を確認してください。');
+    };
+    check(next);
+    const index=next.snapshots.findIndex(s=>s.id===expected.id),updated={...expected};
+    if(accepted){if(!Number.isSafeInteger(predicted)||predicted===expected.balance)throw new Error('照合金額が不正です。');updated.reconciliationAcceptance={previousId:previous.id,predicted,actual:expected.balance};}
+    else delete updated.reconciliationAcceptance;
+    next.snapshots[index]=validateSnapshot(updated);
+    await this.commitAssets(next,undefined,undefined,check,undefined,editor);
   }
   async deleteBalanceSnapshot(id:string):Promise<void> {
     if(!this.key)throw new Error('OneDrive保管庫を解除してください。');
@@ -1859,10 +1875,16 @@ export class LiveVault {
     const editedCards=[...new Set([...Object.keys(next.cardPreferences??{}),...Object.keys(cleanPrefs)])].filter(id=>
       JSON.stringify(next.cardPreferences?.[id])!==JSON.stringify(cleanPrefs[id]));
     const originalRates=new Map(editedCards.map(id=>[id,rateFields(next.cardPreferences?.[id])]));
+    const paymentFields=(pref:CardPreference|undefined)=>JSON.stringify([pref?.payment,pref?.paymentHistory]);
+    const originalPayments=new Map(editedCards.map(id=>[id,paymentFields(next.cardPreferences?.[id])]));
     const rateGuard=editedCards.length?(current:AssetsDocument)=>{
       for(const [id,original] of originalRates){
         if(rateFields(current.cardPreferences?.[id])!==original)
           throw new CloudEditCancelledError('還元率の変更予定が更新されました。最新情報を取得してください。');
+      }
+      for(const [id,original] of originalPayments){
+        if(paymentFields(current.cardPreferences?.[id])!==original)
+          throw new CloudEditCancelledError('引落日の設定が更新されました。最新情報を取得してください。');
       }
       const day=new Date().toLocaleDateString('sv-SE');
       for(const {id,old,latest,changed} of futureEdits){

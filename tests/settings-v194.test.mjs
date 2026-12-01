@@ -67,13 +67,15 @@ class Storage {
 test('single encrypted OneDrive write saves both point rate and card withdrawal account',async()=>{
  const graph=new Storage(),vault=new LiveVault(graph);await vault.create('safe test passphrase 2026!');
  const before=graph.assetWrites;
- await vault.setCardConfiguration({'smbc-nl':{pointRatePercent:1.2,payment:{day:27,monthOffset:1}}},{'smbc-nl':'rakuten-bank'});
+ await vault.setCardConfiguration({'smbc-nl':{pointRatePercent:1.2,payment:{day:27,monthOffset:1}},amazon:{paymentHistory:[{effectiveMonth:'2026-10',timing:{day:10,monthOffset:0}},{effectiveMonth:'2026-12',timing:{day:27,monthOffset:1}}],pointRatePercent:1.2,pointRateHistory:[{effectiveOn:'2026-01-01',ratePercent:1},{effectiveOn:'2026-10-01',ratePercent:1.2}]}},{'smbc-nl':'rakuten-bank'});
  assert.equal(graph.assetWrites-before,1,'both fields must be saved in one assets write');
  assert.equal(vault.assetSettings().cardPreferences['smbc-nl'].pointRatePercent,1.2);
  assert.equal(vault.assetSettings().cardDebitAccounts['smbc-nl'],'rakuten-bank');
  assert.doesNotMatch(graph.rows.get('assets').text,/rakuten-bank|pointRatePercent|1\.2/);
  const second=new LiveVault(graph);await second.unlock('safe test passphrase 2026!');
  assert.equal(second.assetSettings().cardPreferences['smbc-nl'].payment.day,27);
+ assert.deepEqual(second.assetSettings().cardPreferences.amazon.paymentHistory,[{effectiveMonth:'2026-10',timing:{day:10,monthOffset:0}},{effectiveMonth:'2026-12',timing:{day:27,monthOffset:1}}]);
+ assert.deepEqual(second.assetSettings().cardPreferences.amazon.pointRateHistory,[{effectiveOn:'2026-01-01',ratePercent:1},{effectiveOn:'2026-10-01',ratePercent:1.2}]);
  assert.equal(second.assetSettings().cardPreferences['smbc-nl'].pointRatePercent,1.2);
  assert.equal(second.assetSettings().cardDebitAccounts['smbc-nl'],'rakuten-bank');
 });

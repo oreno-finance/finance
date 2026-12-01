@@ -95,6 +95,20 @@ test('rule and category same-field changes need approval, other updates continue
  await assert.rejects(d.upsertCategory({id:'food',name:'食費C',color:'orange'}),/別端末|停止しました/);
 });
 
+test('unflagging a saved fixed cost persists through vault reopen and preserves independent rule edits',async()=>{
+ const {a,b,state}=await pair();
+ const original={...rule(),cardId:'rakuten-mizuho',mode:'exact',categoryId:'food',fixedCost:{frequency:'monthly',state:'active',startOn:'2026-08-01'}};
+ await a.upsertMerchantRule(original);await b.unlock(password);
+ const editor=b.captureRuleEditBase();
+ await a.upsertMerchantRule({...original,displayName:'Remote name'});
+ const {fixedCost:removed,...ordinary}=original;
+ b.setRuleConflictResolver(()=>{throw new Error('independent rule edits must merge');});
+ await b.upsertMerchantRule(ordinary,editor);
+ const fresh=new LiveVault(new Graph(state));await fresh.unlock(password);
+ assert.deepEqual(fresh.merchantRules(),[{...ordinary,displayName:'Remote name'}]);
+ await fresh.upsertMerchantRule({...fresh.merchantRules()[0],fixedCost:original.fixedCost},fresh.captureRuleEditBase());
+ await a.refresh();assert.deepEqual(a.merchantRules()[0].fixedCost,original.fixedCost);
+});
 test('rule edit baseline survives refresh before typing and merges independent remote fields',async()=>{
  const {a,b,state}=await pair();await a.upsertMerchantRule(rule());await b.unlock(password);
  const original=b.merchantRules()[0],editor=b.captureRuleEditBase();

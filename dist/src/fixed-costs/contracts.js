@@ -1,4 +1,3 @@
-/** Unified fixed-cost metadata. Bank standing orders remain canonical in assets.recurring. */
 import { CARDS } from '../models/types.js';
 import { validatePaymentHistory } from './payment-history.js';
 const validDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
@@ -79,9 +78,12 @@ export function priceOnDay(pricing, day, defaultAmount) {
 }
 /** Transient card-price evidence. Never serialized as contract pricing. */
 const cardForecastPrices = new WeakMap();
-export function withCardForecastPrice(item, evidence) {
+const cardForecastModes = new WeakMap();
+export function cardForecastMatchMode(item) { return cardForecastModes.get(item) ?? 'exact'; }
+export function withCardForecastPrice(item, evidence, mode = 'exact') {
     const view = { ...item };
     cardForecastPrices.set(view, evidence);
+    cardForecastModes.set(view, mode);
     return view;
 }
 export function cardForecastPriceOnDay(item, day) {

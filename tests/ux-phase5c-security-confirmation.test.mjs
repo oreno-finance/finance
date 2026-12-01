@@ -64,7 +64,7 @@ test('PDF download URLs are revoked on timeout or vault lock and never retained 
 });
 
 test('a PDF read completed after vault lock or replacement cannot create a download URL',async()=>{
- const start=main.indexOf('async function downloadManagedOriginal('),end=main.indexOf('async function clearManagerChanges(',start);
+ const start=main.indexOf('async function downloadManagedOriginal('),end=main.indexOf('function clearManagerChanges(',start);
  assert.ok(start>=0&&end>start);
  for(const mode of ['locked','replaced','normal']){
   let resolve;const s={};const btn={disabled:false,classList:{contains:()=>true}};let downloads=0;

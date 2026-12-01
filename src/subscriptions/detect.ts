@@ -1,6 +1,6 @@
 /** P1-C: read-only detection of card-paid recurring charges.
  * Contract detection uses usage cycles; payment-month cashflow is unchanged. */
-import { displayMerchant, normalizeMerchant, fixedRuleKey } from '../cloud/merchant-rules.js';
+import { displayMerchant, normalizeMerchant, fixedRuleKey, fixedRuleMatchesKey, fixedRouteMatchesKey } from '../cloud/merchant-rules.js';
 import { cardRecurringKey, nisaRuleOnDay, type CardRecurringDecision } from '../cloud/assets.js';
 import type { MonthlySource } from '../summary/monthly-summary.js';
 import {contractMerchantKeys, contractPaymentHistory, paymentTermsOn, type ContractOrigin} from '../fixed-costs/payment-history.js';
@@ -34,7 +34,7 @@ function eligibleCardChargeGroups(source:MonthlySource,asOf:string,allowFuturePa
       const nisa=nisaRuleOnDay(source.assets,row.usedOn);
       if(nisa?.enabled&&nisa.cardId===s.cardId&&normalizeMerchant(row.merchant).includes(normalizeMerchant(nisa.merchantContains)))continue;
       const merchant=displayMerchant(row.merchant,s.cardId,source.rules,row.merchantOverride).trim();
-      if(!merchant||merchant.length>100||normalizeMerchant(row.merchant).length>160||cardRecurringKey(s.cardId,row.merchant).length>240)continue;
+      if(!normalizeMerchant(row.merchant)||(!allowFuturePayment&&(!merchant||merchant.length>100||normalizeMerchant(row.merchant).length>160||cardRecurringKey(s.cardId,row.merchant).length>240)))continue;
       // The issuer's original merchant survives display-rule renames.
       const key=cardRecurringKey(s.cardId,row.merchant);
       const group=groups.get(key)??{cardId:s.cardId,merchant,values:[]};
@@ -49,7 +49,14 @@ export function fixedCostEvidence(source:MonthlySource,today:string):Map<string,
   return new Map([...eligibleCardChargeGroups(source,today.slice(0,7),true)].map(([key,group])=>[key,group.values.filter(x=>x.usedOn<=today)]));
 }
 export function fixedRuleRegisteredKeys(source:MonthlySource):Set<string>{
-  return new Set(source.rules.flatMap(r=>r.fixedCost?[fixedRuleKey(r),...(r.fixedCost.previous??[]).map(x=>x.key)]:[]));
+  const fixed=source.rules.filter(r=>r.fixedCost);
+  const keys=new Set(fixed.flatMap(r=>[fixedRuleKey(r),...(r.fixedCost!.previous??[]).map(x=>x.key)]));
+  const broad=fixed.filter(r=>r.cardId===null||r.mode!=='exact'||r.fixedCost!.previous?.some(p=>p.key.startsWith('null|')||p.mode&&p.mode!=='exact'));
+  if(!broad.length)return keys;
+  const matches=(key:string)=>broad.some(r=>fixedRuleMatchesKey(r,key)||(r.fixedCost!.previous??[]).some(p=>fixedRouteMatchesKey(p.key,p.mode??'exact',key)));
+  for(const {statement:s} of source.records)if(s.cardId)for(const row of s.rows){const key=cardRecurringKey(s.cardId,row.merchant);if(matches(key))keys.add(key);}
+  for(const key of Object.keys(source.assets.cardRecurringDecisions??{}))if(matches(key))keys.add(key);
+  return keys;
 }
 /** Most recent *confirmed, uniquely identified* card charge for a registered merchant.
  * A new price needs no repeated pattern; a single new confirmed bill is sufficient.

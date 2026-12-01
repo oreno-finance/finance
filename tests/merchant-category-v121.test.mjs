@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CATEGORIES, PALETTE, categoryMeta, emptyRules, validateRules, validateRule, mergeRules, matchingRule} from '../dist/src/cloud/merchant-rules.js';
-import {recentMerchants} from '../dist/src/ui/recent-merchants.js';
+import {recentMerchants,merchantHistoryYears} from '../dist/src/ui/recent-merchants.js';
 import {LiveVault} from './helpers/coordinated-vault.mjs';
 import {GraphError} from '../dist/src/cloud/onedrive-api.js';
 import {freshSalt,deriveCloudKey,encryptRules,decryptRules} from '../dist/src/cloud/cloud-crypto.js';
@@ -75,8 +75,21 @@ test('recent merchant picker groups issuer names across cards, preserves latest 
   assert.equal(recentMerchants(statements,{cardId:'recruit-jcb',merchant:'amazon'})[0].amount,500);
   const ambiguous=[...statements,fake('amazon','2026-11',[{merchant:'Amazon',usedOn:'2026-11-14',amount:999}])];
   assert.equal(recentMerchants(ambiguous)[0].amount,null);
+  // Usage date, not the bill month, determines membership before grouping.
+  const history=[...statements,fake('amazon','2026-11',[{merchant:'AMAZON',usedOn:'2024-10-03',amount:90},{merchant:'UNDATED',usedOn:'',amount:42}])];
+  assert.deepEqual(merchantHistoryYears(history),['2026','2024']);
+  assert.deepEqual(recentMerchants(history,{year:'2024'}).map(x=>[x.merchant,x.amount,x.count]),[['AMAZON',90,1]]);
+  assert.deepEqual(recentMerchants(history,{month:'10'}).map(x=>[x.merchant,x.amount]),[['ヨドバシ',700],['AMAZON',90]]);
+  assert.equal(recentMerchants(history,{year:'2026',month:'11'})[0].count,3);
+  assert.equal(recentMerchants(history,{year:'2024',month:'11'}).length,0);
+  assert.equal(recentMerchants(history).some(x=>x.merchant==='UNDATED'),true);
+  assert.equal(recentMerchants(history,{year:'2024',rules:[rule]}).length,0);
+  const partial=recentMerchants(history,{month:'11',rules:[rule]})[0];assert.equal(partial.partiallyRegistered,true);
+  const crossYear=[fake('amazon','2026-11',[{merchant:'AMAZON',usedOn:'2024-10-03',amount:90}]),fake('recruit-jcb','2026-11',[{merchant:'AMAZON',usedOn:'2026-11-01',amount:100}])];
+  assert.equal(recentMerchants(crossYear,{year:'2026',rules:[rule]})[0].partiallyRegistered,true);
+
 });
-test('recent merchant category filter follows the effective enabled rule per card',()=>{
+test('recent merchant picker excludes registered scopes regardless of category or enabled state',()=>{
   const row=merchant=>({merchant,usedOn:'2026-11-20',amount:100});
   const statements=[{cardId:'amazon',rows:['NO RULE','NO CATEGORY','LEGACY','CLASSIFIED','DISABLED','MIXED','OVERRIDE','ALTERNATIVE'].map(row)},
     {cardId:'recruit-jcb',rows:[row('MIXED')]}];
@@ -85,9 +98,9 @@ test('recent merchant category filter follows the effective enabled rule per car
     make('MIXED','food',{cardId:'amazon'}),make('OVERRIDE','food',{priority:10}),make('OVERRIDE',null,{id:'higher',priority:200}),make('OTHER','food',{patterns:['ALTERNATIVE']})];
   const names=options=>recentMerchants(statements,{rules,...options}).map(x=>x.merchant).sort();
   assert.deepEqual(names({}),['MIXED','NO RULE']);
-  assert.deepEqual(names({uncategorizedOnly:true}),['DISABLED','LEGACY','MIXED','NO CATEGORY','NO RULE','OVERRIDE']);
-  assert.deepEqual(names({uncategorizedOnly:true,cardId:'amazon'}),['DISABLED','LEGACY','NO CATEGORY','NO RULE','OVERRIDE']);
-  const mixed=recentMerchants(statements,{rules,uncategorizedOnly:true}).find(x=>x.merchant==='MIXED');
+  assert.deepEqual(names({cardId:'amazon'}),['NO RULE']);
+  assert.deepEqual(names({cardId:'recruit-jcb'}),['MIXED']);
+  const mixed=recentMerchants(statements,{rules}).find(x=>x.merchant==='MIXED');
   assert.equal(mixed.cardId,'recruit-jcb');assert.equal(mixed.count,1);assert.equal(mixed.partiallyRegistered,true);
 });
 class FakeGraph {

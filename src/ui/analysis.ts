@@ -2,7 +2,7 @@ import {statementPeriod} from '../models/types.js';
 import {DATA_STATUS,financialStatusClass,formatYen as sharedYen,formatSignedYen,formatMonth} from './formatters.js';
 /** Finance P1-A: in-browser multi-month / annual analysis, no additional persistence. */
 import {annualAnalytics,comparableDelta,priorYearAnalytics,rollingAnalytics,cumulativeBalances,balanceWithoutNisa,type AnalysisDimension,type AnalysisMonth,type PeriodAnalytics} from '../analysis/period-analytics.js';
-import type {MonthlySource} from '../summary/monthly-summary.js';
+import {PAYROLL_STALE_NOTICE,type MonthlySource} from '../summary/monthly-summary.js';
 import type {AnalysisReportContext} from './analysis-drilldown.js';
 import type {AnalysisDrilldown} from './analysis-drilldown.js';
 import {monthNavigator,yearNavigator,localMonth} from './period-navigator.js';
@@ -101,7 +101,7 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
     const result=el('div','analysis-metrics');const totals=data.totals;
     const range=`${labelYearMonth(data.months[0]!.period)}〜${labelYearMonth(data.months.at(-1)!.period)}`;
     const {income,expense,balance}=periodMetrics(data);
-    const payrollStatus=source.payroll.loading?'給与を読み込み中…':!source.payroll.ready?'Payroll未同期':!data.months.some(m=>m.report.incomeLines.length)?'給与実績なし':'';
+    const payrollStatus=[source.payroll.ready&&source.payroll.stale?PAYROLL_STALE_NOTICE:'',source.payroll.loading?'給与を読み込み中…':!source.payroll.ready?'Payroll未同期':!data.months.some(m=>m.report.incomeLines.length)?'給与実績なし':''].filter(Boolean).join(' · ');
     result.append(metric('収入',income.value,[payrollStatus,`${income.detail} · ${range} · 実績・見込み`].filter(Boolean).join(' · ')),
       metric('支出',expense.value,`${expense.detail} · NISAを含む`),
       metric('収支',balance.value,`${balance.detail} · NISAを除く：${sharedYen(balanceWithoutNisa(data.months),0,DATA_STATUS.unavailable)}`,balance.tone),

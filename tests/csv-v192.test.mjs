@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {identifyCardCsv,parseCardCsv,decodeCardCsv,csvCells} from '../dist/src/importers/card-csv.js';
-import {cardPaymentDate,japaneseBankHoliday} from '../dist/src/importers/payment-date.js';
+import {cardPaymentDate,japaneseBankHoliday,editCardPaymentTiming,paymentTimingForMonth} from '../dist/src/importers/payment-date.js';
 import {prepareStatementRevision} from '../dist/src/importers/revision-review.js';
 import {duplicateStatementMonths} from '../dist/src/cloud/merge.js';
 import {validateCardPreferences} from '../dist/src/cloud/assets.js';
@@ -101,4 +101,19 @@ test('final OneDrive merge detects same month with different IDs',()=>{
   assert.deepEqual(duplicateStatementMonths([{id:'1',statement:a},{id:'2',statement:b}],new Set(['2'])),['smbc-nl|2026-11']);
   assert.deepEqual(duplicateStatementMonths([{id:'1',statement:a}],new Set(['1'])),[]);
   assert.deepEqual(duplicateStatementMonths([{id:'1',statement:a},{id:'2',statement:b}],new Set(['different'])),[]);
+});
+
+test('payment history resolves billing month, not import date; legacy past is unknown',()=>{
+ const legacy={payment:{monthOffset:0,day:10}};
+ assert.equal(paymentTimingForMonth(legacy,'2026-10',false),null);
+ const first={paymentHistory:editCardPaymentTiming(legacy,'2026-12',{monthOffset:1,day:27},'2026-11')};
+ assert.deepEqual(first.paymentHistory,[{effectiveMonth:'2026-11',timing:legacy.payment},{effectiveMonth:'2026-12',timing:{monthOffset:1,day:27}}]);
+ const pref={paymentHistory:editCardPaymentTiming(first,'2026-08',{monthOffset:0,day:10},'2026-11')};
+ const validated=validateCardPreferences({'smbc-nl':pref})['smbc-nl'];
+ assert.equal(paymentTimingForMonth(validated,'2026-07'),null);
+ assert.equal(parseCardCsv(csv(),'202611.csv',cardPaymentDate('2026-11',paymentTimingForMonth(validated,'2026-11'))).paymentDate,'2026-11-10');
+ assert.equal(parseCardCsv(csv(),'202612.csv',cardPaymentDate('2026-12',paymentTimingForMonth(validated,'2026-12'))).paymentDate,'2027-01-27');
+ const cleared={paymentHistory:editCardPaymentTiming(validated,'2027-02',null,'2026-11')};
+ assert.equal(paymentTimingForMonth(cleared,'2027-02'),null);
+ assert.throws(()=>validateCardPreferences({'smbc-nl':{paymentHistory:[{effectiveMonth:'2026-13',timing:null}]}}),/引落日/);
 });

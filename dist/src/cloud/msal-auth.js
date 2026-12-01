@@ -39,18 +39,49 @@ export function coalesceSilentToken(jobs, id, run) {
 /** Retry token acquisition only, never the Graph operation. A changed account
  * must abort both attempts, and interaction/network failures are not replayed. */
 export async function retrySilentTimeout(run, guard) {
-    guard();
+    let active = true;
+    const check = () => { if (!active)
+        throw { errorCode: 'auth_timeout' }; guard(); };
     try {
-        const result = await run();
-        guard();
-        return result;
+        return await withinMicrosoftAuthDeadline(async () => {
+            check();
+            try {
+                const result = await run();
+                check();
+                return result;
+            }
+            catch (error) {
+                check();
+                if (classifyMicrosoftAuthError(error) !== 'timeout')
+                    throw error;
+            }
+            const result = await run();
+            check();
+            return result;
+        }, 25000);
     }
-    catch (error) {
-        guard();
-        if (classifyMicrosoftAuthError(error) !== 'timeout')
-            throw error;
+    finally {
+        active = false;
     }
-    const result = await run();
+}
+/** Bound app-side waits even when a browser iframe or SDK operation stalls.
+ * MSAL also bounds its iframe lifetime. Late results cannot select an account. */
+export async function withinMicrosoftAuthDeadline(run, ms = 15000) {
+    let timer;
+    try {
+        return await Promise.race([run(), new Promise((_, reject) => { timer = setTimeout(() => reject({ errorCode: 'auth_timeout' }), ms); })]);
+    }
+    finally {
+        if (timer !== undefined)
+            clearTimeout(timer);
+    }
+}
+/** Reuse a Microsoft session only when the returned identity matches the pinned account. */
+export async function restoreMicrosoftSession(expected, run, guard) {
+    if (!expected)
+        return null;
     guard();
-    return result;
+    const result = await withinMicrosoftAuthDeadline(run);
+    guard();
+    return result.account?.homeAccountId === expected && result.accessToken ? result.account : null;
 }

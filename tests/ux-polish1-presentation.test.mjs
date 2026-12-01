@@ -35,6 +35,7 @@ test('表示文言の整理後も保存・差し替え・照合の確認情報�
  assert.match(list,/metaLine\.append\(cardLabel\)/);
  assert.doesNotMatch(list,/rule\.priority|ruleModes\[|完全一致|前方一致|部分一致/);
  assert.match(html,/id="rule-priority"[^>]*value="100"/);
- assert.match(main,/filtered\.length > 60 \?/);
+ assert.match(main,/filtered\.length > recentLimit \?/);
+ assert.match(main,/filtered\.slice\(0, recentLimit\)/);
  assert.doesNotMatch(read('src/cloud/cloud-settings.ts'),/npm install → npm run build/);
 });
