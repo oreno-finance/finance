@@ -71,3 +71,31 @@ test('startup notification buttons shrink to their content and separator is abse
   assert.match(css,/border-top:0/);
   assert.doesNotMatch(css,/grid-column:1\/-1/);
 });
+
+test('reconciliation lists the exact signed calculation inputs, excludes suppressed and overdue plans, and identifies same-day items',()=>{
+  const d=fixture();d.payrollDepositAccount='rakuten-bank';d.cardDebitAccounts={'smbc-nl':'rakuten-bank'};
+  d.recurring=[{id:'salary-plan',name:'給与予定',kind:'income',amount:10000,fromAccountId:null,toAccountId:'rakuten-bank',frequency:'monthly',dayOfMonth:5,monthOfYear:null,weekday:null,startOn:'2026-01-01',endOn:null,categoryId:null,enabled:true},
+    {id:'savings-plan',name:'貯金振替',kind:'transfer',amount:2000,fromAccountId:'rakuten-bank',toAccountId:'cash-savings',frequency:'monthly',dayOfMonth:8,monthOfYear:null,weekday:null,startOn:'2026-01-01',endOn:null,categoryId:null,enabled:true}];
+  d.oneTime=[{id:'overdue-plan',date:'2026-11-10',name:'未確認引落',kind:'expense',amount:3000,status:'planned',fromAccountId:'rakuten-bank',toAccountId:null},
+    {id:'done-inflow',date:'2026-11-07',name:'単発入金',kind:'income',amount:500,status:'done',fromAccountId:null,toAccountId:'rakuten-bank'}];
+  const income=[{id:'salary-fixture',employerId:'main',kind:'salary',paidOn:'2026-11-05',payPeriod:'2026-11',netPay:12000,grossPay:null,taxablePay:null,currency:'JPY',revision:1}];
+  const records=[{id:'card-fixture',statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-10',paymentDate:'2026-11-10',statedTotal:4000,confirmation:'confirmed',warnings:[],rows:[{id:'charge-fixture',usedOn:'2026-10-10',merchant:'SHOP',amount:4000}]}}];
+  const before=structuredClone(d);const r=reconcileBalance(d,'rakuten-bank',records,income,'rakuten-bank',true,'2026-11-22');
+  assert.equal(r.predicted,56500);assert.equal(r.difference,-13500);
+  assert.deepEqual(r.movements.filter(e=>e.included).map(e=>[e.date,e.source,e.delta]),[['2026-11-05','Payroll',12000],['2026-11-07','単発入出金',500],['2026-11-08','定期予定',-2000],['2026-11-10','カード引落',-4000]]);
+  assert.equal(r.previous.balance+r.movements.filter(e=>e.included).reduce((sum,e)=>sum+e.delta,0),r.predicted);
+  assert.deepEqual(r.movements.filter(e=>!e.included).map(e=>[e.name,e.delta]),[['未確認引落',-3000]]);
+  assert.equal(r.sameDayEntries,true);assert.equal(r.provisionalEntries,1);assert.equal(r.provisionalDelta,-3000);assert.deepEqual(d,before);
+  const pendingOnly=reconcileBalance({...d,recurring:[]},'rakuten-bank',[],[],null,true,'2026-11-22');
+  assert.equal(pendingOnly.sameDayEntries,false,'excluded same-day plans are not described as included');
+});
+
+
+test('acknowledgement is specific to the two observations and current recomputed amount',()=>{
+ const d=fixture(),r=recon(d);assert.equal(r.accepted,false);
+ d.snapshots[1].reconciliationAcceptance={previousId:r.previous.id,predicted:r.predicted,actual:r.actual};
+ assert.equal(recon(d).accepted,true);assert.equal(recon(d).difference,-7000);
+ d.oneTime=[{id:'adjustment-fixture',date:'2026-11-05',name:'既存の支出',kind:'expense',amount:1000,status:'done',fromAccountId:'rakuten-bank',toAccountId:null}];
+ assert.equal(recon(d).accepted,false);assert.equal(recon(d).difference,-6000);
+ d.oneTime=[];d.snapshots.push(saved('newest-snapshot',42000,'2026-11-15'));assert.equal(recon(d).accepted,false);
+});

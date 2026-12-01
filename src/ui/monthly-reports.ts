@@ -5,7 +5,7 @@ import {DATA_STATUS,financialStatusClass,formatYen as sharedYen,formatMonth,form
 import { showActivity, finishActivity } from './activity-feedback.js';
 /** P1-B monthly report archive. Nothing is written without pressing Save. */
 import { reportSnapshot, snapshotHash, type MonthlyReportDocument, type ReportSnapshot } from '../reports/monthly-report.js';
-import type { MonthlySource } from '../summary/monthly-summary.js';
+import { PAYROLL_STALE_NOTICE,type MonthlySource } from '../summary/monthly-summary.js';
 import { CloudWriteUncertainError, type LiveVault } from '../cloud/live-vault.js';
 import {monthNavigator,localMonth} from './period-navigator.js';
 import { pointBenefitsSection,archivedPointCoverage } from './point-benefits.js';
@@ -164,7 +164,7 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
   }
   function updateLiveControls(submit:HTMLButtonElement,status:HTMLElement,error:HTMLElement,source:MonthlySource|null,preview:ReturnType<typeof livePreview>):void {
     const loading=source?.payroll.loading===true;
-    status.textContent=!source?'集計データを取得できません。':source.settingsUnconfirmed?'設定の保存結果未確認：確認前の設定を使用しています。':loading?'給与を読み込み中…':!source.payroll.ready?'Payroll未同期':!source.payroll.entries.some(entry=>entry.paidOn.slice(0,7)===selected)?'給与実績なし':'';
+    status.textContent=!source?'集計データを取得できません。':[source.payroll.ready&&source.payroll.stale?PAYROLL_STALE_NOTICE:'',source.settingsUnconfirmed?'設定の保存結果未確認：確認前の設定を使用しています。':loading?'給与を読み込み中…':!source.payroll.ready?'Payroll未同期':!source.payroll.entries.some(entry=>entry.paidOn.slice(0,7)===selected)?'給与実績なし':''].filter(Boolean).join(' · ');
     status.hidden=!status.textContent;
     error.textContent=preview.error?'プレビューを算出できません。集計データを確認してください。':'';
     error.hidden=!preview.error;error.className=preview.error?'reports-preview-error reports-feedback-error':'reports-preview-error';
@@ -178,8 +178,8 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
       if(chosenRevision){const latest=button('最新版へ戻る',()=>{if(busy)return;chosenRevision=null;comparison='unchecked';render();void compareSource();});latest.disabled=busy;heading.append(latest);}
       before.push(heading,reportMetrics(snapshot));
       // Stored quality belongs to the saved version, not the live Payroll state.
-      const quality=revision?snapshot.quality:snapshot.quality.filter(item=>item!=='Payroll未同期');
-      if(quality.length)before.push(el('p','reports-quality',(revision&&quality.includes('Payroll未同期')?'保存時：':'')+quality.join(' · ')));
+      const quality=revision?snapshot.quality:snapshot.quality.filter(item=>item!=='Payroll未同期'&&item!==PAYROLL_STALE_NOTICE);
+      if(quality.length)before.push(el('p','reports-quality',(revision&&(quality.includes('Payroll未同期')||quality.includes(PAYROLL_STALE_NOTICE))?'保存時：':'')+quality.join(' · ')));
       const detail=el('details','reports-detail');detail.append(el('summary','','収支・口座の内訳'));
       const body=el('div','reports-detail-body');renderSnapshot(body,snapshot,false);detail.append(body);after.push(detail);
       if(snapshot.points)after.push(pointBenefitsSection('推定ポイント',snapshot.points,archivedPointCoverage(snapshot)));

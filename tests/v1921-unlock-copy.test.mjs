@@ -14,10 +14,10 @@ test('unlock dialog has no redundant OneDrive download explanation or empty gap'
   assert.match(main,/\$\('vault-dialog-copy'\)\.classList\.toggle\('hidden',!unlockDescription\)/);
 });
 
-test('new vault and legacy migration still display their relevant descriptions',()=>{
+test('new vault and OneDrive layout migration still display their relevant descriptions',()=>{
   assert.match(main,/mode==='create'/);
   assert.match(main,/OneDriveに暗号化保管庫を作成します/);
-  assert.match(main,/旧ブラウザ保存に使ったパスフレーズを入力します/);
+  assert.doesNotMatch(main,/旧ブラウザ保存に使ったパスフレーズを入力します/);
   assert.match(main,/旧v1\.0の保管庫が見つかりました/);
   assert.match(distHtml,/<p id="vault-dialog-copy" class="hidden"><\/p>/);
   assert.match(distMain,/classList\.toggle\('hidden',\s*!unlockDescription\)/);

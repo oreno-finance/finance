@@ -7,7 +7,7 @@ import { requestConfirmation, confirmationPending, cancelConfirmation } from './
 import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatSignedYen, formatMonth, formatDate, formatShortDate, formatDateTime } from './formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './period-navigator.js';
 /** Monthly summary view. DOM updates only; all financial figures are computed from vault snapshots. */
-import { monthlyReport, monthlyCashflow, prepareMonthlyReports, changePeriod } from '../summary/monthly-summary.js';
+import { PAYROLL_STALE_NOTICE, monthlyReport, monthlyCashflow, prepareMonthlyReports, changePeriod } from '../summary/monthly-summary.js';
 import { payrollRoleLabel } from '../cloud/payroll-income.js';
 import { PALETTE } from '../cloud/merchant-rules.js';
 import { pointBenefitsFromMonthlyReport } from '../summary/point-benefits.js';
@@ -316,7 +316,7 @@ export function initMonthlySummary(deps) {
         const grid = element('div', 'monthly-metrics');
         main.append(grid);
         const cashflow = monthlyCashflow(report);
-        const incomeMetric = metric(grid, '収入', yen(report.income), source.payroll.loading ? '給与を読み込み中…' : [report.recurringIncome > 0 ? '入金予定含む' : '', report.incomeEstimates.length ? '給与見込みを含む' : ''].filter(Boolean).join(' · '));
+        const incomeMetric = metric(grid, '収入', yen(report.income), [report.payrollStale ? PAYROLL_STALE_NOTICE : '', source.payroll.loading ? '給与を読み込み中…' : [report.recurringIncome > 0 ? '入金予定含む' : '', report.incomeEstimates.length ? '給与見込みを含む' : ''].filter(Boolean).join(' · ')].filter(Boolean).join(' · '));
         incomeMetric.append(incomeMetricBreakdown(report));
         // Detailed transactions remain in the breakdown below.
         metric(grid, '支出', report.cardOutflow === null ? DATA_STATUS.unavailable : yen(cashflow.expense), report.cardNoUseConfirmed ? '利用なし確認済み' : report.cardOutflow === null ? (report.cardLines.length ? '一部カード未取得' : '明細未取得') : cashflow.coverage === 'provisional' ? '暫定明細を含む' : cashflow.coverage === 'review' ? '明細要確認' : report.nisaOutflow > 0 ? 'NISA積立を含む' : '');

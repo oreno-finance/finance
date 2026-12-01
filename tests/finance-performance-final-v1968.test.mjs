@@ -90,7 +90,7 @@ test('PDF parser passes a distinct worker byte copy and file import reads origin
 test('Phase 4B: 同期後は表示中の画面だけ一度描画し、給与同期は維持する',async t=>{
   const code=readFileSync(new URL('../dist/src/main.js',import.meta.url),'utf8');
   const render=code.slice(code.indexOf('function render() {'),code.indexOf('function attachSource('));
-  const refresh=code.slice(code.indexOf('async function refreshCloud('),code.indexOf('async function migrateLegacy('));
+  const refresh=code.slice(code.indexOf('async function refreshCloud('),code.indexOf('/** Temporary hover expansion'));
   const counts={rules:0,assets:0,future:0,home:0,fundingHistory:0,payroll:0,cards:0};let visible='home-view';
   const vault={unlocked:true,exists:true,refresh:async()=>[],payrollCredentialHint:()=>undefined};
   const ctx=vm.createContext({initialPayrollVault:null,traceFinanceOperation,filesBusy:false,revisionBusy:false,$:id=>({classList:{contains:()=>id!==visible}}),

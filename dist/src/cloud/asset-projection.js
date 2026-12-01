@@ -4,7 +4,7 @@ import { recurringForCalculation } from '../fixed-costs/payment-history.js';
 import { isOverdueOneTime, overdueAccountImpact, payrollDepositAccountOnDay, ASSET_ACCOUNTS, oneTimeAccountDelta, recurringOneTimeMatch, nisaRuleOnDay } from './assets.js';
 import { recurringOccursOn, recurringEffectiveAmount } from './recurring-schedule.js'; /* finance-monthly-v142 */
 import { confirmedRecords } from '../importers/batch-policy.js';
-import { depositedIncomeBetween, reconcileManualSalary, payrollCoversRecurringSalary } from './payroll-income.js';
+import { depositedIncomeBetween, reconcileManualSalary, payrollCoversRecurringSalary, payrollRole, payrollRoleLabel } from './payroll-income.js';
 function dayString(date) {
     const y = date.getFullYear(), m = String(date.getMonth() + 1).padStart(2, '0'), d = String(date.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
@@ -51,7 +51,7 @@ export function matchingNisaRows(doc, records) {
  * confirmed balance may already include them. Future entries are included up
  * to and including the selected target date. Card rows are never bank debits.
  */
-export function forecastAssets(doc, asOf, records = [], payrollIncome = [], payrollDepositAccount = null, nisaMatches, actualThrough = asOf) {
+export function forecastAssets(doc, asOf, records = [], payrollIncome = [], payrollDepositAccount = null, nisaMatches, actualThrough = asOf, onMovement) {
     if (!validDay(asOf))
         throw new Error('予測対象日が不正です。');
     const cardRows = nisaMatches ?? matchingNisaRows(doc, records);
@@ -96,6 +96,7 @@ export function forecastAssets(doc, asOf, records = [], payrollIncome = [], payr
                     if (match !== 'unique') {
                         recurringDelta += delta;
                         forecastEvents++;
+                        onMovement?.(account.id, { date: day, name: entry.name, delta, source: '定期予定', included: true });
                     }
                 }
             }
@@ -103,23 +104,33 @@ export function forecastAssets(doc, asOf, records = [], payrollIncome = [], payr
         // Do not replay movements already incorporated in a manually checked balance.
         let oneTimeDelta = 0;
         for (const entry of oneTime) {
-            if (entry.date <= start || entry.date > asOf || isOverdueOneTime(entry, actualThrough) || nisaPlan.excludesOneTime(entry.id))
+            if (entry.date <= start || entry.date > asOf || nisaPlan.excludesOneTime(entry.id))
                 continue;
             const delta = oneTimeAccountDelta(entry, account.id);
-            if (delta !== 0) {
-                oneTimeDelta += delta;
-                forecastEvents++;
+            if (delta === 0)
+                continue;
+            if (isOverdueOneTime(entry, actualThrough)) {
+                onMovement?.(account.id, { date: entry.date, name: entry.name, delta, source: '未確認の単発予定', included: false });
+                continue;
             }
+            oneTimeDelta += delta;
+            forecastEvents++;
+            onMovement?.(account.id, { date: entry.date, name: entry.name, delta, source: '単発入出金', included: true });
         }
         let cardNisaDelta = 0;
         if (account.id === 'nisa')
             for (const row of cardRows) {
-                if (row.date > start && row.date <= asOf && row.date <= actualThrough)
+                if (row.date > start && row.date <= asOf && row.date <= actualThrough) {
                     cardNisaDelta += row.amount;
+                    onMovement?.(account.id, { date: row.date, name: 'NISAカード積立', delta: row.amount, source: 'カード積立', included: true });
+                }
             }
         // Opt-in only. The producer must provide confirmed salary payments;
         // never infer projected pay or the deposit account. No card debit here.
-        const payrollDelta = depositedIncomeBetween(payrollIncome.filter(item => payrollDepositAccountOnDay(doc, item.paidOn, payrollDepositAccount) === account.id), start, asOf);
+        const payrollDelta = depositedIncomeBetween(payrollIncome.filter(item => payrollDepositAccountOnDay(doc, item.paidOn, payrollDepositAccount) === account.id), start, asOf, onMovement ? item => {
+            const kind = item.kind === 'bonus' ? '賞与' : item.kind === 'adjustment' ? '給与調整' : '給与';
+            onMovement(account.id, { date: item.paidOn, name: `${payrollRoleLabel(payrollRole(item))} ${kind}`, delta: item.netPay, source: 'Payroll', included: true });
+        } : undefined);
         const balance = baseline.balance + recurringDelta + oneTimeDelta + cardNisaDelta + payrollDelta;
         if (!Number.isSafeInteger(balance))
             throw new Error('残高予測の金額が上限を超えています。');

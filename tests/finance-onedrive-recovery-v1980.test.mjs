@@ -60,9 +60,9 @@ test('explicit interactive Microsoft reauth uses the chosen account without sign
   const block=cloud.slice(start,end);
   assert.match(block,/handlers\.canNavigate/);
   assert.match(block,/await recoverAuthentication\(instance,account\(\)\)/);
-  assert.match(cloud,/instance\.acquireTokenPopup\(\{scopes:SCOPES,account:current,prompt:'login'\}\)/);
+  assert.match(cloud,/instance\.acquireTokenPopup\(\{scopes:SCOPES,account:current\}\)/);
   assert.doesNotMatch(block,/acquireTokenRedirect/);
-  assert.match(block,/loginRedirect\(\{scopes:SCOPES,prompt:'select_account'\}\)/);
+  assert.match(block,/loginRedirect\(\{scopes:SCOPES,prompt:'select_account',state:redirectState\(\)\}\)/);
   assert.doesNotMatch(block,/logout|localStorage\.removeItem|localStorage\.clear/);
   assert.match(html,/id="cloud-reauth"/);
   assert.match(html,/id="cloud-auth-diagnostic"/);

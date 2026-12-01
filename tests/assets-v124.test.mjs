@@ -212,3 +212,17 @@ test('bank warning settings survive encrypted writes, unlock, independent edits 
   c.lock();await c.unlock(secret);
   assert.deepEqual(c.assetSettings().balanceWarningLimits,{'mizuho-bank':10000});
 });
+
+
+test('balance acknowledgement is encrypted, reversible, and does not replace observations or create movements',async()=>{
+ const store=new Map(),vault=new LiveVault(new FakeGraph(store));await vault.create(secret);
+ await vault.addBalanceSnapshots([snap('previous-check','rakuten-bank',50000,'2026-11-01T01:30:00.000Z'),snap('latest-check','rakuten-bank',43000)]);
+ let [prev,latest]=vault.assetSettings().snapshots;
+ await vault.setBalanceReconciliationAccepted(latest,prev,50000,true);
+ const other=new LiveVault(new FakeGraph(store));await other.unlock(secret);
+ assert.deepEqual(other.assetSettings().snapshots[1].reconciliationAcceptance,{previousId:prev.id,predicted:50000,actual:43000});
+ assert.equal(other.assetSettings().snapshots[1].balance,43000);assert.equal(other.assetSettings().snapshots.length,2);assert.equal((other.assetSettings().oneTime??[]).length,0);
+ await assert.rejects(other.setBalanceReconciliationAccepted(latest,prev,50000,false),/更新/);
+ await other.setBalanceReconciliationAccepted(other.assetSettings().snapshots[1],prev,50000,false);
+ await vault.refresh();assert.equal(vault.assetSettings().snapshots[1].reconciliationAcceptance,undefined);
+});

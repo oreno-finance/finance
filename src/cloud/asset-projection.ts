@@ -5,7 +5,7 @@ import { isOverdueOneTime,overdueAccountImpact,payrollDepositAccountOnDay, ASSET
 import { recurringOccursOn, recurringEffectiveAmount } from './recurring-schedule.js'; /* finance-monthly-v142 */
 import { confirmedRecords } from '../importers/batch-policy.js';
 import type { CloudRecord } from './merge.js';
-import { depositedIncomeBetween, reconcileManualSalary, payrollCoversRecurringSalary, type PayrollIncomeEntry } from './payroll-income.js';
+import { depositedIncomeBetween, reconcileManualSalary, payrollCoversRecurringSalary, payrollRole, payrollRoleLabel, type PayrollIncomeEntry } from './payroll-income.js';
 
 export interface AccountForecast {
   accountId:AssetAccountId;
@@ -22,6 +22,15 @@ export interface AccountForecast {
   oneTimeOverlap?:true;
 }
 export type AssetForecast = Record<AssetAccountId,AccountForecast>;
+/** Optional read-only trace emitted by the very branches that change a balance. */
+export interface BalanceMovement {
+  date:string;
+  name:string;
+  delta:number;
+  source:'定期予定'|'単発入出金'|'未確認の単発予定'|'カード積立'|'Payroll'|'カード引落'|'みずほ送金予測'|'カード固定費見込み'|'みずほ送金見込み'|'給与見込み';
+  included:boolean;
+}
+export type BalanceMovementSink=(account:AssetAccountId,movement:BalanceMovement)=>void;
 function dayString(date:Date):string {
   const y=date.getFullYear(),m=String(date.getMonth()+1).padStart(2,'0'),d=String(date.getDate()).padStart(2,'0');
   return `${y}-${m}-${d}`;
@@ -66,7 +75,7 @@ export function forecastAssets(
   doc:AssetsDocument,asOf:string,records:readonly CloudRecord[]=[],
   payrollIncome:PayrollIncomeEntry[]=[],payrollDepositAccount:AssetAccountId|null=null,
   nisaMatches?:readonly ReturnType<typeof matchingNisaRows>[number][],
-  actualThrough=asOf,
+  actualThrough=asOf,onMovement?:BalanceMovementSink,
 ):AssetForecast {
   if(!validDay(asOf))throw new Error('予測対象日が不正です。');
   const cardRows=nisaMatches??matchingNisaRows(doc,records);
@@ -99,24 +108,32 @@ export function forecastAssets(
         if(delta!==0){
           const match=recurringOneTimeMatch(historic,day,doc.oneTime,undefined,recurring);
           if(match==='ambiguous')ambiguousRecurring=true;
-          if(match!=='unique'){recurringDelta+=delta;forecastEvents++;}
+          if(match!=='unique'){recurringDelta+=delta;forecastEvents++;onMovement?.(account.id,{date:day,name:entry.name,delta,source:'定期予定',included:true});}
         }
       }
     }
     // Do not replay movements already incorporated in a manually checked balance.
     let oneTimeDelta=0;
     for(const entry of oneTime){
-      if(entry.date<=start||entry.date>asOf||isOverdueOneTime(entry,actualThrough)||nisaPlan.excludesOneTime(entry.id))continue;
+      if(entry.date<=start||entry.date>asOf||nisaPlan.excludesOneTime(entry.id))continue;
       const delta=oneTimeAccountDelta(entry,account.id);
-      if(delta!==0){oneTimeDelta+=delta;forecastEvents++;}
+      if(delta===0)continue;
+      if(isOverdueOneTime(entry,actualThrough)){
+        onMovement?.(account.id,{date:entry.date,name:entry.name,delta,source:'未確認の単発予定',included:false});continue;
+      }
+      oneTimeDelta+=delta;forecastEvents++;
+      onMovement?.(account.id,{date:entry.date,name:entry.name,delta,source:'単発入出金',included:true});
     }
     let cardNisaDelta=0;
     if(account.id==='nisa')for(const row of cardRows){
-      if(row.date>start&&row.date<=asOf&&row.date<=actualThrough)cardNisaDelta+=row.amount;
+      if(row.date>start&&row.date<=asOf&&row.date<=actualThrough){cardNisaDelta+=row.amount;onMovement?.(account.id,{date:row.date,name:'NISAカード積立',delta:row.amount,source:'カード積立',included:true});}
     }
     // Opt-in only. The producer must provide confirmed salary payments;
     // never infer projected pay or the deposit account. No card debit here.
-    const payrollDelta=depositedIncomeBetween(payrollIncome.filter(item=>payrollDepositAccountOnDay(doc,item.paidOn,payrollDepositAccount)===account.id),start,asOf);
+    const payrollDelta=depositedIncomeBetween(payrollIncome.filter(item=>payrollDepositAccountOnDay(doc,item.paidOn,payrollDepositAccount)===account.id),start,asOf,onMovement?item=>{
+      const kind=item.kind==='bonus'?'賞与':item.kind==='adjustment'?'給与調整':'給与';
+      onMovement(account.id,{date:item.paidOn,name:`${payrollRoleLabel(payrollRole(item))} ${kind}`,delta:item.netPay,source:'Payroll',included:true});
+    }:undefined);
     const balance=baseline.balance+recurringDelta+oneTimeDelta+cardNisaDelta+payrollDelta;
     if(!Number.isSafeInteger(balance))throw new Error('残高予測の金額が上限を超えています。');
     const overdue=overdueAccountImpact(oneTime.filter(e=>!nisaPlan.excludesOneTime(e.id)),account.id,start,asOf,actualThrough);

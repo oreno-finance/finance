@@ -160,6 +160,13 @@ const names=mode==='--dist'?artifactFiles('dist')
   :mode==='--commit'?splitNul(git('diff-tree','--root','--no-commit-id','-m','-r','--diff-filter=ACMR','--name-only','-z',commitSha))
   :[...new Set(splitNul(git('ls-files','--cached','--others','--exclude-standard','-z')))].filter(existsSync);
 // This commit's MSAL vendor finding is only allowed while its exact bundle bytes match.
+// PWA icons are reviewed, deterministic public branding assets, not arbitrary images.
+const pinnedPwaIcons = new Map([
+  ['icon-192.png','b65c89466129afb87248a363dafe32e6b2e6a2d3285ef6e1616664eed9fa70c3'],
+  ['icon-512.png','c847a6d6fa628ce5ec97b8d95bfc6c11435dca469d9ac8720bb7c233a36a1fac'],
+  ['apple-touch-icon.png','f84f09b741b8c4738c20416260b249179a324602663d2a201ce90224a2903654'],
+]);
+const pwaIconHash=path=>/^(public|dist)\/[^/]+$/.test(path)?pinnedPwaIcons.get(path.split('/')[1]):undefined;
 const pinnedFaviconSha256 = '97167321d1dcd34af3b45b4803e7abe85cd0647469581e45d1c39b57e6ed1195';
 const pinnedMsalBundleSha256 = '148f7091b42d0ff43a50262325d48322596c582f859b2eed1f291ac62584b484';
 const pinnedMsalPath = 'dist/vendor/msal/msal-browser.bundle.js';
@@ -246,6 +253,8 @@ const disallowedFilename=(path)=>{
   if(blockedExt.has(ext))return true;
   if(/(^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials?(?:\.|$)|private-data|local-data|backups?|exports?|secrets?)(?:\/|$)/i.test(path))return true;
   if(/(?:^|\/)(?:statement[-_]?(?:20\d\d)?|financial[-_]?(?:data|export)|payroll[-_]?(?:data|statement))\.(?:json|txt)$/i.test(path))return true;
+  if(ext==='.png')return !pwaIconHash(path);
+  if(ext==='.webmanifest')return !/^(public|dist)\/manifest\.webmanifest$/.test(path);
   if(ext==='.ico')return !/^(public|dist)\/favicon\.ico$/.test(path);
   if(ext==='.json')return !['package.json','package-lock.json','tsconfig.json','scripts/publication-policy.json','public/release-notes.json','dist/release-notes.json'].includes(path);
   if(ext==='.txt')return !/^README-v[0-9]+\.txt$/.test(path);
@@ -284,6 +293,11 @@ for(const path of names){
   }
   const bytes=mode==='--staged'?git('show',`:${path}`)
     :mode==='--commit'?git('show',`${commitSha}:${path}`):readFileSync(path);
+  const iconHash=pwaIconHash(path);
+  if(iconHash){
+    if(createHash('sha256').update(bytes).digest('hex')!==iconHash)errors.push(`${path}: PWAアイコンのSHA-256が承認済みファイルと一致しません`);
+    continue;
+  }
   const ext=extname(path.toLowerCase());
   const binaryVendor=path.startsWith('dist/vendor/pdfjs/')&&['.bcmap','.pfb','.ttf','.wasm'].includes(ext);
   if(binaryVendor){

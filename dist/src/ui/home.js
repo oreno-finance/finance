@@ -1,5 +1,5 @@
 import { requestConfirmation, confirmationPending, cancelConfirmation } from './modal.js';
-import { monthlyReport, changePeriod } from '../summary/monthly-summary.js';
+import { monthlyReport, changePeriod, PAYROLL_STALE_NOTICE } from '../summary/monthly-summary.js';
 import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatSignedYen, formatShortDate, formatDateTime, formatMonth, formatDate } from './formatters.js';
 import { showActivity, finishActivity } from './activity-feedback.js';
 import { incomeMetricBreakdown } from './income-breakdown.js';
@@ -187,7 +187,7 @@ export function initHome(deps) {
         const metrics = element('div', 'home-metrics');
         const dataNotice = model.coverage === 'missing' ? 'カード明細未取得' : model.coverage === 'partial' ? (report.cardLines.length ? '一部カードのみ確認済み' : '一部未取得・銀行支出は反映') : model.coverage === 'needs-review' ? '明細要確認' :
             model.coverage === 'provisional' ? '暫定明細を含む' : '';
-        const incomeMetric = metric('収入', yen(report.income), source.payroll.loading ? '給与を読み込み中…' : [report.recurringIncome > 0 ? '入金予定含む' : '', report.incomeEstimates.length ? '給与見込みを含む' : ''].filter(Boolean).join(' · '), () => go('summary', undefined, report.period));
+        const incomeMetric = metric('収入', yen(report.income), [report.payrollStale ? PAYROLL_STALE_NOTICE : '', source.payroll.loading ? '給与を読み込み中…' : [report.recurringIncome > 0 ? '入金予定含む' : '', report.incomeEstimates.length ? '給与見込みを含む' : ''].filter(Boolean).join(' · ')].filter(Boolean).join(' · '), () => go('summary', undefined, report.period));
         incomeMetric.append(incomeMetricBreakdown(report));
         metrics.append(incomeMetric, metric('支出', report.cardOutflow === null ? DATA_STATUS.unavailable : yen(model.outflow), [dataNotice, report.cardOutflow === null && model.outflow !== null ? `判明分 ${yen(model.outflow)}` : '', report.nisaOutflow > 0 ? `NISA積立 ${yen(report.nisaOutflow)} を含む` : ''].filter(Boolean).join(' · '), () => go('summary', undefined, report.period)), metric('収支', report.monthlyBalance === null ? DATA_STATUS.unavailable : yen(report.monthlyBalance), [`前月比：${model.balanceDelta === null ? '比較不可' : formatSignedYen(model.balanceDelta)}`, source.payroll.loading ? '給与を読み込み中…' : report.cardOutflow === null ? 'カード明細未取得' : report.income === null ? '収入未取得' : dataNotice].filter(Boolean).join(' · '), () => go('summary', undefined, report.period), report.monthlyBalance === null ? '' : report.monthlyBalance < 0 ? 'cashflow-negative' : 'cashflow-positive'));
         root.append(metrics);
@@ -233,15 +233,63 @@ export function initHome(deps) {
         const debitSection = section('次の入出金');
         const movementRows = [];
         const next = forecast.debits;
+        const reasonDetails = {
+            'no-snapshot': ['確認残高が登録されていません。', '残高を登録', 'assets'],
+            'stale-snapshot': ['最終確認残高が90日より古いため、現在の残高を計算できません。', '残高を更新', 'assets'],
+            'missing-card-account': ['引落口座が設定されていません。', 'カード設定', 'settings'],
+            'overdue-movement': ['期限を過ぎた未確認の入出金があります。', '入出金を確認', 'assets'],
+            'possible-duplicate': ['重複している可能性がある入出金があります。', '入出金を確認', 'assets'],
+            'invalid-statement': ['計算に含められない明細があります。', '明細を確認', 'manage'],
+            'unverified-debit': ['請求額が暫定または未確認です。', '明細を確認', 'manage'],
+            'estimated-card-debit': ['固定費から算出した請求見込みを含みます。確定明細の取得後に更新されます。'],
+            'unknown-fixed-amount': ['金額を取得できていない固定費があります。', '固定費を確認', 'subscriptions'],
+            'unknown-fixed-date': ['引落日が不明な固定費があります。', 'カード設定', 'settings'],
+            'estimated-transfer': ['送金見込みを含みます。'],
+            'estimated-salary': ['給与の見込みを含みます。'],
+            'payroll-unavailable': ['給与が未取得、前回取得分、または振込先未設定です。', '給与連携を確認', 'settings'],
+            'same-day-snapshot': ['残高確認と引落が同じ日です。確認時刻前後の取引を判定できません。', '残高を確認', 'assets'],
+            'same-day-events': ['残高確認日と同日の入出金があり、確認時刻前後を区別できません。', '残高を確認', 'assets'],
+        };
         for (const debit of next) {
-            const item = debit.estimated ? element('div', 'home-list-row home-debit') : link('', () => go('manage', debit.id), 'home-list-row home-debit');
-            const left = element('span', 'home-debit-main');
+            const wrap = element('div', 'home-debit-wrap');
+            const item = element('div', 'home-list-row home-debit');
+            const left = debit.estimated ? element('span', 'home-debit-main') : link('', () => go('manage', debit.id), 'home-debit-main home-debit-link');
             left.append(element('strong', '', debit.estimated ? debit.name : (model.cardNames[debit.cardId] ?? debit.name)), element('small', 'home-muted', `${shortDay(debit.date)} · ${debit.estimated ? '見込み' : confirmationLabel(debit.confirmation)}`));
             const right = element('span', 'home-debit-amount');
-            right.append(element('b', '', formatSignedYen(-debit.amount)), element('small', 'home-muted', debit.accountId ?
-                debit.balanceReliable ? `引落後 ${yen(debit.afterBalance)}` : `引落後残高：${DATA_STATUS.unavailable}` : '引落口座未設定'));
+            const balance = element('span', 'home-debit-balance');
+            balance.append(element('small', 'home-muted', !debit.accountId ? '引落口座未設定' : debit.afterBalance === null ? `引落後残高：${DATA_STATUS.unavailable}` : `引落後 ${debit.balanceReliable ? '' : '約'}${yen(debit.afterBalance)}`));
+            right.append(element('b', '', formatSignedYen(-debit.amount)), balance);
             item.append(left, right);
-            movementRows.push({ date: debit.date, node: item });
+            wrap.append(item);
+            if (debit.balanceIssues.length) {
+                const panel = element('div', 'home-debit-info-panel');
+                panel.hidden = true;
+                const toggle = link('ⓘ', () => { panel.hidden = !panel.hidden; toggle.setAttribute('aria-expanded', String(!panel.hidden)); }, 'home-debit-info');
+                toggle.setAttribute('aria-label', '引落後残高の理由');
+                toggle.setAttribute('aria-expanded', 'false');
+                balance.append(toggle);
+                panel.append(element('strong', '', debit.afterBalance === null ? '残高を算出できない理由' : '残高が参考値である理由'));
+                for (const issue of debit.balanceIssues) {
+                    const [message, label, destination] = reasonDetails[issue.reason], line = element('div', 'home-debit-info-line');
+                    line.append(element('span', '', `${issue.title ? `${issue.title}${issue.date ? `（${shortDay(issue.date)}）` : ''}：` : ''}${issue.detail ?? message}`));
+                    if (label && destination)
+                        line.append(link(label, () => {
+                            if (issue.reason === 'payroll-unavailable' && deps.openPayrollSettings)
+                                deps.openPayrollSettings();
+                            else if (destination === 'settings' && deps.openCardSettings)
+                                deps.openCardSettings();
+                            else if (destination === 'assets' && (issue.reason === 'overdue-movement' || issue.reason === 'possible-duplicate') && deps.openOneTimeMovements)
+                                deps.openOneTimeMovements();
+                            else if (destination === 'assets' && debit.accountId && deps.openBalanceAccount)
+                                deps.openBalanceAccount(debit.accountId);
+                            else
+                                go(destination, destination === 'manage' ? issue.recordId : undefined);
+                        }, 'text-button home-debit-info-link'));
+                    panel.append(line);
+                }
+                wrap.append(panel);
+            }
+            movementRows.push({ date: debit.date, node: wrap });
         }
         // Keep the original per-account events for calculations; collapse only the display.
         const seenTransfers = new Set();

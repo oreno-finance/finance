@@ -71,7 +71,7 @@ if (typeof window !== 'undefined' && !Object.prototype.hasOwnProperty.call(windo
 // results, errors, paths, request headers, or financial data.
 const operationLabels = {
     onedrive: 'OneDrive通信', startup: '起動・接続', discover: '保管庫確認', connection: '接続操作',
-    unlock: '保管庫解除', create: '保管庫作成', refresh: '最新取得', migration: '旧データ移行',
+    unlock: '保管庫解除', create: '保管庫作成', refresh: '最新取得',
     'statement-save': '明細保存', 'statement-delete': '明細削除', 'settings-save': '設定保存',
     'rule-save': 'ルール保存', 'original-read': 'PDF原本取得', 'report-read': '月次レポート取得',
     'report-save': '月次レポート保存', 'payroll-sync': 'Payroll同期', 'payroll-credential': 'Payroll連携確認',

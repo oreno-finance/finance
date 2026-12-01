@@ -237,3 +237,41 @@ test('old but successfully synced Payroll is not a home action; failed sync and 
  s.payroll.ready=false;actions=homeOverview(s,today).actions;
  assert.ok(actions.some(a=>a.id==='payroll:not-ready'));assert.ok(actions.some(a=>a.kind==='missing-statements'));
 });
+
+
+test('unresolved fixed cost affects configured card debit accounts, not unrelated savings',()=>{
+ const s=source([]);s.payroll.entries=[];s.assets.payrollDepositAccount='rakuten-bank';
+ s.assets.snapshots=['rakuten-bank','mizuho-bank','cash-savings'].map((id,i)=>snapshot('snap-'+i,id,10000));
+ const fixed={id:'synthetic-unresolved',pattern:'UNOBSERVED',mode:'prefix',displayName:'',cardId:null,enabled:true,priority:100,fixedCost:{state:'active',frequency:'monthly',startOn:'2026-11-01'}};
+ s.rules=[fixed];s.assets.cardDebitAccounts={'smbc-nl':'rakuten-bank'};
+ const reasons=()=>Object.fromEntries(forecastAccounts(s,today).accounts.map(a=>[a.accountId,a.reason]));
+ assert.deepEqual(reasons(),{'rakuten-bank':'estimated-card-debit','mizuho-bank':null,'cash-savings':null});
+ s.assets.cardDebitAccountHistory={'smbc-nl':[{effectiveOn:'2026-11-01',accountId:'rakuten-bank'},{effectiveOn:'2026-12-01',accountId:'mizuho-bank'}]};s.assets.cardDebitAccounts={'smbc-nl':'mizuho-bank'};
+ assert.deepEqual(reasons(),{'rakuten-bank':'estimated-card-debit','mizuho-bank':'estimated-card-debit','cash-savings':null});
+ s.rules=[{...fixed,cardId:'amazon'}];assert.deepEqual(reasons(),{'rakuten-bank':null,'mizuho-bank':null,'cash-savings':null});
+});
+
+test('fresh cached Payroll marked stale affects only receiving accounts and clears after successful sync',()=>{
+ const s=source([]);s.assets.payrollDepositAccount='rakuten-bank';s.assets.snapshots=['rakuten-bank','mizuho-bank','cash-savings'].map((id,i)=>snapshot('snap-'+i,id,10000));
+ const before=forecastAccounts(s,today).accounts;assert.ok(before.every(a=>a.reliable));
+ s.payroll.stale=true;const stale=forecastAccounts(s,today).accounts;
+ assert.deepEqual(stale.map(a=>a.projected),before.map(a=>a.projected));
+ assert.deepEqual(stale.map(a=>a.reason),['payroll-unavailable',null,null]);
+ s.assets.payrollDepositAccount='mizuho-bank';s.assets.payrollDepositAccountHistory=[{effectiveOn:'2026-11-01',accountId:'rakuten-bank'},{effectiveOn:'2026-12-01',accountId:'mizuho-bank'}];
+ assert.deepEqual(forecastAccounts(s,today).accounts.map(a=>a.reason),['payroll-unavailable','payroll-unavailable',null]);
+ s.payroll.stale=false;assert.ok(forecastAccounts(s,today).accounts.every(a=>a.reliable));
+});
+
+
+test('debit after-balances retain numeric estimates and limit dated reasons to their account and payment day',()=>{
+ const s=source([card('first','smbc-nl',20000,'2026-11-20','confirmed','2026-10'),card('other','amazon',1000,'2026-11-19','provisional','2026-10'),card('later','smbc-nl',5000,'2026-12-10','provisional','2026-11')]);
+ s.payroll.entries=[];s.assets.payrollDepositAccount='rakuten-bank';s.assets.cardDebitAccounts.amazon='mizuho-bank';
+ s.assets.snapshots=[snapshot('r','rakuten-bank',100000,'2026-11-17'),snapshot('m','mizuho-bank',10000,'2026-11-17')];
+ const debits=()=>Object.fromEntries(forecastAccounts(s,today).debits.map(d=>[d.id,d]));
+ let d=debits();assert.equal(d.first.afterBalance,80000);assert.equal(d.first.balanceReliable,true);assert.deepEqual(d.first.balanceIssues,[]);
+ assert.equal(d.other.afterBalance,9000);assert.equal(d.other.balanceReliable,false);assert.equal(d.other.balanceIssues[0].recordId,'other');
+ assert.equal(d.later.afterBalance,75000);assert.equal(d.later.balanceReliable,false);assert.equal(d.later.balanceIssues[0].recordId,'later');
+ s.payroll.stale=true;d=debits();assert.equal(d.first.afterBalance,80000);assert.equal(d.first.balanceReliable,false);assert.ok(d.first.balanceIssues.some(x=>x.reason==='payroll-unavailable'));assert.ok(!d.other.balanceIssues.some(x=>x.reason==='payroll-unavailable'));
+ s.assets.snapshots=s.assets.snapshots.filter(x=>x.accountId!=='rakuten-bank');d=debits();assert.equal(d.first.afterBalance,null);assert.equal(d.first.balanceIssues[0].reason,'no-snapshot');
+ s.assets.cardDebitAccounts={};d=debits();assert.equal(d.first.afterBalance,null);assert.equal(d.first.balanceIssues[0].reason,'missing-card-account');
+});

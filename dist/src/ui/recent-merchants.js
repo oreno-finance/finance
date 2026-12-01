@@ -1,10 +1,21 @@
 import { matchingSortedRule, sortedRules, normalizeMerchant } from '../cloud/merchant-rules.js';
-/** Raw issuer names, grouped across cards after filtering each card scope. */
+const historyDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value ? value : '';
+export function merchantHistoryYears(statements) {
+    const years = new Set();
+    for (const statement of statements)
+        for (const row of statement.rows) {
+            const date = historyDate(row.usedOn);
+            if (date)
+                years.add(date.slice(0, 4));
+        }
+    return [...years].sort().reverse();
+}
+/** Raw issuer names, grouped across cards after filtering each card scope and usage date. */
 export function recentMerchants(statements, options = {}) {
     const names = new Map();
     const covered = new Map(), coveredNames = new Set();
     // Disabled rules are also registered; they can be edited in the existing list.
-    const rules = sortedRules((options.rules ?? []).map(rule => options.uncategorizedOnly || rule.enabled ? rule : { ...rule, enabled: true }));
+    const rules = sortedRules((options.rules ?? []).map(rule => rule.enabled ? rule : { ...rule, enabled: true }));
     for (const statement of statements) {
         if (options.cardId && statement.cardId !== options.cardId)
             continue;
@@ -15,13 +26,15 @@ export function recentMerchants(statements, options = {}) {
             const scope = `${statement.cardId ?? 'unknown'}\u0000${key}`;
             if (!covered.has(scope)) {
                 const matched = matchingSortedRule(merchant, statement.cardId, rules);
-                covered.set(scope, options.uncategorizedOnly ? !!matched?.categoryId : !!matched);
+                covered.set(scope, !!matched);
             }
             if (covered.get(scope)) {
                 coveredNames.add(key);
                 continue;
             }
-            const date = /^\d{4}-\d{2}-\d{2}$/.test(row.usedOn) ? row.usedOn : '';
+            const date = historyDate(row.usedOn);
+            if ((options.year && date.slice(0, 4) !== options.year) || (options.month && date.slice(5, 7) !== options.month))
+                continue;
             const amount = Number.isSafeInteger(row.amount) ? row.amount : null;
             const previous = names.get(key);
             if (previous) {

@@ -104,9 +104,19 @@ export async function decryptRules(text, key, expectedSalt) {
     const env = JSON.parse(text);
     if (env?.format !== 'finance-cloud-rules-envelope-v1' || env.salt !== expectedSalt || env.iterations !== ITERATIONS || un64(env.iv).length !== 12)
         throw new Error('利用先ルールの暗号形式またはソルトが不正です。');
+    let raw;
     try {
         const bytes = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(env.iv), additionalData: RULES_DOMAIN }, key, un64(env.data));
-        return validateRules(JSON.parse(dec.decode(bytes)));
+        raw = JSON.parse(dec.decode(bytes));
+    }
+    catch {
+        throw new Error('利用先ルールの復号または整合性確認に失敗しました。');
+    }
+    const format = raw && typeof raw === 'object' && 'format' in raw ? raw.format : null;
+    if (typeof format === 'string' && /^finance-merchant-rules-v[0-9]+$/.test(format) && Number(format.slice('finance-merchant-rules-v'.length)) > 5)
+        throw new Error('利用先ルールは新しいFinanceの形式です。最新版を再読み込みして保管庫を開き直してください。データは変更していません。');
+    try {
+        return validateRules(raw);
     }
     catch {
         throw new Error('利用先ルールの復号または整合性確認に失敗しました。');

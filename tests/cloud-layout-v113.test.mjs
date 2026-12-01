@@ -13,7 +13,7 @@ test('OneDriveの通常画面は状態・主要操作を表示し詳細設定は
   assert.ok(html.indexOf('id="cloud-live-refresh"')<begin);
   assert.ok(html.indexOf('id="cloud-client-id"')>begin);
   assert.doesNotMatch(html,/id="cloud-(?:upload|download|passphrase)"|cloud-dev-test/);
-  for(const id of ['cloud-status','cloud-folder-check','cloud-live-migrate','cloud-login','cloud-logout','cloud-account','cloud-live-status']){
+  for(const id of ['cloud-status','cloud-folder-check','cloud-login','cloud-logout','cloud-account','cloud-live-status']){
     assert.equal((html.match(new RegExp(`id="${id}"`,'g'))??[]).length,1,`${id} should exist once`);
   }
   assert.match(main,/\$\('cloud-live-bar'\)\.classList\.add\('hidden'\)/);

@@ -1,4 +1,5 @@
 /** Unified fixed-cost metadata. Bank standing orders remain canonical in assets.recurring. */
+import type {MatchMode} from '../cloud/merchant-rules.js';
 import { CARDS } from '../models/types.js';
 import type { RecurringEntry } from '../cloud/assets.js';
 import {validatePaymentHistory,type PaymentChange} from './payment-history.js';
@@ -91,8 +92,10 @@ export function priceOnDay(pricing:readonly PriceChange[],day:string,defaultAmou
 }
 /** Transient card-price evidence. Never serialized as contract pricing. */
 const cardForecastPrices=new WeakMap<FixedCostEntry,PriceChange>();
-export function withCardForecastPrice(item:FixedCostEntry,evidence:PriceChange):FixedCostEntry {
-  const view={...item};cardForecastPrices.set(view,evidence);return view;
+const cardForecastModes=new WeakMap<FixedCostEntry,MatchMode>();
+export function cardForecastMatchMode(item:FixedCostEntry):MatchMode{return cardForecastModes.get(item)??'exact';}
+export function withCardForecastPrice(item:FixedCostEntry,evidence:PriceChange,mode:MatchMode='exact'):FixedCostEntry {
+  const view={...item};cardForecastPrices.set(view,evidence);cardForecastModes.set(view,mode);return view;
 }
 export function cardForecastPriceOnDay(item:FixedCostEntry,day:string):number|null {
   const evidence=cardForecastPrices.get(item);

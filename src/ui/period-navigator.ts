@@ -44,13 +44,24 @@ export function monthNavigator(period:string,onChoose:(value:string)=>void,optio
   bindMonthNavigator(root,{previous,picker,next,current},()=>selected,value=>{selected=value;onChoose(value);},()=>options);
   return root;
 }
+/** Shared discrete period selector. Values are ordered from newest to oldest,
+ * with an optional unrestricted choice first. Arrows follow that same order. */
+export function periodSelectNavigator(value:string,onChoose:(value:string)=>void,options:{label:string;previousLabel:string;nextLabel:string;choices:readonly (readonly [string,string])[];current?:{label:string;ariaLabel:string;value:string}}):HTMLElement {
+  const root=document.createElement('div');root.className='finance-period-nav';root.setAttribute('role','group');root.setAttribute('aria-label',options.label);
+  const previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label',options.previousLabel);
+  const picker=document.createElement('select');picker.className='finance-period-input';picker.setAttribute('aria-label',options.label);
+  for(const [key,label] of options.choices)picker.add(new Option(label,key));picker.value=value;
+  const next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label',options.nextLabel);
+  const sync=()=>{previous.disabled=picker.selectedIndex<0||picker.selectedIndex>=picker.options.length-1;next.disabled=picker.selectedIndex<=0;};
+  const choose=(key:string)=>{if(!options.choices.some(([candidate])=>candidate===key))return;picker.value=key;sync();onChoose(key);};
+  previous.addEventListener('click',()=>{if(!previous.disabled)choose(picker.options[picker.selectedIndex+1]!.value);});
+  next.addEventListener('click',()=>{if(!next.disabled)choose(picker.options[picker.selectedIndex-1]!.value);});
+  picker.addEventListener('change',()=>choose(picker.value));
+  root.append(previous,picker,next);
+  if(options.current){const {label,ariaLabel,value}=options.current;const current=document.createElement('button');current.type='button';current.textContent=label;current.setAttribute('aria-label',ariaLabel);current.addEventListener('click',()=>choose(value));root.append(current);}
+  sync();return root;
+}
 export function yearNavigator(year:number,onChoose:(year:number)=>void,options:{min:number;max:number}):HTMLElement {
-  const root=document.createElement('div');root.className='finance-period-nav';root.setAttribute('role','group');root.setAttribute('aria-label','分析対象年');
-  const previous=document.createElement('button');previous.type='button';previous.textContent='‹';previous.setAttribute('aria-label','前年');previous.disabled=year<=options.min;previous.addEventListener('click',()=>onChoose(year-1));
-  const picker=document.createElement('select');picker.className='finance-period-input';picker.setAttribute('aria-label','分析対象年');
-  for(let y=options.max;y>=options.min;y--){const option=new Option(`${y}年`,String(y));picker.add(option);}picker.value=String(year);
-  picker.addEventListener('change',()=>onChoose(Number(picker.value)));
-  const next=document.createElement('button');next.type='button';next.textContent='›';next.setAttribute('aria-label','翌年');next.disabled=year>=options.max;next.addEventListener('click',()=>onChoose(year+1));
-  const current=document.createElement('button');current.type='button';current.textContent='今年';current.setAttribute('aria-label','今年に戻る');current.addEventListener('click',()=>onChoose(options.max));
-  root.append(previous,picker,next,current);return root;
+  const choices=Array.from({length:Math.max(0,options.max-options.min+1)},(_,i)=>{const y=options.max-i;return [String(y),`${y}年`] as const;});
+  return periodSelectNavigator(String(year),value=>onChoose(Number(value)),{label:'分析対象年',previousLabel:'前年',nextLabel:'翌年',choices,current:{label:'今年',ariaLabel:'今年に戻る',value:String(options.max)}});
 }

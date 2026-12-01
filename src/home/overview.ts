@@ -1,4 +1,4 @@
-import {fixedCostCalculationAssets} from '../fixed-costs/rule-fixed-costs.js';
+import {prepareFixedCostCalculation} from '../fixed-costs/rule-fixed-costs.js';
 /** Home uses the unchanged monthlyReport as its only household cashflow source. */
 import { cardDebitAccountOnDay, ASSET_ACCOUNTS, type AssetAccountId, type BalanceSnapshot } from '../cloud/assets.js';
 import { changePeriod, monthlyReport, monthlyCashflow, type MonthlyReport, type MonthlySource } from '../summary/monthly-summary.js';
@@ -20,7 +20,7 @@ export interface HomeOverview {
 }
 export function homeOverview(source:MonthlySource,today:string):HomeOverview {
   const currentPeriod=today.slice(0,7);
-  const assets=fixedCostCalculationAssets(source,today);
+  const fixed=prepareFixedCostCalculation(source,today),assets=fixed.assets;
   const work=prepareBankForecast(source.records,assets);
   const prepared=work.prepared;
   const adjusted={...source,currentPeriod,currentDay:today};
@@ -31,7 +31,7 @@ export function homeOverview(source:MonthlySource,today:string):HomeOverview {
     return report;
   };
   const report=reportForMonth(currentPeriod);
-  const forecast=forecastAccounts(source,today,45,reportForMonth,work.nisaRows);
+  const forecast=forecastAccounts(source,today,45,reportForMonth,work.nisaRows,fixed);
   const previousPeriod=changePeriod(currentPeriod,-1);
   const previousReport=reportForMonth(previousPeriod);
   const balanceDelta=report.monthlyBalance===null||previousReport.monthlyBalance===null?null:report.monthlyBalance-previousReport.monthlyBalance;

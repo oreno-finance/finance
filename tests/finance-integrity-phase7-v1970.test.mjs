@@ -75,7 +75,7 @@ test('future card fixed costs produce labeled estimates only when no statement e
  const bills=estimatedCardFixedBills(a,[],'2026-11-01','2026-12-31');
  assert.ok(bills.some(b=>b.paymentDate==='2026-11-27'&&b.amount===2000&&b.estimated));
  assert.ok(bills.some(b=>b.paymentDate==='2026-12-28'&&b.name.includes('推定')));
- assert.equal(estimatedCardFixedBills(a,[record('actual-bill','2026-12-28',25000)],'2026-12-01','2026-12-31').length,0);
+ assert.equal(estimatedCardFixedBills(a,[record('actual-bill','2026-12-28',25000,'smbc-nl','2026-11')],'2026-12-01','2026-12-31').length,0);
  assert.equal(estimatedCardFixedBills({...a,cardDebitAccounts:{}},[],'2026-11-01','2026-12-31').length,0);
  assert.equal(estimatedCardFixedBills({...a,cardNoUseMonths:['2026-12']},[],'2026-12-01','2026-12-31').length,0);
 });

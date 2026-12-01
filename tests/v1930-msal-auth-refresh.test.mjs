@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { OneDriveTestClient, GraphError } from '../dist/src/cloud/onedrive-api.js';
-import { selectMicrosoftAccount, classifyMicrosoftAuthError, coalesceSilentToken, retrySilentTimeout } from '../dist/src/cloud/msal-auth.js';
+import { selectMicrosoftAccount, classifyMicrosoftAuthError, coalesceSilentToken, retrySilentTimeout, withinMicrosoftAuthDeadline, restoreMicrosoftSession } from '../dist/src/cloud/msal-auth.js';
 
 const one={homeAccountId:'user-one',username:'first@example.com'};
 const two={homeAccountId:'user-two',username:'second@example.com'};
@@ -200,4 +200,17 @@ test('persistent timeout is bounded; interaction and account changes never retry
   assert.equal(attempts,1);attempts=0;let valid=true;
   await assert.rejects(retrySilentTimeout(async()=>{attempts++;valid=false;throw timeout;},()=>{if(!valid)throw new Error('account changed');}),/account changed/);
   assert.equal(attempts,1);
+});
+
+// Missing cache must not let Microsoft choose a different account or resurrect a sign-out.
+test('silent SSO verifies the pinned account, refuses missing identity and discards stale results',async()=>{
+  const success=async()=>({account:one,accessToken:'fixture-token'});let calls=0;
+  const run=()=>{calls++;return success();};
+  assert.equal(await restoreMicrosoftSession('',run,()=>{}),null);assert.equal(calls,0);
+  assert.equal(await restoreMicrosoftSession(one.homeAccountId,run,()=>{}),one);
+  assert.equal(await restoreMicrosoftSession(two.homeAccountId,run,()=>{}),null);
+  assert.equal(await restoreMicrosoftSession(one.homeAccountId,async()=>({account:one,accessToken:''}),()=>{}),null);
+  let signedOut=false;
+  await assert.rejects(restoreMicrosoftSession(one.homeAccountId,async()=>{signedOut=true;return success();},()=>{if(signedOut)throw new Error('signed out');}),/signed out/);
+  await assert.rejects(withinMicrosoftAuthDeadline(()=>new Promise(()=>{}),5),e=>classifyMicrosoftAuthError(e)==='timeout');
 });

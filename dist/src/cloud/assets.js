@@ -109,6 +109,7 @@ export function validateMizuhoPlan(value) {
         throw new Error('みずほ送金予測の設定が不正です。');
     return { enabled: v.enabled, leadDays: v.leadDays, extraForSmallBills: v.extraForSmallBills };
 }
+import { validBillingMonth } from '../importers/payment-date.js';
 export function validateCardPreferences(raw) {
     if (raw === undefined || raw === null)
         return undefined;
@@ -143,6 +144,18 @@ export function validateCardPreferences(raw) {
                 (item.payment.monthOffset !== 0 && item.payment.monthOffset !== 1))
                 throw new Error('引落日設定が不正です。');
             entry.payment = { monthOffset: item.payment.monthOffset, day: item.payment.day };
+        }
+        if (item.paymentHistory !== undefined) {
+            if (item.payment !== undefined || !Array.isArray(item.paymentHistory) || !item.paymentHistory.length || item.paymentHistory.length > 256)
+                throw new Error('引落日設定の履歴が不正です。');
+            let previous = '';
+            entry.paymentHistory = item.paymentHistory.map(change => {
+                if (!change || typeof change.effectiveMonth !== 'string' || !validBillingMonth(change.effectiveMonth) || change.effectiveMonth <= previous ||
+                    (change.timing !== null && (!change.timing || !Number.isInteger(change.timing.day) || change.timing.day < 1 || change.timing.day > 31 || ![0, 1].includes(change.timing.monthOffset))))
+                    throw new Error('引落日設定の履歴が不正です。');
+                previous = change.effectiveMonth;
+                return { effectiveMonth: previous, timing: change.timing === null ? null : { monthOffset: change.timing.monthOffset, day: change.timing.day } };
+            });
         }
         if (item.pointRatePercent !== undefined) {
             if (typeof item.pointRatePercent !== 'number' || !Number.isFinite(item.pointRatePercent) ||
@@ -219,7 +232,11 @@ export function validateSnapshot(raw) {
         !/^\d{4}-\d{2}-\d{2}T/.test(raw.observedAt) ||
         !Number.isFinite(Date.parse(raw.observedAt)) || !/(Z|[+-]\d{2}:\d{2})$/.test(raw.observedAt))
         throw new Error('口座残高の記録が不正です。金額と確認日時を確認してください。');
-    return { id: raw.id, accountId: raw.accountId, balance: raw.balance, observedAt: new Date(raw.observedAt).toISOString() };
+    const a = raw.reconciliationAcceptance;
+    // Acknowledgement is optional UI metadata, never a condition for unlocking balances.
+    const acceptance = a && typeof a.previousId === 'string' && idPattern.test(a.previousId) && a.previousId !== raw.id && Number.isSafeInteger(a.predicted) && a.actual === raw.balance && a.predicted !== a.actual
+        ? { previousId: a.previousId, predicted: a.predicted, actual: a.actual } : undefined;
+    return { id: raw.id, accountId: raw.accountId, balance: raw.balance, observedAt: new Date(raw.observedAt).toISOString(), ...(acceptance ? { reconciliationAcceptance: acceptance } : {}) };
 }
 export function validateOneTime(raw) {
     if (!raw || typeof raw !== 'object' || (typeof raw.id !== 'string' || !idPattern.test(raw.id)) || !validateDate(raw.date) ||
@@ -625,7 +642,7 @@ export function detectAssetsEditCollisions(base, local, remote) {
                 sameEdit(id, String(field), bv?.[field], lv[field], rv[field]);
         }
     };
-    collection(base.snapshots, local.snapshots, remote.snapshots, base.deletedSnapshots, local.deletedSnapshots, remote.deletedSnapshots, ['accountId', 'balance', 'observedAt']);
+    collection(base.snapshots, local.snapshots, remote.snapshots, base.deletedSnapshots, local.deletedSnapshots, remote.deletedSnapshots, ['accountId', 'balance', 'observedAt', 'reconciliationAcceptance']);
     collection(base.recurring, local.recurring, remote.recurring, base.deletedRecurring, local.deletedRecurring, remote.deletedRecurring, ['name', 'amount', 'kind', 'fromAccountId', 'toAccountId', 'frequency', 'dayOfMonth', 'monthOfYear', 'weekday', 'startOn', 'endOn', 'categoryId', 'enabled', 'pricing', 'pauses', 'priceKind', 'note', 'paymentHistory'], true);
     collection(base.oneTime ?? [], local.oneTime ?? [], remote.oneTime ?? [], base.deletedOneTime ?? [], local.deletedOneTime ?? [], remote.deletedOneTime ?? [], ['date', 'name', 'amount', 'kind', 'status', 'categoryId', 'fromAccountId', 'toAccountId', 'cardFunding']);
     collection(base.fixedCosts ?? [], local.fixedCosts ?? [], remote.fixedCosts ?? [], base.deletedFixedCosts ?? [], local.deletedFixedCosts ?? [], remote.deletedFixedCosts ?? [], ['name', 'payment', 'cardId', 'merchantKey', 'categoryId', 'frequency', 'dayOfMonth', 'monthOfYear', 'weekday', 'startOn', 'endOn', 'amount', 'priceKind', 'pricing', 'pauses', 'note', 'updatedAt', 'paymentHistory'], true);
@@ -720,7 +737,7 @@ export function mergeAssets(base, local, remote, now = new Date().toISOString(),
         }
         return { entries, deleted: [...deleted] };
     };
-    const snapshots = mergeGroup(base.snapshots, local.snapshots, remote.snapshots, base.deletedSnapshots, local.deletedSnapshots, remote.deletedSnapshots, ['accountId', 'balance', 'observedAt']);
+    const snapshots = mergeGroup(base.snapshots, local.snapshots, remote.snapshots, base.deletedSnapshots, local.deletedSnapshots, remote.deletedSnapshots, ['accountId', 'balance', 'observedAt', 'reconciliationAcceptance']);
     const relocated = relocatedContractIds(base, local, remote);
     const ordinary = (items) => items.filter(x => !relocated.has(x.id));
     const ordinaryDeleted = (ids) => ids.filter(id => !relocated.has(id));
@@ -942,9 +959,9 @@ export function describeAssetsEditCollisions(base, local, remote, collisions, ca
 /** Shared human-facing settings comparison. Raw IDs are never useful as labels. */
 export const settingsConflictLabels = {
     name: '名称', displayName: '表示名', pattern: '一致文字列', patterns: '一致候補', mode: '一致方法', priority: '優先順位', color: '色',
-    amount: '金額', balance: '残高', date: '日付', observedAt: '確認日時', accountId: '口座', cardId: 'カード', payment: '支払方法', pricing: '料金履歴', pauses: '休止期間',
+    amount: '金額', balance: '残高', reconciliationAcceptance: '残高照合の確認', date: '日付', observedAt: '確認日時', accountId: '口座', cardId: 'カード', payment: '支払方法', pricing: '料金履歴', pauses: '休止期間',
     pointRatePercent: '還元率', ratePercent: '還元率', pointRateHistory: '還元率履歴', effectiveOn: '適用日', startOn: '開始日', endOn: '終了日', enabled: '有効・無効',
-    paymentHistory: '支払条件履歴', history: '変更履歴', issuer: '発行会社', review: '明細確定案内', fromAccountId: '振替元', toAccountId: '振替先',
+    paymentHistory: '支払条件履歴', effectiveMonth: '適用開始月', timing: '引落日設定', history: '変更履歴', issuer: '発行会社', review: '明細確定案内', fromAccountId: '振替元', toAccountId: '振替先',
     kind: '種類', frequency: '周期', dayOfMonth: '支払日', monthOfYear: '支払月', weekday: '曜日', monthOffset: '対象月の差', day: '日', categoryId: 'カテゴリー',
     priceKind: '料金種別', note: 'メモ', status: '状態', state: '状態', merchant: '利用先', merchantKey: '利用先', merchantContains: '利用先の一致文字列',
     previous: '以前の設定', through: '最終適用日', fixedCost: '固定費', key: '利用先', label: '表示名', updatedAt: '更新日時', delete: '削除と編集',

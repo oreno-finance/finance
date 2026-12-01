@@ -14,14 +14,14 @@ test('reconnect button remains available with a cached account and allows accoun
   assert.match(html,/id="cloud-reauth"[^>]*>再認証/);
   const handler=cloud.split("$('cloud-login').addEventListener('click'")[1]?.split("$('cloud-reauth').addEventListener('click'")[0]??'';
   assert.match(handler,/await graphClientWithoutRedirect\(\)/);
-  assert.match(handler,/loginRedirect\(\{scopes:SCOPES,\.\.\./);
-  assert.match(cloud,/await instance.acquireTokenPopup\(\{scopes:SCOPES,account:current,prompt:'login'\}\)/);
-  assert.match(cloud,/await instance.loginRedirect\(\{scopes:SCOPES,prompt:'select_account'\}\)/);
+  assert.match(handler,/loginRedirect\(\{scopes:SCOPES,state:redirectState\(\),\.\.\./);
+  assert.match(cloud,/await instance.acquireTokenPopup\(\{scopes:SCOPES,account:current\}\)/);
+  assert.match(cloud,/await instance.loginRedirect\(\{scopes:SCOPES,prompt:'select_account',state:redirectState\(\)\}\)/);
   assert.doesNotMatch(handler,/if\(!reauthenticationRequired\)return/);
 });
 
 test('refresh never offers new vault creation when remote data is missing',()=>{
-  const refresh=main.split('async function refreshCloud(')[1]?.split('async function migrateLegacy()')[0]??'';
+  const refresh=main.split('async function refreshCloud(')[1]?.split('/** Temporary hover expansion')[0]??'';
   assert.match(refresh,/if\(!liveVault\.exists\)throw new Error/);
   assert.match(refresh,/askVault\('unlock'\)/);
   assert.doesNotMatch(refresh,/askVault\('create'\)/);

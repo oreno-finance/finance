@@ -145,14 +145,14 @@ export function incomeByYear(entries:PayrollIncomeEntry[]):Map<string,IncomeSumm
   return summary;
 }
 /** For bank projections use paidOn/netPay. Never infer a bank account from employer or salary type. */
-export function depositedIncomeBetween(entries:PayrollIncomeEntry[],startExclusive:string,endInclusive:string):number {
+export function depositedIncomeBetween(entries:PayrollIncomeEntry[],startExclusive:string,endInclusive:string,onIncluded?:(item:PayrollIncomeEntry)=>void):number {
   if(!validDate(startExclusive)||!validDate(endInclusive))throw new Error('収入の集計期間が不正です。');
   let sum=0;const seen=new Set<string>();
   for(const item of entries){
     if(seen.has(item.id))throw new Error('給与IDが重複しています。');
     seen.add(item.id);
     if(!validDate(item.paidOn)||!money(item.netPay))throw new Error('給与支給日または手取り額が不正です。');
-    if(item.paidOn>startExclusive&&item.paidOn<=endInclusive)sum=safeAdd(sum,item.netPay);
+    if(item.paidOn>startExclusive&&item.paidOn<=endInclusive){sum=safeAdd(sum,item.netPay);onIncluded?.(item);}
   }
   return sum;
 }

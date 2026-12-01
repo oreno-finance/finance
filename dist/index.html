@@ -9,6 +9,8 @@
   <title>Finance / ホーム</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="./favicon.ico" type="image/x-icon">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
   <script src="./scripts/theme-boot.js"></script>
   <script src="./scripts/nav-boot.js"></script>
   <link rel="stylesheet" href="./styles/app.css">
@@ -57,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.5.4</button></span><time id="app-updated-at" datetime="2026-11-30">ビルド 2026/11/30 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.6.0</button></span><time id="app-updated-at" datetime="2026-12-01">ビルド 2026/12/01 JST</time></div>
       </div>
       </div>
     </aside>
@@ -123,7 +125,7 @@
                     </fieldset>
                     <div class="detail-grid">
                       <div><span>請求月</span><strong id="detail-month">—</strong></div>
-                      <div><span>支払日</span><strong id="detail-date">—</strong></div>
+                      <div><span>支払日</span><strong id="detail-date">—</strong><input id="import-payment-date" type="date" aria-label="CSV明細の引落日" hidden></div>
                       <div><span>抽出した取引</span><strong id="detail-count">—</strong></div>
                     </div>
                   </div>
@@ -229,7 +231,7 @@
                 <div class="manage-fields">
                   <label>カード<select id="manage-card" class="card-select"></select></label>
                   <div class="manage-fixed-field"><span>請求月</span><output id="manage-month" aria-label="請求月（取り込み後は変更不可）">—</output></div>
-                  <div class="manage-fixed-field"><span>支払日</span><output id="manage-payment" aria-label="支払日（取り込み後は変更不可）">—</output></div>
+                  <div class="manage-fixed-field"><label for="manage-payment">支払日</label><input id="manage-payment" type="date" aria-label="支払日"><output id="manage-no-payment" hidden>引落なし</output></div>
                 </div>
                 <div id="manage-points" class="manage-statement-points"><span>推定ポイント</span><strong>—</strong></div>
                 <div class="manage-toolbar"><h3>取引明細</h3><div class="manage-toolbar-actions"><button type="button" id="manage-clear-changes" class="secondary-action" disabled>変更をクリア</button><button type="button" id="manage-add-row" class="secondary-action">＋ 行を追加</button></div></div>
@@ -255,7 +257,7 @@
                   <label class="sr-only" for="rule-pattern">利用先名</label>
                   <input id="rule-pattern" type="text" maxlength="200" required placeholder="AA運送" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore="true">
                   <div id="rule-pattern-alternatives" class="rule-pattern-alternatives"></div>
-                  <p id="rule-pattern-help" class="rules-help">複数の利用先を指定できます。ルールは過去の明細にも適用されます。</p>
+                  <p id="rule-pattern-help" class="rules-help">複数の利用先を指定できます。ルールは過去の明細にも適用されます。表示名を変える場合は下の表示名を設定してください。</p>
                 </div>
                 <div class="rules-form-pair">
                   <label class="rules-field" for="rule-card">対象カード
@@ -275,13 +277,12 @@
                   <label class="rules-check" id="rule-fixed-choice"><input type="checkbox" id="rule-fixed-cost"> 固定費として管理する</label>
                   <div id="rule-fixed-fields" hidden>
                     <div id="rule-fixed-route" hidden>
-                      <div class="rules-form-pair">
-                        <label class="rules-field" id="rule-fixed-card-choice" for="rule-fixed-card">支払カード<select id="rule-fixed-card"><option value="">カードを選ぶ</option></select></label>
-                        <label class="rules-field" id="rule-fixed-pattern-choice" for="rule-fixed-pattern">支払先の原文<input id="rule-fixed-pattern" type="text" maxlength="160" list="rule-fixed-pattern-options" autocomplete="off"><datalist id="rule-fixed-pattern-options"></datalist></label>
-                      </div>
+                      <label class="rules-field" for="rule-fixed-pattern">固定費にする利用先条件<input id="rule-fixed-pattern" type="text" maxlength="200" list="rule-fixed-pattern-options" autocomplete="off"><datalist id="rule-fixed-pattern-options"></datalist></label>
                     </div>
+                    <label class="rules-field">金額の集計方法<select id="rule-fixed-aggregation"><option value="regular">定期課金（直近の請求額）</option><option value="usage">利用実績（引落月ごとに合算）</option></select></label>
                     <div class="rules-form-pair">
-                      <label class="rules-field">支払周期<select id="rule-fixed-frequency"><option value="monthly">毎月</option><option value="yearly">毎年</option><option value="weekly">毎週</option></select></label>
+                      <label class="rules-field" id="rule-fixed-state-choice" hidden>契約状態<select id="rule-fixed-state"><option value="active">利用中</option><option value="paused">一時停止</option><option value="ended" hidden disabled>契約終了</option></select></label>
+                      <label class="rules-field" id="rule-fixed-frequency-choice">支払周期<select id="rule-fixed-frequency"><option value="monthly">毎月</option><option value="yearly">毎年</option><option value="weekly">毎週</option></select></label>
                     </div>
                   </div>
                   <p id="rule-history-evidence" class="rules-help rule-fixed-evidence" aria-live="polite" hidden></p>
@@ -297,7 +298,6 @@
                     </div>
                     <select id="rule-mode" hidden aria-hidden="true" tabindex="-1"><option value="exact">完全一致</option><option value="prefix">前方一致</option><option value="contains">部分一致</option></select>
                   </fieldset>
-                      <label class="rules-field" id="rule-fixed-state-choice" hidden>契約状態<select id="rule-fixed-state"><option value="active">利用中</option><option value="paused">一時停止</option><option value="ended" hidden disabled>契約終了</option></select></label>
                   </div>
                   <div class="rules-form-pair">
                     <label class="rules-field" for="rule-priority">優先順位（0～1000）
@@ -305,7 +305,7 @@
                     </label>
                     <label class="rules-check"><input type="checkbox" id="rule-enabled" checked> このルールを有効にする</label>
                   </div>
-                  <p class="rules-help">数字が大きいルールを優先。同点なら完全一致 → 前方一致 → 部分一致の順で判定します。</p>
+                  <p class="rules-help">数字が大きいルールを優先。同点なら完全一致 → 前方一致 → 部分一致の順で判定し、条件の優先度が同じ場合はカード指定、固定費の順で判定します。</p>
                 </details>
                 <div class="rules-form-actions">
                   <button type="submit" id="rule-save" class="save-action">保存</button>
@@ -350,12 +350,14 @@
         </dialog>
 
         <dialog id="recent-merchants-dialog" class="recent-merchants-dialog finance-modal" aria-labelledby="recent-merchants-title">
-          <div class="finance-modal-head"><h2 id="recent-merchants-title">最近の利用先から選択</h2><button type="button" id="recent-merchants-close" class="finance-modal-x" aria-label="閉じる">×</button></div>
+          <div class="finance-modal-head"><h2 id="recent-merchants-title">利用履歴から選択</h2><button type="button" id="recent-merchants-close" class="finance-modal-x" aria-label="閉じる">×</button></div>
           <p class="finance-modal-note recent-merchants-note">未登録の利用先を表示します。</p>
           <div class="recent-merchants-tools"><label>対象カード<select id="recent-merchants-card"><option value="">すべてのカード</option></select></label><label>利用先を検索<input id="recent-merchants-search" type="search" placeholder="店名などで検索"></label></div>
-          <label class="rules-check"><input id="recent-merchants-uncategorized" type="checkbox"> カテゴリー未設定のみ</label>
+          <div class="recent-merchants-periods"><div id="recent-merchants-year"></div><div id="recent-merchants-month"></div></div>
           <div id="recent-merchants-count" class="recent-merchants-count"></div>
-          <div id="recent-merchants-list" class="recent-merchants-list"></div>
+          <div id="recent-merchants-list" class="recent-merchants-list">
+            <button type="button" id="recent-merchants-more" class="secondary-action" hidden>さらに表示</button>
+          </div>
         </dialog>
 
         <div id="assets-page" class="hidden accounts-page">
@@ -757,14 +759,6 @@
                       </div>
                       <pre id="cloud-diagnostic-report" class="cloud-diagnostic-report" role="status" aria-live="polite"></pre>
                     </div>
-                    <div class="cloud-tool-group cloud-tool-migration">
-                      <div class="cloud-tool-description">
-                        <strong>旧データの移行</strong>
-                        <p>以前のブラウザ保存データをOneDriveに移す場合に使います。</p>
-                      </div>
-                      <button type="button" id="cloud-live-migrate" class="secondary-action cloud-button hidden">旧データを移行</button>
-                      <button type="button" id="cloud-legacy-cleanup" class="secondary-action cloud-button">旧データを整理</button>
-                    </div>
                   </div>
                 </section>
               </div>
@@ -782,23 +776,6 @@
       </div>
     </main>
   </div>
-  <dialog id="legacy-cleanup-dialog" aria-labelledby="legacy-cleanup-title" class="finance-modal">
-    <div class="finance-modal-head"><h2 id="legacy-cleanup-title">旧データを整理</h2><button type="button" class="finance-modal-x" id="legacy-cleanup-close" aria-label="閉じる">×</button></div>
-    <label class="legacy-cleanup-field" for="legacy-cleanup-secret">旧パスフレーズ
-      <input id="legacy-cleanup-secret" type="password" autocomplete="current-password" minlength="12">
-    </label>
-    <p class="legacy-cleanup-status" id="legacy-cleanup-status" role="status" aria-live="polite"></p>
-    <div class="legacy-cleanup-actions finance-modal-actions">
-      <button type="button" class="secondary-action" id="legacy-cleanup-check">OneDriveと照合</button>
-      <button type="button" class="secondary-action hidden" id="legacy-cleanup-download">バックアップを保存</button>
-    </div>
-    <label class="legacy-cleanup-field hidden" id="legacy-cleanup-file-label" for="legacy-cleanup-file">保存したバックアップを選択
-      <input id="legacy-cleanup-file" type="file" accept="application/json,.json">
-    </label>
-    <div class="legacy-cleanup-actions finance-modal-actions">
-      <button type="button" class="secondary-action hidden danger-action" id="legacy-cleanup-delete" disabled>旧データを削除</button>
-    </div>
-  </dialog>
   <dialog id="cloud-connect-dialog" class="vault-dialog cloud-connect-dialog finance-modal" aria-labelledby="cloud-connect-title" aria-describedby="cloud-connect-copy">
     <div class="vault-form">
       <div class="finance-modal-head"><h2 id="cloud-connect-title">OneDriveに接続</h2><button type="button" id="cloud-connect-close" class="finance-modal-x" aria-label="閉じる">×</button></div>

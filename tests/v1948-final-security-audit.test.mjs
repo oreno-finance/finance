@@ -87,6 +87,47 @@ test('public and distributed favicon.ico must match the reviewed SHA-256',()=>{
   }
 });
 
+test('PWA metadata stays within the Finance project and is copied to the build',()=>{
+  for(const folder of ['public','dist']){
+    const base=new URL(`../${folder}/`,import.meta.url);
+    const html=readFileSync(new URL('index.html',base),'utf8');
+    assert.ok(html.includes('rel="manifest" href="./manifest.webmanifest"'));
+    assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png"'));
+    const manifest=JSON.parse(readFileSync(new URL('manifest.webmanifest',base),'utf8'));
+    assert.equal(manifest.name,'Finance');assert.equal(manifest.display,'standalone');
+    const url=new URL('https://example.invalid/finance/manifest.webmanifest');
+    for(const key of ['id','scope','start_url'])assert.equal(new URL(manifest[key],url).href,'https://example.invalid/finance/');
+    assert.deepEqual(manifest.icons.map(i=>i.sizes),['192x192','512x512']);
+    for(const [name,size] of [...manifest.icons.map(i=>[i.src,Number(i.sizes.split('x')[0])]),['apple-touch-icon.png',180]]){
+      const png=readFileSync(new URL(name,base));
+      assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+      assert.equal(png.readUInt32BE(16),size);assert.equal(png.readUInt32BE(20),size);
+      assert.deepEqual(png,readFileSync(new URL(`../public/${name}`,import.meta.url)));
+    }
+  }
+});
+
+test('PWA assets are approved only at the exact public paths and icon hashes',()=>{
+  const f=fixture();
+  for(const dir of ['public','dist']){
+    mkdirSync(join(f.cwd,dir));
+    for(const name of ['icon-192.png','icon-512.png','apple-touch-icon.png','manifest.webmanifest']){
+      const bytes=readFileSync(new URL(`../public/${name}`,import.meta.url));
+      const path=`${dir}/${name}`;
+      writeFileSync(join(f.cwd,path),bytes);f.git('add','-f',path);
+      assert.equal(f.audit('--staged').status,0,`reviewed ${path}`);
+      if(name.endsWith('.png')){
+        const changed=Buffer.from(bytes);changed[changed.length-1]^=1;
+        writeFileSync(join(f.cwd,path),changed);f.git('add','-f',path);
+        assert.match(f.audit('--staged').stderr,/PWAアイコンのSHA-256/);
+        writeFileSync(join(f.cwd,path),bytes);f.git('add','-f',path);
+      }
+    }
+  }
+  writeFileSync(join(f.cwd,'public/other.png'),readFileSync(new URL('../public/icon-192.png',import.meta.url)));
+  f.git('add','-f','public/other.png');assert.match(f.audit('--staged').stderr,/other.png.*公開禁止/);
+});
+
 test('CI history range catches temporary PII added in an earlier commit then removed',()=>{
   const f=fixture();const base=f.git('rev-parse','HEAD');
   mkdirSync(join(f.cwd,'src'));

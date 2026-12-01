@@ -73,8 +73,10 @@ export function categoryMeta(id:CategoryId|null|undefined,overrides?:Partial<Rec
 }
 
 /** Card recurring settings live with the rule; amounts are never stored here. */
-export interface PreviousFixedRoute {key:string;through:string;startOn?:string;frequency?:RuleFixedCost['frequency'];pauses?:PausePeriod[]}
+export interface PreviousFixedRoute {key:string;mode?:MatchMode;through:string;startOn?:string;frequency?:RuleFixedCost['frequency'];pauses?:PausePeriod[]}
 export interface RuleFixedCost {
+  /** Absent means the existing recurring single-charge calculation. */
+  aggregation?:'usage';
   frequency:'monthly'|'yearly'|'weekly';
   state:'active'|'paused'|'ended';
   startOn:string;
@@ -106,7 +108,7 @@ export interface RuleConflict {
   at: string;
 }
 export interface MerchantRulesDocument {
-  format: 'finance-merchant-rules-v1'|'finance-merchant-rules-v2';
+  format: 'finance-merchant-rules-v1'|'finance-merchant-rules-v2'|'finance-merchant-rules-v3'|'finance-merchant-rules-v4'|'finance-merchant-rules-v5';
   rules: MerchantRule[];
   deleted: string[];
   conflicts: RuleConflict[];
@@ -128,24 +130,46 @@ export function normalizeMerchant(value:string):string {
 const fixedDay=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 export const fixedRuleKey=(rule:Pick<MerchantRule,'cardId'|'pattern'>):string=>`${rule.cardId}|${normalizeMerchant(rule.pattern)}`;
 export function fixedRuleEligible(rule:Pick<MerchantRule,'cardId'|'pattern'|'patterns'|'mode'>):boolean {
-  return CARDS.some(c=>c.id===rule.cardId)&&rule.mode==='exact'&&!(rule.patterns?.length)&&!!normalizeMerchant(rule.pattern)&&normalizeMerchant(rule.pattern).length<=160;
+  return (rule.cardId===null||CARDS.some(c=>c.id===rule.cardId))&&allowed.has(rule.mode)&&!(rule.patterns?.length)&&!!normalizeMerchant(rule.pattern)&&fixedRuleKey(rule).length<=240;
+}
+/** Keys use the normalized issuer name, never its alias. A null scope matches every card. */
+export function fixedRouteMatchesKey(routeKey:string,mode:MatchMode,actualKey:string):boolean {
+  const i=routeKey.indexOf('|'),j=actualKey.indexOf('|');
+  if(i<1||j<1||(routeKey.slice(0,i)!=='null'&&routeKey.slice(0,i)!==actualKey.slice(0,j)))return false;
+  const pattern=routeKey.slice(i+1),name=actualKey.slice(j+1);
+  return matchesNormalizedMerchant(name,pattern,mode);
+}
+function matchesNormalizedMerchant(name:string,pattern:string,mode:MatchMode):boolean {
+  return !!pattern&&!!name&&(mode==='exact'?name===pattern:mode==='prefix'?name.startsWith(pattern):name.includes(pattern));
+}
+export function fixedRuleMatchesKey(rule:MerchantRule,key:string):boolean {
+  return fixedRuleEligible(rule)&&fixedRouteMatchesKey(fixedRuleKey(rule),rule.mode,key);
+}
+/** Detect routes with a known common predicate (without rejecting unrelated substring rules). */
+export function fixedRulesOverlap(a:MerchantRule,b:MerchantRule):boolean {
+  if(!a.fixedCost||!b.fixedCost)return false;
+  const af=a.fixedCost,bf=b.fixedCost;
+  if(af.endOn&&af.endOn<bf.startOn||bf.endOn&&bf.endOn<af.startOn)return false;
+  if(a.cardId&&b.cardId&&a.cardId!==b.cardId)return false;
+  const cardId=a.cardId??b.cardId??null;
+  return fixedRuleMatchesKey({...a,cardId},fixedRuleKey({...b,cardId}))||fixedRuleMatchesKey({...b,cardId},fixedRuleKey({...a,cardId}));
 }
 function validateRuleFixedCost(rule:MerchantRule):RuleFixedCost|undefined {
   const f=rule.fixedCost;if(f===undefined)return undefined;
-  if(!f||typeof f!=='object'||!fixedRuleEligible(rule)||!['monthly','yearly','weekly'].includes(f.frequency)||!['active','paused','ended'].includes(f.state)||!fixedDay(f.startOn)||
+  if(!f||typeof f!=='object'||!fixedRuleEligible(rule)||(f.aggregation!==undefined&&(f.aggregation!=='usage'||f.frequency!=='monthly'))||!['monthly','yearly','weekly'].includes(f.frequency)||!['active','paused','ended'].includes(f.state)||!fixedDay(f.startOn)||
      (f.legacyId!==undefined&&(typeof f.legacyId!=='string'||!/^[a-zA-Z0-9-]{6,80}$/.test(f.legacyId)))||
-     (f.previous!==undefined&&(!Array.isArray(f.previous)||f.previous.length>128||f.previous.some(x=>!x||typeof x.key!=='string'||x.key.length>240||!CARDS.some(c=>x.key.startsWith(c.id+'|'))||!x.key.slice(x.key.indexOf('|')+1)||normalizeMerchant(x.key.slice(x.key.indexOf('|')+1))!==x.key.slice(x.key.indexOf('|')+1)||!fixedDay(x.through)))))throw new Error('カード固定費にはカード1枚と完全一致の利用先1件を指定してください。');
+     (f.previous!==undefined&&(!Array.isArray(f.previous)||f.previous.length>128||f.previous.some(x=>!x||typeof x.key!=='string'||x.key.length>240||!(x.key.startsWith('null|')||CARDS.some(c=>x.key.startsWith(c.id+'|')))||!x.key.slice(x.key.indexOf('|')+1)||normalizeMerchant(x.key.slice(x.key.indexOf('|')+1))!==x.key.slice(x.key.indexOf('|')+1)||(x.mode!==undefined&&!allowed.has(x.mode))||!fixedDay(x.through)))))throw new Error('カード固定費には有効な利用先条件1件を指定してください。');
   if(f.endOn!==undefined&&f.endOn!==null&&(!fixedDay(f.endOn)||(f.endOn<f.startOn&&f.state!=='ended')))throw new Error('固定費の終了日が不正です。');
   const pauses=f.pauses===undefined?undefined:validatePauses(f.pauses,f.startOn,f.endOn??null);
   const previous=f.previous?.map((x,i)=>{
-    if(x.startOn===undefined&&x.frequency===undefined&&x.pauses===undefined)return {key:x.key,through:x.through};
+    if(x.startOn===undefined&&x.frequency===undefined&&x.pauses===undefined)return {key:x.key,through:x.through,...(x.mode&&x.mode!=='exact'?{mode:x.mode}:{})};
     if(!fixedDay(x.startOn)||x.startOn>=x.through||!x.frequency||!['monthly','yearly','weekly'].includes(x.frequency)||!Array.isArray(x.pauses)||x.through>f.startOn||(i>0&&x.startOn<f.previous![i-1]!.through))throw new Error('固定費の旧支払期間が不正です。');
     const end=new Date(Date.parse(x.through+'T00:00:00Z')-86400000).toISOString().slice(0,10);
     const pauses=validatePauses(x.pauses,x.startOn,end);
     if(pauses.some(p=>p.endOn===null||p.endOn>end))throw new Error('固定費の旧停止期間が不正です。');
-    return {key:x.key,through:x.through,startOn:x.startOn,frequency:x.frequency,pauses};
+    return {key:x.key,through:x.through,...(x.mode&&x.mode!=='exact'?{mode:x.mode}:{}),startOn:x.startOn,frequency:x.frequency,pauses};
   });
-  return {frequency:f.frequency,state:f.state,startOn:f.startOn,...(f.endOn!==undefined?{endOn:f.endOn}:{}),...(pauses?.length?{pauses}:{}),...(f.previous?.length?{previous}:{}),...(f.legacyId?{legacyId:f.legacyId}:{})};
+  return {...(f.aggregation==='usage'?{aggregation:'usage' as const}:{}),frequency:f.frequency,state:f.state,startOn:f.startOn,...(f.endOn!==undefined?{endOn:f.endOn}:{}),...(pauses?.length?{pauses}:{}),...(f.previous?.length?{previous}:{}),...(f.legacyId?{legacyId:f.legacyId}:{})};
 }
 export function validateRule(rule:MerchantRule): MerchantRule {
   if(!rule || typeof rule!=='object' || typeof rule.id!=='string' || !/^[a-zA-Z0-9-]{6,80}$/.test(rule.id) ||
@@ -168,10 +192,19 @@ export function validateRule(rule:MerchantRule): MerchantRule {
     ...(extra!==undefined?{patterns:extra.map(p=>p.trim())}:{}),
     displayName:rule.displayName.trim()};
 }
+/** The prior public client accepts only exact, single-card fixed rules with
+ * normalized names of at most 160 characters. Preserve that contract when possible. */
+export function fixedRuleFormat(rule:MerchantRule):2|3|4|5 {
+  if(!rule.fixedCost)return 2;
+  if(rule.fixedCost.aggregation==='usage')return 5;
+  if(rule.cardId===null||rule.fixedCost.previous?.some(p=>p.key.startsWith('null|')))return 4;
+  if(rule.mode!=='exact'||normalizeMerchant(rule.pattern).length>160||rule.fixedCost.previous?.some(p=>p.mode&&p.mode!=='exact'))return 3;
+  return 2;
+}
 export function validateRules(raw:unknown):MerchantRulesDocument {
   if(!raw || typeof raw!=='object')throw new Error('利用先ルールの形式が不正です。');
   const doc=raw as MerchantRulesDocument;
-  if(!['finance-merchant-rules-v1','finance-merchant-rules-v2'].includes(doc.format) || !Array.isArray(doc.rules) || !Array.isArray(doc.deleted) || !Array.isArray(doc.conflicts) ||
+  if(!['finance-merchant-rules-v1','finance-merchant-rules-v2','finance-merchant-rules-v3','finance-merchant-rules-v4','finance-merchant-rules-v5'].includes(doc.format) || !Array.isArray(doc.rules) || !Array.isArray(doc.deleted) || !Array.isArray(doc.conflicts) ||
       doc.rules.length>500 || doc.deleted.length>2000 || doc.conflicts.length>500)throw new Error('利用先ルールの形式が不正です。');
   const ids=new Set<string>();
   const rules=doc.rules.map(item=>{
@@ -211,16 +244,18 @@ export function validateRules(raw:unknown):MerchantRulesDocument {
   const available=new Set(listCategories({categoryColors,categoryDefinitions,deletedCategories}).map(item=>item.id));
   if(rules.some(item=>item.categoryId && !available.has(item.categoryId)))
     throw new Error('利用先ルールに存在しないカテゴリーが設定されています。');
-  const fixedKeys=new Set<string>(),legacyIds=new Set<string>();
+  const fixedKeys=new Set<string>(),legacyIds=new Set<string>(),fixedRules:MerchantRule[]=[];
   for(const rule of rules){if(!rule.fixedCost)continue;const key=fixedRuleKey(rule);
-    if(fixedKeys.has(key))throw new Error('同じカードと利用先の固定費が重複しています。');fixedKeys.add(key);
+    if(fixedKeys.has(key)||fixedRules.some(other=>fixedRulesOverlap(other,rule)))throw new Error('固定費の利用先条件が重複しています。');fixedKeys.add(key);fixedRules.push(rule);
     if(rule.fixedCost.legacyId){if(legacyIds.has(rule.fixedCost.legacyId))throw new Error('固定費の移行先が重複しています。');legacyIds.add(rule.fixedCost.legacyId);}}
   const receipts=doc.fixedCostMigrations;
   if(receipts!==undefined&&(!Array.isArray(receipts)||receipts.length>2000||receipts.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9-]{6,80}$/.test(id))))throw new Error('固定費の移行情報が不正です。');
   const migrations=[...new Set([...(receipts??[]),...legacyIds])].sort();
   if(migrations.length>2000)throw new Error('固定費の移行情報が多すぎます。');
-  // Older clients must not silently drop rule-based fixed costs when merging.
-  const format=doc.format==='finance-merchant-rules-v2'||fixedKeys.size||migrations.length?'finance-merchant-rules-v2':'finance-merchant-rules-v1';
+  // Use the oldest safe rule format. Keep v2 migration receipts and never mislabel unsupported fixed routes.
+  const format=fixedRules.some(r=>fixedRuleFormat(r)===5)?'finance-merchant-rules-v5':fixedRules.some(r=>fixedRuleFormat(r)===4)?'finance-merchant-rules-v4':
+    fixedRules.some(r=>fixedRuleFormat(r)===3)?'finance-merchant-rules-v3':
+    doc.format!=='finance-merchant-rules-v1'||fixedKeys.size||migrations.length?'finance-merchant-rules-v2':'finance-merchant-rules-v1';
   return {format,rules,deleted:[...new Set(doc.deleted)],conflicts:clone(doc.conflicts),...(migrations.length?{fixedCostMigrations:migrations}:{}),
     ...(categoryColors?{categoryColors}:{}),...(categoryDefinitions?{categoryDefinitions}:{}),...(deletedCategories?{deletedCategories}:{})};
 }
@@ -241,7 +276,7 @@ export function matchingSortedRule(original:string,cardId:string|null,rules:read
     if(!rule.enabled || (rule.cardId && rule.cardId!==cardId))return false;
     return [rule.pattern,...(rule.patterns??[])].some(term=>{
       const pattern=normalizeMerchant(term);
-      return rule.mode==='exact'?merchant===pattern:rule.mode==='prefix'?merchant.startsWith(pattern):merchant.includes(pattern);
+      return matchesNormalizedMerchant(merchant,pattern,rule.mode);
     });
   });
 }
@@ -377,7 +412,7 @@ export function mergeRules(base:MerchantRulesDocument, local:MerchantRulesDocume
   }
   const hasColors=Object.keys(colors).length>0;
   const fixedCostMigrations=[...new Set([...(base.fixedCostMigrations??[]),...(local.fixedCostMigrations??[]),...(remote.fixedCostMigrations??[])])];
-  return validateRules({format:[base,local,remote].some(d=>d.format==='finance-merchant-rules-v2')?'finance-merchant-rules-v2':'finance-merchant-rules-v1',rules:result,deleted:[...deleted],conflicts:conflicts.slice(-300),...(fixedCostMigrations.length?{fixedCostMigrations}:{}),
+  return validateRules({format:[base,local,remote].some(d=>d.format==='finance-merchant-rules-v5')?'finance-merchant-rules-v5':[base,local,remote].some(d=>d.format==='finance-merchant-rules-v4')?'finance-merchant-rules-v4':[base,local,remote].some(d=>d.format==='finance-merchant-rules-v3')?'finance-merchant-rules-v3':[base,local,remote].some(d=>d.format==='finance-merchant-rules-v2')?'finance-merchant-rules-v2':'finance-merchant-rules-v1',rules:result,deleted:[...deleted],conflicts:conflicts.slice(-300),...(fixedCostMigrations.length?{fixedCostMigrations}:{}),
     ...(hasColors?{categoryColors:colors}:{}),
     ...(categoryDefinitions.length?{categoryDefinitions}:{}),
     ...(deletedCategories.size?{deletedCategories:[...deletedCategories]}:{})});

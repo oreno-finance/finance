@@ -17,12 +17,12 @@ test('client ID save action is beside its input, above redirect URI', () => {
 
 test('diagnostics explain their purpose and retain existing controls', () => {
   const section = html.match(/<section class="panel cloud-panel cloud-troubleshooting"[\s\S]*?<\/section>/)?.[0] ?? '';
-  for (const id of ['cloud-folder-check','cloud-diagnostic-secret','cloud-vault-diagnose','cloud-diagnostic-copy','cloud-live-migrate']) {
+  for (const id of ['cloud-folder-check','cloud-diagnostic-secret','cloud-vault-diagnose','cloud-diagnostic-copy']) {
     assert.equal((section.match(new RegExp(`id="${id}"`, 'g')) ?? []).length, 1, id);
   }
   assert.match(section, /ログイン状態や明細は変更しません/);
   assert.match(section, /読み取り専用/);
-  assert.match(section, /旧データの移行/);
+  assert.doesNotMatch(section, /旧データの移行/);
 });
 
 test('folder check does not trigger an automatic login redirect', () => {

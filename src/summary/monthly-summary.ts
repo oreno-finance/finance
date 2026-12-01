@@ -60,13 +60,15 @@ export interface MonthlyReport {
   excludedCount: number;
   unknownConfirmationCount: number;
   payrollReady: boolean;
+  payrollStale: boolean;
   payrollSyncedAt: number | null;
 }
 /** A manual salary schedule is a plan, never confirmed Payroll income. */
 export function hasScheduledSalary(report:MonthlyReport):boolean {
   return report.recurringLines.some(line=>recurringSalaryRole(line)!==null);
 }
-export interface PayrollSnapshot { ready: boolean; loading?:boolean; syncedAt: number | null; entries: readonly PayrollIncomeEntry[] }
+export const PAYROLL_STALE_NOTICE='給与：前回取得分を使用中';
+export interface PayrollSnapshot { ready: boolean; loading?:boolean; stale?:boolean; syncedAt: number | null; entries: readonly PayrollIncomeEntry[] }
 export interface MonthlySource { settingsUnconfirmed?:boolean; fixedCostMigrations?:readonly string[]; records: readonly CloudRecord[]; rules: readonly MerchantRule[]; categories: readonly CategoryDefinition[]; assets: Pick<AssetsDocument,'nisaCardRule'|'recurring'> & Partial<Pick<AssetsDocument,'nisaCardRuleHistory'>> & Partial<Pick<AssetsDocument,'snapshots'|'payrollDepositAccount'|'payrollDepositAccountHistory'|'cardDebitAccounts'|'cardDebitAccountHistory'|'cardPreferences'|'cardRecurringDecisions'|'mizuhoTransferPlan'|'oneTime'|'fixedCosts'|'mizuhoFundingChecks'|'cardNoUseMonths'|'balanceWarningLimits'>>; payroll: PayrollSnapshot; /** Optional injected local month for deterministic tests. */ currentPeriod?:string; currentDay?:string }
 const validPeriod = (value: string): boolean => /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(value);
 export function isValidPeriod(value:string): boolean {return validPeriod(value);}
@@ -309,7 +311,7 @@ export function monthlyReport(period: string, source: MonthlySource, prepared?:P
     referenceBalance,monthlyBalance,recurringIncome,recurringExpense,recurringTransfers,recurringLines,oneTimeIncome,oneTimeExpense,oneTimePlannedExpense,oneTimePlannedIncome,pastUnconfirmedOneTime,pastUnconfirmedExpense,cardNoUseConfirmed,oneTimeLines,recurringSalaryExcluded,recurringCardOverlap,recurringOneTimeOverlap,...(nisaOverlapCount?{nisaOverlapCount}:{}),...(payrollOneTimeOverlap?{payrollOneTimeOverlap}:{}),categories:[...categoryTotals.values()].sort((a,b)=>b.amount-a.amount||a.name.localeCompare(b.name,'ja')),
     merchants:[...merchantTotals.values()].sort((a,b)=>b.amount-a.amount||a.name.localeCompare(b.name,'ja')),
     issues,provisional,unclassifiedCount,excludedCount,unknownConfirmationCount,
-    payrollReady:source.payroll.ready,payrollSyncedAt:source.payroll.ready?source.payroll.syncedAt:null};
+    payrollReady:source.payroll.ready,payrollStale:source.payroll.ready&&source.payroll.stale===true,payrollSyncedAt:source.payroll.ready?source.payroll.syncedAt:null};
 }
 /** Shared read-only coverage and known subtotals for every cashflow consumer.
  * Partial spending remains visible, without claiming a complete monthly balance. */

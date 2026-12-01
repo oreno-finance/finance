@@ -243,3 +243,16 @@ test('v2.2.1: monthly report list and detail share one generation check; both re
  graph.readMonthlyReport=async()=>{vault.lock();return read('2026-11');};
  await assert.rejects(vault.loadArchivedReports('2026-11'),/ロック|変更/);
 });
+
+test('retained Payroll income preserves amounts and archives the stale quality notice without changing format',async()=>{
+  const fresh=base(),stale={...fresh,payroll:{...fresh.payroll,stale:true}};
+  const a=reportSnapshot('2026-11',fresh),b=reportSnapshot('2026-11',stale);
+  const notice='給与：前回取得分を使用中';
+  assert.equal(b.income,200000);assert.deepEqual({...b,quality:b.quality.filter(x=>x!==notice)},a);
+  assert.ok(b.quality.includes(notice));assert.notEqual(await snapshotHash(a),await snapshotHash(b));
+  const {vault}=await make();const saved=await vault.saveArchivedReport(b,'',null);
+  assert.ok((await vault.loadArchivedReport('2026-11')).current.snapshot.quality.includes(notice));
+  const next=await vault.saveArchivedReport(a,'',saved.current.id);assert.ok(!next.current.snapshot.quality.includes(notice));assert.ok(next.history[0].snapshot.quality.includes(notice));
+  const missing=reportSnapshot('2026-11',{...fresh,payroll:{ready:false,stale:true,syncedAt:null,entries:[]}});
+  assert.ok(missing.quality.includes('Payroll未同期'));assert.ok(!missing.quality.includes(notice));
+});

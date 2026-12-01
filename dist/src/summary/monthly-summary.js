@@ -16,6 +16,7 @@ import { payrollRole, payrollCoversRecurringSalary, recurringSalaryRole, reconci
 export function hasScheduledSalary(report) {
     return report.recurringLines.some(line => recurringSalaryRole(line) !== null);
 }
+export const PAYROLL_STALE_NOTICE = '給与：前回取得分を使用中';
 const validPeriod = (value) => /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(value);
 export function isValidPeriod(value) { return validPeriod(value); }
 function validDay(value) {
@@ -302,7 +303,7 @@ export function monthlyReport(period, source, prepared) {
         referenceBalance, monthlyBalance, recurringIncome, recurringExpense, recurringTransfers, recurringLines, oneTimeIncome, oneTimeExpense, oneTimePlannedExpense, oneTimePlannedIncome, pastUnconfirmedOneTime, pastUnconfirmedExpense, cardNoUseConfirmed, oneTimeLines, recurringSalaryExcluded, recurringCardOverlap, recurringOneTimeOverlap, ...(nisaOverlapCount ? { nisaOverlapCount } : {}), ...(payrollOneTimeOverlap ? { payrollOneTimeOverlap } : {}), categories: [...categoryTotals.values()].sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'ja')),
         merchants: [...merchantTotals.values()].sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'ja')),
         issues, provisional, unclassifiedCount, excludedCount, unknownConfirmationCount,
-        payrollReady: source.payroll.ready, payrollSyncedAt: source.payroll.ready ? source.payroll.syncedAt : null };
+        payrollReady: source.payroll.ready, payrollStale: source.payroll.ready && source.payroll.stale === true, payrollSyncedAt: source.payroll.ready ? source.payroll.syncedAt : null };
 }
 export function monthlyCashflow(report) {
     const nonCard = add(report.recurringExpense, report.oneTimeExpense);

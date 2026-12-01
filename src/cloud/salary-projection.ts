@@ -2,13 +2,14 @@ import {estimateRegularNet,regularSalarySample} from './salary-estimate.js';
 /** Read-only bank balance projection including clearly labelled, unconfirmed salary estimates.
  * Neither the monthly estimate nor the input salary is persisted to Finance/OneDrive.
  */
-import { forecastAssets, matchingNisaRows, type AssetForecast } from './asset-projection.js';
+import { forecastAssets, matchingNisaRows, type AssetForecast, type BalanceMovementSink } from './asset-projection.js';
 import {cardDebitAccountOnDay,payrollDepositAccountOnDay,type AssetsDocument,type AssetAccountId,type BalanceSnapshot} from './assets.js';
 import type { CloudRecord } from './merge.js';
 import { payrollRole, recurringSalaryRole, manualMainSalaryInMonth, type PayrollIncomeEntry } from './payroll-income.js';
 import { recurringInMonth } from './recurring-schedule.js';
 import { monthlyReport, prepareMonthlyReports, type PreparedMonthlyReports, type MonthlyReport } from '../summary/monthly-summary.js';
-import { estimatedCardFixedBills, estimatedMizuhoFunding } from './card-fixed-estimates.js';
+import { cardFixedForecast, estimatedMizuhoFunding, unresolvedCardAffectsAccount } from './card-fixed-estimates.js';
+import {getCard} from '../models/types.js';
 import { mizuhoTransferForBill } from './mizuho-transfer.js';
 
 export interface ExpectedSalary {
@@ -77,11 +78,11 @@ export function prepareBankForecast(records:readonly CloudRecord[],doc:AssetsDoc
 }
 export function forecastBankBalances(
   doc:AssetsDocument,asOf:string,records:readonly CloudRecord[],income:PayrollIncomeEntry[],
-  payrollDepositAccount:AssetAccountId|null,today:string,work?:BankForecastWork,
+  payrollDepositAccount:AssetAccountId|null,today:string,work?:BankForecastWork,onMovement?:BalanceMovementSink,
 ):BankProjection {
   if(work&&work.records!==records)throw new Error('口座予測の明細索引が一致しません。');
   const context=work??prepareBankForecast(records,doc);
-  const accounts=forecastAssets(doc,asOf,records,income,payrollDepositAccount,context.nisaRows,today);
+  const accounts=forecastAssets(doc,asOf,records,income,payrollDepositAccount,context.nisaRows,today,onMovement);
   const estimatedByAccount:Partial<Record<AssetAccountId,number>>={};
   const cardDebitByAccount:Partial<Record<AssetAccountId,number>>={};
   const fixedCostCardEstimatesByAccount:Partial<Record<AssetAccountId,number>>={};
@@ -102,6 +103,7 @@ export function forecastBankBalances(
           forecast.balance+=sign*transfer.amount;
           if(!Number.isSafeInteger(forecast.balance))throw Error('送金予測額が大きすぎます。');
           autoTransferByAccount[id]=(autoTransferByAccount[id]??0)+sign*transfer.amount;
+          onMovement?.(id,{date:transfer.date,name:'楽天銀行 → みずほ銀行',delta:sign*transfer.amount,source:'みずほ送金予測',included:true});
         }
       }
       const account=cardDebitAccountOnDay(doc,line.cardId,line.paymentDate);
@@ -113,11 +115,13 @@ export function forecastBankBalances(
         if(!Number.isSafeInteger(after))throw Error('カード引落見込み額が大きすぎます。');
         balance.balance=after;
         cardDebitByAccount[account]=(cardDebitByAccount[account]??0)+line.amount;
+        onMovement?.(account,{date:line.paymentDate,name:line.name,delta:-line.amount,source:'カード引落',included:true});
       }
     }
   }
-  // Imported payment-month statements override all estimated contracts for that card.
-  for(const estimate of estimatedCardFixedBills(doc,records,today,asOf)){
+  // An actual statement overrides estimates for its own billing month.
+  const {bills:cardEstimates,unknownTimingCards}=cardFixedForecast(doc,records,today,asOf);
+  for(const estimate of cardEstimates){
     const account=cardDebitAccountOnDay(doc,estimate.cardId,estimate.paymentDate);if(!account)continue;
     const bank=accounts[account];
     if(bank.balance===null||!bank.baseline||estimate.paymentDate<=snapshotDay(bank.baseline))continue;
@@ -125,6 +129,7 @@ export function forecastBankBalances(
     if(!Number.isSafeInteger(result))throw new Error('カード固定費の残高予測が大きすぎます。');
     bank.balance=result;
     fixedCostCardEstimatesByAccount[account]=(fixedCostCardEstimatesByAccount[account]??0)+estimate.amount;
+    onMovement?.(account,{date:estimate.paymentDate,name:getCard(estimate.cardId)?.name??'カード',delta:-estimate.amount,source:'カード固定費見込み',included:true});
     const funding=mizuhoTransferForBill(estimate,doc);
     const note=funding&&funding.date<today?'推定請求の送金予定日が経過しているため、仮の送金は未反映です。':'';
     bank.warning=[bank.warning,'固定費から推定したカード引落額を含みます（請求額未確定）。',note].filter(Boolean).join(' ');
@@ -137,9 +142,12 @@ export function forecastBankBalances(
       forecast.balance+=sign*transfer.amount;
       if(!Number.isSafeInteger(forecast.balance))throw Error('仮の送金予測額が大きすぎます。');
       estimatedTransferByAccount[id]=(estimatedTransferByAccount[id]??0)+sign*transfer.amount;
+      onMovement?.(id,{date:transfer.date,name:'楽天銀行 → みずほ銀行',delta:sign*transfer.amount,source:'みずほ送金見込み',included:true});
       forecast.warning=[forecast.warning,'固定費から推定したみずほ送金を含みます（未確定）。'].filter(Boolean).join(' ');
     }
   }
+  for(const id of ['rakuten-bank','mizuho-bank','cash-savings'] as const)if(accounts[id].balance!==null&&unresolvedCardAffectsAccount(doc,unknownTimingCards,today,asOf,id))
+    accounts[id].warning=[accounts[id].warning,'引落日が不明なカード固定費は予測に含まれていません。'].filter(Boolean).join(' ');
   const estimates:ExpectedSalary[]=[];
   if(asOf>=today)for(const estimate of expectedMainSalaries(income,today,asOf)){
     const account=payrollDepositAccountOnDay(doc,estimate.date,payrollDepositAccount);
@@ -152,6 +160,7 @@ export function forecastBankBalances(
     balance.balance=next;
     estimatedByAccount[account]=(estimatedByAccount[account]??0)+estimate.amount;
     estimates.push(estimate);
+    onMovement?.(account,{date:estimate.date,name:'本業 給与',delta:estimate.amount,source:'給与見込み',included:true});
   }
   for(const account of Object.values(accounts))if(account.balance!==null&&account.overdue&&(!Number.isSafeInteger(account.balance+account.overdue.delta)||!Number.isSafeInteger(account.balance+account.overdue.debit)))throw Error('未確認予定を含む予測額が大きすぎます。');
   return {accounts,estimatedByAccount,estimates,cardDebitByAccount,fixedCostCardEstimatesByAccount,autoTransferByAccount,estimatedTransferByAccount};
