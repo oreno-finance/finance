@@ -245,21 +245,22 @@ test('unresolved fixed cost affects configured card debit accounts, not unrelate
  const fixed={id:'synthetic-unresolved',pattern:'UNOBSERVED',mode:'prefix',displayName:'',cardId:null,enabled:true,priority:100,fixedCost:{state:'active',frequency:'monthly',startOn:'2026-11-01'}};
  s.rules=[fixed];s.assets.cardDebitAccounts={'smbc-nl':'rakuten-bank'};
  const reasons=()=>Object.fromEntries(forecastAccounts(s,today).accounts.map(a=>[a.accountId,a.reason]));
- assert.deepEqual(reasons(),{'rakuten-bank':'estimated-card-debit','mizuho-bank':null,'cash-savings':null});
+ assert.deepEqual(reasons(),{'rakuten-bank':'unknown-fixed-amount','mizuho-bank':null,'cash-savings':null});
  s.assets.cardDebitAccountHistory={'smbc-nl':[{effectiveOn:'2026-11-01',accountId:'rakuten-bank'},{effectiveOn:'2026-12-01',accountId:'mizuho-bank'}]};s.assets.cardDebitAccounts={'smbc-nl':'mizuho-bank'};
- assert.deepEqual(reasons(),{'rakuten-bank':'estimated-card-debit','mizuho-bank':'estimated-card-debit','cash-savings':null});
+ assert.deepEqual(reasons(),{'rakuten-bank':'unknown-fixed-amount','mizuho-bank':'unknown-fixed-amount','cash-savings':null});
  s.rules=[{...fixed,cardId:'amazon'}];assert.deepEqual(reasons(),{'rakuten-bank':null,'mizuho-bank':null,'cash-savings':null});
 });
 
-test('fresh cached Payroll marked stale affects only receiving accounts and clears after successful sync',()=>{
- const s=source([]);s.assets.payrollDepositAccount='rakuten-bank';s.assets.snapshots=['rakuten-bank','mizuho-bank','cash-savings'].map((id,i)=>snapshot('snap-'+i,id,10000));
+test('stale Payroll without usable income affects only receiving accounts; a usable cached salary does not',()=>{
+ const s=source([]);s.payroll.entries=[];s.assets.payrollDepositAccount='rakuten-bank';s.assets.snapshots=['rakuten-bank','mizuho-bank','cash-savings'].map((id,i)=>snapshot('snap-'+i,id,10000));
  const before=forecastAccounts(s,today).accounts;assert.ok(before.every(a=>a.reliable));
  s.payroll.stale=true;const stale=forecastAccounts(s,today).accounts;
  assert.deepEqual(stale.map(a=>a.projected),before.map(a=>a.projected));
  assert.deepEqual(stale.map(a=>a.reason),['payroll-unavailable',null,null]);
  s.assets.payrollDepositAccount='mizuho-bank';s.assets.payrollDepositAccountHistory=[{effectiveOn:'2026-11-01',accountId:'rakuten-bank'},{effectiveOn:'2026-12-01',accountId:'mizuho-bank'}];
  assert.deepEqual(forecastAccounts(s,today).accounts.map(a=>a.reason),['payroll-unavailable','payroll-unavailable',null]);
- s.payroll.stale=false;assert.ok(forecastAccounts(s,today).accounts.every(a=>a.reliable));
+ s.payroll.entries=[salary('cached','2026-11-10',30000)];assert.ok(forecastAccounts(s,today).accounts.every(a=>a.reliable));
+ s.payroll.entries=[];s.payroll.stale=false;assert.ok(forecastAccounts(s,today).accounts.every(a=>a.reliable));
 });
 
 
@@ -269,9 +270,21 @@ test('debit after-balances retain numeric estimates and limit dated reasons to t
  s.assets.snapshots=[snapshot('r','rakuten-bank',100000,'2026-11-17'),snapshot('m','mizuho-bank',10000,'2026-11-17')];
  const debits=()=>Object.fromEntries(forecastAccounts(s,today).debits.map(d=>[d.id,d]));
  let d=debits();assert.equal(d.first.afterBalance,80000);assert.equal(d.first.balanceReliable,true);assert.deepEqual(d.first.balanceIssues,[]);
- assert.equal(d.other.afterBalance,9000);assert.equal(d.other.balanceReliable,false);assert.equal(d.other.balanceIssues[0].recordId,'other');
- assert.equal(d.later.afterBalance,75000);assert.equal(d.later.balanceReliable,false);assert.equal(d.later.balanceIssues[0].recordId,'later');
+ assert.equal(d.other.afterBalance,9000);assert.equal(d.other.balanceReliable,true);assert.deepEqual(d.other.balanceIssues,[]);
+ assert.equal(d.later.afterBalance,75000);assert.equal(d.later.balanceReliable,true);assert.deepEqual(d.later.balanceIssues,[]);
+ s.assets.oneTime=[{id:'same-day',date:'2026-11-17',name:'当日の入金予定',amount:12000,kind:'income',status:'planned',fromAccountId:null,toAccountId:'rakuten-bank'}];
+ d=debits();assert.equal(d.first.afterBalance,80000);assert.equal(d.first.balanceReliable,true);assert.deepEqual(d.first.balanceIssues,[]);
+ assert.deepEqual(d.other.balanceIssues,[]);
+ s.assets.oneTime=[];
+ s.assets.snapshots[0]=snapshot('r','rakuten-bank',100000,'2026-11-20');
+ const sameDay=forecastAccounts(s,'2026-11-20').debits.find(x=>x.id==='first');
+ assert.equal(sameDay.afterBalance,100000);assert.equal(sameDay.balanceReliable,true);assert.deepEqual(sameDay.balanceIssues,[]);
+ const next=forecastAccounts(s,'2026-11-20').debits.find(x=>x.id==='later');assert.equal(next.afterBalance,95000);
+ s.assets.snapshots[0]=snapshot('r','rakuten-bank',100000,'2026-11-17');
  s.payroll.stale=true;d=debits();assert.equal(d.first.afterBalance,80000);assert.equal(d.first.balanceReliable,false);assert.ok(d.first.balanceIssues.some(x=>x.reason==='payroll-unavailable'));assert.ok(!d.other.balanceIssues.some(x=>x.reason==='payroll-unavailable'));
+ s.payroll.entries=[salary('last-pay','2026-10-19',30000)];
+ s.assets.recurring=[{id:'direct',name:'毎月の固定支出',amount:1000,kind:'expense',fromAccountId:'rakuten-bank',toAccountId:null,frequency:'monthly',dayOfMonth:19,monthOfYear:null,weekday:null,startOn:'2026-01-01',endOn:null,categoryId:null,enabled:true}];
+ d=debits();assert.equal(d.first.afterBalance,109000);assert.equal(d.first.balanceReliable,true);assert.deepEqual(d.first.balanceIssues,[]);
  s.assets.snapshots=s.assets.snapshots.filter(x=>x.accountId!=='rakuten-bank');d=debits();assert.equal(d.first.afterBalance,null);assert.equal(d.first.balanceIssues[0].reason,'no-snapshot');
  s.assets.cardDebitAccounts={};d=debits();assert.equal(d.first.afterBalance,null);assert.equal(d.first.balanceIssues[0].reason,'missing-card-account');
 });

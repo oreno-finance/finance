@@ -204,7 +204,7 @@ function drawChart(
   return stopResize;
 }
 
-export function initFutureProjection(getSource:()=>FutureSource|null):FutureProjectionUi {
+export function initFutureProjection(getSource:()=>FutureSource|null,scopedSource?:()=>{source:FutureSource|null;status?:string;retry?:()=>void}):FutureProjectionUi {
   const find=<T extends HTMLElement>(id:string)=>{
     const n=document.getElementById(id);if(!n)throw Error(`Future UI missing: ${id}`);return n as T;
   };
@@ -265,7 +265,7 @@ export function initFutureProjection(getSource:()=>FutureSource|null):FutureProj
   });
   const moneyField=(input:HTMLInputElement)=>input.value.trim()&&Number.isSafeInteger(Number(input.value))&&Number(input.value)>=0?Number(input.value):null;
   const updateAgeTarget=()=>{
-    const calculated=targetMonthForAge(getSource()?.assets.birthMonth??'',Number(age.value));
+    const calculated=targetMonthForAge((scopedSource?scopedSource().source:getSource())?.assets.birthMonth??'',Number(age.value));
     if(calculated)target.value=calculated;
     render();
   };
@@ -285,10 +285,11 @@ export function initFutureProjection(getSource:()=>FutureSource|null):FutureProj
   function render():void {
     stopChartResize();stopChartResize=()=>{};
     if(renderTimer!==null){clearTimeout(renderTimer);renderTimer=null;}
-    const source=getSource();
+    const scoped=scopedSource?.(),source=scoped?scoped.source:getSource();
     const previousList=results.querySelector<HTMLDetailsElement>('.future-annual-list');if(previousList)yearListOpen=previousList.open;
     results.replaceChildren();
     find('future-scenario-hint').textContent='';
+    if(!source&&scoped?.status){find('future-age-value').textContent='—';find('future-target-label').textContent='';hint.textContent=scoped.status;if(scoped.retry&&scoped.status!=='年度明細を取得中…'){const retry=document.createElement('button');retry.type='button';retry.className='secondary-action';retry.textContent='再試行';retry.addEventListener('click',scoped.retry);hint.append(' ',retry);}return;}
     if(!source){find('future-age-value').textContent='—';find('future-target-label').textContent='';hint.textContent='OneDrive保管庫の解除後に将来資産を試算できます。';return;}
     const birthMonth=source.assets.birthMonth??'';
     const bounds=projectionAgeBounds(birthMonth,localToday().slice(0,7));

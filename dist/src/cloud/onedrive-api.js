@@ -41,6 +41,17 @@ function throttlingDelay(response, attempt) {
     return Math.max(0, delay);
 }
 const wait = (ms) => ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+// Only explicit contention is retried; normal operations incur no delay or extra request.
+export const VAULT_LOCK_RETRY_DELAYS = [400, 800];
+export async function waitForVaultLockRetry(attempt, guard) {
+    const delay = VAULT_LOCK_RETRY_DELAYS[attempt];
+    if (delay === undefined)
+        return false;
+    await wait(delay);
+    guard();
+    countFinanceRetry();
+    return true;
+}
 export class VaultOperationBusyError extends Error {
     constructor(message = '別の端末で保存中か、前回の通信中断で保存ロックが残っています。時間を置いて再試行してください。続く場合は設定の「保存ロックを確認」を利用してください。') { super(message); this.name = 'VaultOperationBusyError'; }
 }
@@ -72,12 +83,30 @@ export class OneDriveTestClient {
                 guard();
                 await this.releaseCompletedMarker(parent, guard);
                 guard();
-                let item;
+                let item, response;
+                for (let attempt = 0;; attempt++) {
+                    guard();
+                    try {
+                        response = await this.graph(`/me/drive/items/${encodeURIComponent(parent)}/children`, {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ name: MUTATION_LOCK_NAME, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+                        }, false, true, false, guard);
+                        break;
+                    }
+                    catch (error) {
+                        // Only a definite rejection of the creation POST can be replayed.
+                        // Never retry a lost creation response or a later metadata failure.
+                        if (error instanceof GraphError && [409, 412].includes(error.status)) {
+                            if (await waitForVaultLockRetry(attempt, guard))
+                                continue;
+                            throw new VaultOperationBusyError();
+                        }
+                        if (error instanceof GraphError && error.status === 429)
+                            throw new Error('OneDriveの通信制限（HTTP 429）により保存を開始できませんでした。時間を置いて再試行してください。');
+                        throw new Error('保管庫の操作権を確認できません。設定の保存ロックを確認し、中断した操作だけを復旧してください。');
+                    }
+                }
                 try {
-                    const response = await this.graph(`/me/drive/items/${encodeURIComponent(parent)}/children`, {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ name: MUTATION_LOCK_NAME, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
-                    }, false, true, false, guard);
                     if (response.status !== 201)
                         throw new Error('操作ロックの新規作成を確認できません。');
                     item = await response.json();
@@ -90,10 +119,6 @@ export class OneDriveTestClient {
                     }
                 }
                 catch (error) {
-                    if (error instanceof GraphError && [409, 412].includes(error.status))
-                        throw new VaultOperationBusyError();
-                    if (error instanceof GraphError && error.status === 429)
-                        throw new Error('OneDriveの通信制限（HTTP 429）により保存を開始できませんでした。時間を置いて再試行してください。');
                     throw new Error('保管庫の操作権を確認できません。設定の保存ロックを確認し、中断した操作だけを復旧してください。');
                 }
                 if (typeof item.id !== 'string' || !item.id || typeof item.eTag !== 'string' || !item.eTag || item.name !== MUTATION_LOCK_NAME || !item.folder || typeof item.folder !== 'object' || Array.isArray(item.folder) || (item.folder.childCount !== undefined && item.folder.childCount !== 0))

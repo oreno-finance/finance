@@ -59,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.6.0</button></span><time id="app-updated-at" datetime="2026-12-01">ビルド 2026/12/01 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.6.1</button></span><time id="app-updated-at" datetime="2026-12-01">ビルド 2026/12/01 JST</time></div>
       </div>
       </div>
     </aside>
@@ -305,7 +305,7 @@
                     </label>
                     <label class="rules-check"><input type="checkbox" id="rule-enabled" checked> このルールを有効にする</label>
                   </div>
-                  <p class="rules-help">数字が大きいルールを優先。同点なら完全一致 → 前方一致 → 部分一致の順で判定し、条件の優先度が同じ場合はカード指定、固定費の順で判定します。</p>
+                  <p class="rules-help">数字が大きいルールを優先。同点なら完全一致 → 前方一致 → 部分一致の順で判定し、同じ一致方法なら最も長い利用先条件を持つルールを優先します。カード指定は対象の絞り込みにのみ使用します。</p>
                 </details>
                 <div class="rules-form-actions">
                   <button type="submit" id="rule-save" class="save-action">保存</button>
@@ -353,7 +353,13 @@
           <div class="finance-modal-head"><h2 id="recent-merchants-title">利用履歴から選択</h2><button type="button" id="recent-merchants-close" class="finance-modal-x" aria-label="閉じる">×</button></div>
           <p class="finance-modal-note recent-merchants-note">未登録の利用先を表示します。</p>
           <div class="recent-merchants-tools"><label>対象カード<select id="recent-merchants-card"><option value="">すべてのカード</option></select></label><label>利用先を検索<input id="recent-merchants-search" type="search" placeholder="店名などで検索"></label></div>
-          <div class="recent-merchants-periods"><div id="recent-merchants-year"></div><div id="recent-merchants-month"></div></div>
+          <div id="recent-merchants-period-controls" class="finance-period-nav" role="group" aria-label="利用年月">
+            <button type="button" id="recent-merchants-prev-month" aria-label="前月">‹</button>
+            <input type="month" id="recent-merchants-period" aria-label="利用年月">
+            <button type="button" id="recent-merchants-next-month" aria-label="翌月">›</button>
+            <button type="button" id="recent-merchants-current-month">今月</button>
+            <button type="button" id="recent-merchants-show-all" aria-label="全期間を表示">すべて</button>
+          </div>
           <div id="recent-merchants-count" class="recent-merchants-count"></div>
           <div id="recent-merchants-list" class="recent-merchants-list">
             <button type="button" id="recent-merchants-more" class="secondary-action" hidden>さらに表示</button>

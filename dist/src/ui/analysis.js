@@ -83,7 +83,7 @@ export function initAnalysis(deps) {
     const go = (period) => deps.openMonth(period);
     let reportContext = null;
     const drill = (dimension, id, label, periods) => deps.openDrilldown({ dimension, value: id, label, periods }, reportContext);
-    function controls(today, source) {
+    function controls(today, source, available = []) {
         const area = el('div', 'analysis-controls');
         const modes = el('div', 'analysis-switch');
         for (const [value, label] of [['month', '月次'], ['year', '年間']]) {
@@ -103,7 +103,7 @@ export function initAnalysis(deps) {
             area.append(monthNavigator(end, (next) => { end = next; render(); }, { label: '分析終了月', max: today, min: '1900-12', today }));
         }
         else {
-            const years = [...(source?.records ?? []).map(r => Number(statementPeriod(r.statement)?.slice(0, 4))),
+            const years = [...available.map(Number), ...(source?.records ?? []).map(r => Number(statementPeriod(r.statement)?.slice(0, 4))),
                 ...(source?.payroll.entries ?? []).map(p => Number(p.paidOn.slice(0, 4))), year, Number(today.slice(0, 4)) - 5];
             const first = Math.max(1900, Math.min(...years.filter(y => Number.isInteger(y) && y >= 1900)));
             area.append(yearNavigator(year, (next) => { year = next; render(); }, { min: first, max: Number(today.slice(0, 4)) }));
@@ -402,9 +402,17 @@ export function initAnalysis(deps) {
                 end = today;
             if (year > Number(today.slice(0, 4)))
                 year = Number(today.slice(0, 4));
-            const source = deps.source();
+            const scoped = deps.scopedSource?.(mode, end, count, year, today);
+            const source = scoped ? scoped.source : deps.source();
             reportContext = null;
-            root.append(controls(today, source));
+            root.append(controls(today, source, scoped?.years));
+            if (scoped?.status) {
+                const state = panel(scoped.status);
+                if (scoped.retry)
+                    state.body.append(action('再試行', scoped.retry, 'analysis-primary'));
+                root.append(state.root);
+                return;
+            }
             if (!source) {
                 const locked = panel('OneDrive保管庫を開く');
                 locked.body.append(action('設定を開く', deps.openSettings, 'analysis-primary'));

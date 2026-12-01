@@ -116,4 +116,17 @@ test('payment history resolves billing month, not import date; legacy past is un
  const cleared={paymentHistory:editCardPaymentTiming(validated,'2027-02',null,'2026-11')};
  assert.equal(paymentTimingForMonth(cleared,'2027-02'),null);
  assert.throws(()=>validateCardPreferences({'smbc-nl':{paymentHistory:[{effectiveMonth:'2026-13',timing:null}]}}),/引落日/);
+ const moved={paymentHistory:editCardPaymentTiming(cleared,'2027-03',{monthOffset:0,day:26},'2026-11','replace','2027-02')};
+ assert.equal(paymentTimingForMonth(moved,'2027-02').day,27);
+ assert.equal(paymentTimingForMonth(moved,'2027-03').day,26);
+ assert.ok(!moved.paymentHistory.some(entry=>entry.effectiveMonth==='2027-02'));
+ const cancelled={paymentHistory:editCardPaymentTiming(moved,'2027-03',null,'2026-11','cancel','2027-03')};
+ assert.deepEqual(cancelled.paymentHistory,validated.paymentHistory);
+ assert.throws(()=>editCardPaymentTiming(moved,'2027-03',null,'2027-03','cancel','2027-03'),/適用が開始/);
+ assert.throws(()=>editCardPaymentTiming(moved,'2027-03',null,'2026-11','cancel','2027-02'),/更新された/);
+ const onlyFuture={paymentHistory:editCardPaymentTiming(undefined,'2027-01',{monthOffset:0,day:26},'2026-11')};
+ assert.deepEqual(editCardPaymentTiming(onlyFuture,'2027-01',null,'2026-11','cancel','2027-01'),[]);
+ const appended={paymentHistory:editCardPaymentTiming(moved,'2027-04',{monthOffset:1,day:15},'2026-11','append','2027-03')};
+ assert.equal(paymentTimingForMonth(appended,'2027-03').day,26);
+ assert.equal(paymentTimingForMonth(appended,'2027-04').day,15);
 });

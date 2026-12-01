@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const js=readFileSync('dist/src/main.js','utf8');
-const code=js.slice(js.indexOf('function clearManagerChanges('),js.indexOf('async function saveEditedStatement('));
+const code=js.slice(js.indexOf('function managerScoped('),js.indexOf('function withCompleteManagedStatement('))+js.slice(js.indexOf('function clearManagerChanges('),js.indexOf('async function saveEditedStatement('));
 const original=()=>({rows:[{id:'a',merchant:'SAMPLE',amount:100,usedOn:'2026-11-01'},{id:'b',merchant:'SAMPLE 2',amount:200,usedOn:'2026-11-02'}],statedTotal:300});
 function fixture(){
  const saved=original(),s=structuredClone(saved);s.rows.shift();s.rows[0].merchant='EDIT';s.rows[0].usedOn='2026-11-03';s.rows.push({id:'c',merchant:'NEW',amount:50});
  const other=original(),record={id:'a',statement:saved,originalId:'pdf-id'};let rendered=0,writes=0;
- const env={JSON,structuredClone,Map,Set,activeIndex:0,statements:[s,other],savedIds:new Map([[s,'a'],[other,'b']]),savedFingerprints:new Map(),importedSignatures:new Map(),originalSaved:new Set(),importStaged:new Set(),
+ const env={JSON,structuredClone,Map,Set,activeIndex:0,statements:[s,other],savedIds:new Map([[s,'a'],[other,'b']]),savedFingerprints:new Map(),scopedStatementBases:new Map(),importedSignatures:new Map(),originalSaved:new Set(),importStaged:new Set(),
   liveVault:{unlocked:true,readonlyRecords:()=>[record],saveBatch(){writes++;}},lockSequence:0,batchBusy:false,filesBusy:false,cloudRefreshing:false,revisionBusy:false,confirmationPending:()=>false,
   active:()=>env.statements[env.activeIndex],hasUnsavedChanges:()=>true,ordinaryConfirmationOwner:{},requestConfirmation:()=>{throw new Error('unexpected confirmation')},statementWorkingFingerprint:JSON.stringify,statementSignature:JSON.stringify,render:()=>rendered++,$:()=>({focus(){}}),toast(){}};
  const context=vm.createContext(env);vm.runInContext(code,context);return {env,s,other,record,saved,run:()=>context.clearManagerChanges(),rendered:()=>rendered,writes:()=>writes};

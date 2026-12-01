@@ -10,9 +10,21 @@ export function paymentTimingForMonth(settings:CardPaymentSettings|undefined,bil
   return allowLegacy?settings.payment??null:null;
 }
 /** Do not retroactively assign an unknown start date to the old undated setting. */
-export function editCardPaymentTiming(settings:CardPaymentSettings|undefined,effectiveMonth:string,timing:CardPaymentTiming|null,todayMonth:string):CardPaymentChange[] {
-  if(!validBillingMonth(effectiveMonth)||!validBillingMonth(todayMonth))throw new Error('引落日の適用開始月を確認してください。');
+export type PaymentTimingEditMode='change'|'replace'|'cancel'|'append';
+export function editCardPaymentTiming(settings:CardPaymentSettings|undefined,effectiveMonth:string,timing:CardPaymentTiming|null,todayMonth:string,mode:PaymentTimingEditMode='change',expectedFuture?:string):CardPaymentChange[] {
+  if((mode!=='cancel'&&!validBillingMonth(effectiveMonth))||!validBillingMonth(todayMonth))throw new Error('引落日の適用開始月を確認してください。');
   const history=structuredClone(settings?.paymentHistory??[]);
+  const latest=history.at(-1);
+  if(mode!=='change'){
+    if(!latest||latest.effectiveMonth!==expectedFuture||latest.effectiveMonth<=todayMonth)
+      throw new Error('引落日の変更予定が更新されたか、適用が開始されました。最新情報を確認してください。');
+    if(mode==='cancel'){history.pop();return history;}
+    if(mode==='replace'){
+      if(effectiveMonth<todayMonth||(history.length>1&&effectiveMonth<=history.at(-2)!.effectiveMonth))
+        throw new Error('引落日の適用開始月は現在月以降かつ一つ前の変更月より後にしてください。');
+      history.pop();
+    }else if(effectiveMonth<=latest.effectiveMonth)throw new Error('追加する適用開始月は直近の変更月より後にしてください。');
+  }
   if(!settings?.paymentHistory&&settings?.payment&&effectiveMonth>todayMonth)
     history.push({effectiveMonth:todayMonth,timing:structuredClone(settings.payment)});
   const i=history.findIndex(x=>x.effectiveMonth===effectiveMonth);

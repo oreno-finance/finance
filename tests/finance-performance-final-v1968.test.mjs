@@ -61,7 +61,7 @@ test('the import batch defers full DOM renders but keeps feedback and final rend
   assert.ok(begin>=0&&end>begin);
   const events={feedback:0,rows:0,list:0,summary:0,sort:0};
   const node={classList:{contains:key=>key!=='hidden'}};
-  const ctx=vm.createContext({initialPayrollVault:null,filesBusy:true,revisionBusy:false,$:()=>node,events,
+  const ctx=vm.createContext({initialPayrollVault:null,liveVault:null,filesBusy:true,revisionBusy:false,$:()=>node,events,
     updateImportUploadFeedback:()=>events.feedback++,applyCsvPaymentSettings:()=>{},
     refreshCardOptionLabels:()=>{},buildStatementList:()=>events.list++,renderSummary:()=>events.summary++,
     renderRows:()=>events.rows++,updateBatchStatus:()=>{},
@@ -92,7 +92,7 @@ test('Phase 4B: 同期後は表示中の画面だけ一度描画し、給与同�
   const render=code.slice(code.indexOf('function render() {'),code.indexOf('function attachSource('));
   const refresh=code.slice(code.indexOf('async function refreshCloud('),code.indexOf('/** Temporary hover expansion'));
   const counts={rules:0,assets:0,future:0,home:0,fundingHistory:0,payroll:0,cards:0};let visible='home-view';
-  const vault={unlocked:true,exists:true,refresh:async()=>[],payrollCredentialHint:()=>undefined};
+  const vault={unlocked:true,exists:true,hasCompleteRecords:true,refresh:async()=>[],payrollCredentialHint:()=>undefined};
   const ctx=vm.createContext({initialPayrollVault:null,traceFinanceOperation,filesBusy:false,revisionBusy:false,$:id=>({classList:{contains:()=>id!==visible}}),
     liveVault:vault,vaultDiscoveryCompleted:true,cloudStartupRunning:false,currentModal:null,cloudRefreshing:false,lastCloudCheckAt:0,assertRefreshSafe(){},refreshInterruptionState:()=>({busy:[],unsaved:[]}),
     renderRules:()=>counts.rules++,assetsUi:{render:()=>counts.assets++,refreshPayroll:async()=>{counts.payroll++;}},
@@ -133,7 +133,7 @@ test('record replacement can defer redraw to the mutation finally without droppi
   const code=readFileSync(new URL('../dist/src/main.js',import.meta.url),'utf8');
   const part=code.slice(code.indexOf('function replaceCloudRecords('),code.indexOf('function appendCloudRecordsKeepingDrafts('));
   const statements=[],savedIds=new WeakMap(),originalSaved=new WeakSet();let draws=0,drafts=[];
-  const ctx=vm.createContext({statements,savedIds,originalSaved,savedFingerprints:new WeakMap(),importedSignatures:new WeakMap(),activeIndex:-1,
+  const ctx=vm.createContext({statements,savedIds,originalSaved,liveVault:{hasCompleteRecords:true},scopedStatementBases:new WeakMap(),structuredClone,savedFingerprints:new WeakMap(),importedSignatures:new WeakMap(),activeIndex:-1,
     pending:()=>drafts,rememberStorageConflict(){},statementWorkingFingerprint:()=> 'working',statementSignature:()=> 'issuer',render:()=>draws++});
   vm.runInContext(part+'this.replace=replaceCloudRecords;',ctx);
   const s={rows:[]};ctx.replace([{id:'one',statement:s,originalId:'pdf'}],false);

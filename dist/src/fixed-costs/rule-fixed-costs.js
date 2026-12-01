@@ -7,6 +7,7 @@ import { withUsageForecast } from '../cloud/card-fixed-estimates.js';
 import { fixedCostEvidence } from '../subscriptions/detect.js';
 import { fixedCostState, pausedOnDay, withCardForecastPrice } from './contracts.js';
 import { fixedCostsForCalculation } from './payment-history.js';
+import { measureFinanceSync } from '../cloud/performance-diagnostics.js';
 export function latestFixedEvidence(rows, frequency) {
     const sorted = [...rows].sort((a, b) => b.usedOn.localeCompare(a.usedOn) || b.paymentDate.localeCompare(a.paymentDate));
     const latest = sorted[0];
@@ -155,7 +156,7 @@ export function fixedCostRuleViews(source, today, evidence = fixedCostEvidence(s
     });
 }
 /** No write, no synthetic actual expense. Only future estimates use the projected price. */
-export function prepareFixedCostCalculation(source, today) {
+function calculateFixedCosts(source, today) {
     const migrated = migratedCardCostIds(source), evidence = fixedCostEvidence(source, today), views = fixedCostRuleViews(source, today, evidence);
     const fixedCosts = (source.assets.fixedCosts ?? []).flatMap(item => {
         if (migratableCardCost(item) && (migrated.has(item.id) || source.rules.some(rule => ruleOverlapsContract(rule, item))))
@@ -206,7 +207,43 @@ export function prepareFixedCostCalculation(source, today) {
                 append(previous.key, previous.mode ?? 'exact', lower, end, previous.frequency, previous.pauses, oldCharge);
         }
     }
-    return { assets: withUsageForecast({ ...source.assets, snapshots: source.assets.snapshots ?? [], fixedCosts }, usageForecasts), views };
+    return { fixedCosts, usageForecasts, views };
+}
+// The vault owns deeply immutable record snapshots. Mutable editor/test sources
+// are always recomputed. Weak keys release projections when their snapshot dies.
+const calculationCache = new WeakMap();
+export function prepareFixedCostCalculation(source, today) {
+    const immutable = Object.isFrozen(source.records);
+    // Only calculation inputs, not unrelated asset settings or Payroll credentials.
+    const inputs = { rules: source.rules, migrations: source.fixedCostMigrations, recurring: source.assets.recurring, fixedCosts: source.assets.fixedCosts,
+        nisaCardRule: source.assets.nisaCardRule, nisaCardRuleHistory: source.assets.nisaCardRuleHistory, cardNoUseMonths: source.assets.cardNoUseMonths };
+    const signature = immutable ? JSON.stringify([today, inputs]) : '';
+    const cached = immutable ? calculationCache.get(source.records) : undefined;
+    let result = cached?.signature === signature ? cached.result : undefined;
+    if (!result) {
+        // Isolate cached rule and contract references from any mutable settings draft.
+        const copied = immutable ? structuredClone(inputs) : inputs;
+        const calculationSource = { ...source, rules: copied.rules, fixedCostMigrations: copied.migrations,
+            assets: { ...source.assets, recurring: copied.recurring, fixedCosts: copied.fixedCosts, nisaCardRule: copied.nisaCardRule, nisaCardRuleHistory: copied.nisaCardRuleHistory, cardNoUseMonths: copied.cardNoUseMonths } };
+        result = measureFinanceSync('ui.fixed-cost.calculate', () => calculateFixedCosts(calculationSource, today));
+        if (immutable) {
+            const freeze = (value) => { if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+                for (const child of Object.values(value))
+                    freeze(child);
+                Object.freeze(value);
+            } };
+            freeze(result);
+            calculationCache.set(source.records, { signature, result });
+        }
+    }
+    // Unrelated asset settings (e.g. snapshots, routes) must always be current.
+    return { assets: withUsageForecast({ ...source.assets, snapshots: source.assets.snapshots ?? [], fixedCosts: result.fixedCosts }, result.usageForecasts), views: result.views };
+}
+/** Unknown amounts affect only the configured debit routes of the contract. */
+export function unknownFixedCostScopes(source, views) {
+    const allRoutedCards = Object.keys({ ...source.assets.cardDebitAccounts, ...source.assets.cardDebitAccountHistory });
+    return views.filter(x => x.status === 'active' && (x.usage ? x.usage.average === null || x.usage.average > 0 && !x.usage.cards.some(c => c.amount > 0) || x.usage.months.some(m => m.amount === null) : !x.charge))
+        .map(x => ({ title: x.rule.displayName || x.rule.pattern, cards: new Set(x.rule.cardId === null ? allRoutedCards : [x.rule.cardId]) }));
 }
 export function fixedCostCalculationAssets(source, today) { return prepareFixedCostCalculation(source, today).assets; }
 export function legacyRuleFixedCost(item) {

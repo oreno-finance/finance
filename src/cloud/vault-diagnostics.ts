@@ -1,6 +1,6 @@
 /** Read-only vault envelope diagnostics. Never log ciphertext, tokens, IDs or passphrases. */
 import type { OneDriveTestClient } from './onedrive-api.js';
-import { parseIndexEnvelope, parseEnvelope, deriveCloudKey, decryptIndex, decryptDocument, decryptRules, decryptAssets, decryptMonthlyReport } from './cloud-crypto.js';
+import { ASSET_ENVELOPE_FORMATS, parseIndexEnvelope, parseEnvelope, deriveCloudKey, decryptIndex, decryptDocument, decryptRules, decryptAssets, decryptMonthlyReport } from './cloud-crypto.js';
 
 export interface VaultDiagnosticResult {
   ok: boolean;
@@ -16,12 +16,12 @@ function details(error: unknown): string {
   return '読取エラー（通信・認証・アクセス権など）';
 }
 
-function basicEnvelope(text: string, format: string, salt: string): void {
+function basicEnvelope(text: string, format: string|readonly string[], salt: string): void {
   if (text.length > 2_000_000) throw new Error('サイズ上限');
   const obj: unknown = JSON.parse(text);
   if (!obj || typeof obj !== 'object') throw new Error('形式不正');
   const v = obj as Record<string,unknown>;
-  if (v.format !== format || v.salt !== salt || v.iterations !== 310000 ||
+  if (!(typeof format==='string'?v.format===format:format.some(value=>v.format===value)) || v.salt !== salt || v.iterations !== 310000 ||
       typeof v.iv !== 'string' || typeof v.data !== 'string' ||
       v.iv.length !== 16 || !/^[a-zA-Z0-9+/]{16}$/.test(v.iv) ||
       v.data.length < 24 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(v.data)) throw new Error('形式不正');
@@ -103,7 +103,7 @@ export async function diagnoseVaultFiles(client: OneDriveTestClient, passphrase 
   }
   for (const [label, method,format] of [
     ['利用先ルール',()=>client.readMerchantRules(),'finance-cloud-rules-envelope-v1'],
-    ['資産設定',()=>client.readAssetSettings(),'finance-cloud-assets-envelope-v1'],
+    ['資産設定',()=>client.readAssetSettings(),ASSET_ENVELOPE_FORMATS],
   ] as const) {
     onProgress?.(`${label}を検査中…`);
     try {

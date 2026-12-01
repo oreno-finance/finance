@@ -9,6 +9,8 @@ const ORIGINAL_DOMAIN=enc.encode('Finance OneDrive PDF original v1');
 const INDEX_DOMAIN=enc.encode('Finance OneDrive index v1');
 const RULES_DOMAIN=enc.encode('Finance OneDrive merchant rules v1');
 const ASSETS_DOMAIN=enc.encode('Finance OneDrive assets settings v1');
+const ASSETS_HISTORY_DOMAIN=enc.encode('Finance OneDrive assets settings v2');
+export const ASSET_ENVELOPE_FORMATS=['finance-cloud-assets-envelope-v1','finance-cloud-assets-envelope-v2'] as const;
 const ITERATIONS=310000;
 export interface CloudEnvelope {format:'finance-cloud-envelope-v1';salt:string;iterations:number;iv:string;data:string}
 export interface OriginalEnvelope {format:'finance-cloud-original-v1';iv:string;data:string}
@@ -103,18 +105,26 @@ export async function decryptRules(text:string,key:CryptoKey,expectedSalt:string
 /** Assets settings have their own authenticated domain, independent from rules and statements. */
 export async function encryptAssets(doc:AssetsDocument,key:CryptoKey,salt:string):Promise<string> {
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const bytes=enc.encode(JSON.stringify(validateAssets(doc)));
-  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:ASSETS_DOMAIN},key,bytes);
-  return JSON.stringify({format:'finance-cloud-assets-envelope-v1',salt,iterations:ITERATIONS,iv:b64(iv),data:b64(new Uint8Array(data))});
+  const valid=validateAssets(doc);
+  // Older clients discard unknown card preference fields. Version the existing
+  // authenticated envelope only when a debit history actually needs protection.
+  const protectedHistory=Object.values(valid.cardPreferences??{}).some(pref=>!!pref.paymentHistory?.length);
+  const bytes=enc.encode(JSON.stringify(valid));
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:protectedHistory?ASSETS_HISTORY_DOMAIN:ASSETS_DOMAIN},key,bytes);
+  const text=JSON.stringify({format:ASSET_ENVELOPE_FORMATS[protectedHistory?1:0],salt,iterations:ITERATIONS,iv:b64(iv),data:b64(new Uint8Array(data))});
+  if(text.length>2_000_000)throw new Error('資産設定の保存容量を超えています。古い記録を自動削除せず、保存を中止しました。');
+  return text;
 }
 export async function decryptAssets(text:string,key:CryptoKey,expectedSalt:string):Promise<AssetsDocument> {
   if(text.length>2_000_000)throw new Error('資産設定の暗号ファイルが大きすぎます。');
   let env:{format:string;salt:string;iterations:number;iv:string;data:string};
   try{env=JSON.parse(text);}catch{throw new Error('資産設定の暗号形式が不正です。');}
-  if(env?.format!=='finance-cloud-assets-envelope-v1'||env.salt!==expectedSalt||env.iterations!==ITERATIONS||un64(env.iv).length!==12)
+  if(env?.format!==ASSET_ENVELOPE_FORMATS[0]&&env?.format!==ASSET_ENVELOPE_FORMATS[1])
+    throw new Error('対応していない資産設定の暗号形式です。最新版を再読み込みして保管庫を開き直してください。');
+  if(env.salt!==expectedSalt||env.iterations!==ITERATIONS||un64(env.iv).length!==12)
     throw new Error('資産設定の暗号形式またはソルトが不正です。');
   try {
-    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(env.iv),additionalData:ASSETS_DOMAIN},key,un64(env.data));
+    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(env.iv),additionalData:env.format===ASSET_ENVELOPE_FORMATS[1]?ASSETS_HISTORY_DOMAIN:ASSETS_DOMAIN},key,un64(env.data));
     return validateAssets(JSON.parse(dec.decode(clear)));
   }catch {throw new Error('資産設定の復号または整合性確認に失敗しました。');}
 }

@@ -113,7 +113,7 @@ test('v2.2.1: immediate connect and refresh share the decrypted index, later ref
  const graph=await client();const {session,items}=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
  assert.equal(items.length,2);assert.deepEqual(graph.calls.map(x=>x[1]),['index.enc','2026.enc']);
  assert.deepEqual(graph.metadataCalls.map(x=>x[1]),['2026.enc','index.enc']);
- graph.calls.length=0;await session.refresh();assert.deepEqual(graph.calls.map(x=>x[1]),['index.enc','2026.enc']);
+ graph.calls.length=0;await session.refresh();assert.deepEqual(graph.calls.map(x=>x[1]),['index.enc']);
 });
 test('v2.2.1: initial index change and revoked local operation still reject combined connection',async()=>{
  const graph=await client({changed:'index.enc'});
@@ -181,4 +181,21 @@ test('Phase 8: large annual ciphertext within the size limit remains readable',a
  const {items}=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
  assert.deepEqual(items.map(x=>x.netPay),[200000,120000]);
  assert.equal(JSON.stringify(items).includes('syntheticDetail'),false);
+});
+
+// Reuse only ETag-verified projections and commit the cache after all closing checks.
+test('Payroll更新は変更年度だけ復号し、競合時に未検証の年度をキャッシュしない',async()=>{
+ await setup();
+ const index=await encrypted('index',{format:'payroll-index-v2',years:['2025','2026']});
+ const files=new Map([['2025.enc',{id:'2025',etag:'a',text:await encrypted('year',annual([record(201,'2025-12-27',180000)]))}],['2026.enc',{id:'2026',etag:'a',text:await encrypted('year',annual(fixture().records))}]]);
+ const calls=[];let checks=0,race=false;
+ const graph={async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){calls.push(name);return name==='index.enc'?{id:'index',etag:'ix',text:index}:files.get(name)??null;},
+  async readPayrollPublishedMetadata(_path,name){if(name==='index.enc')return {id:'index',etag:'ix'};const f=files.get(name);if(!f)return null;if(name==='2026.enc'&&race&&++checks===2)return {id:f.id,etag:'raced'};return {id:f.id,etag:f.etag};}};
+ const {session,items}=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
+ calls.length=0;const first=session.refresh(),second=session.refresh();assert.equal(first,second);assert.deepEqual(await first,items);assert.deepEqual(calls,['index.enc']);
+ files.set('2026.enc',{id:'2026',etag:'b',text:await encrypted('year',annual([record(101,'2026-11-27',300000)]))});
+ race=true;calls.length=0;await assert.rejects(session.refresh(),/取得中に更新/);assert.deepEqual(calls,['index.enc','2026.enc']);
+ race=false;calls.length=0;const updated=await session.refresh();assert.deepEqual(calls,['index.enc','2026.enc']);assert.deepEqual(updated.map(x=>x.netPay),[180000,300000]);
+ calls.length=0;assert.deepEqual(await session.refresh(),updated);assert.deepEqual(calls,['index.enc']);
+ files.delete('2025.enc');await assert.rejects(session.refresh(),/見つかりません/);
 });

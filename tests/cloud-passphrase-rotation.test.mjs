@@ -45,6 +45,8 @@ test('rotation stages encrypted statements, original PDF, rules and assets befor
   const pdf=new Uint8Array([37,80,68,70,0,255,123]);
   await vault.saveBatch([{id:'doc2025',statement:statement('2025-12')},{id:'doc2026',statement:statement('2026-11','pdf'),source:{bytes:pdf,mime:'application/pdf'}}]);
   await vault.addBalanceSnapshot(snapshot);
+  const cardPreferences={'smbc-nl':{paymentHistory:[{effectiveMonth:'2026-01',timing:{monthOffset:0,day:10}}]}};
+  await vault.setCardConfiguration(cardPreferences,{});
   await vault.upsertMerchantRule({id:'rotation-rule',pattern:'TEST',mode:'exact',cardId:null,displayName:'テスト',categoryId:null,priority:100,enabled:true});
   const oldData=new Map(store.files);
   const steps=[];
@@ -52,11 +54,13 @@ test('rotation stages encrypted statements, original PDF, rules and assets befor
   assert.match(steps.at(-1),/切り替え中/);
   assert.equal(vault.records().length,2);
   assert.equal(vault.assetSettings().snapshots[0].balance,123456);
+  assert.deepEqual(vault.assetSettings().cardPreferences,cardPreferences);
   assert.equal(vault.merchantRules().length,1);
   assert.deepEqual(await vault.original('doc2026'),pdf);
   const index=parseIndexEnvelope((await new FakeVersionedGraph(store).readFinanceIndex()).text);
   assert.equal(index.format,'finance-cloud-index-envelope-v4');
   assert.ok(index.dataSetId);
+  assert.equal(JSON.parse(store.files.get(`${index.dataSetId}:assets`).text).format,'finance-cloud-assets-envelope-v2');
   assert.deepEqual([...oldData].filter(([k])=>k.startsWith('legacy:')&&!k.endsWith(':index')), [...store.files].filter(([k])=>k.startsWith('legacy:')&&!k.endsWith(':index')),'old ciphertext is intact');
   assert.ok([...store.files.keys()].filter(k=>k.startsWith(`${index.dataSetId}:`)).length>=5);
   // Concurrent authenticated reads may reject in different orders. All must fail closed.

@@ -85,7 +85,7 @@ export function recurringSwitchNeedsConfirmation(changed, editingId, nextId) {
 export function payrollPassphraseUpdate(entered, saved) {
     return entered && entered !== saved ? entered : undefined;
 }
-export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollChange = () => { }, openFixedCosts = () => { }) {
+export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollChange = () => { }, openFixedCosts = () => { }, scopedSource) {
     let busy = false, nisaDirty = false, birthDirty = false, editingId = null;
     let recurringBaseline = '', recurringDraftId = null;
     let payrollSession = null;
@@ -409,14 +409,14 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     }
     async function acceptReconciliation(report) {
         const vault = getVault(), node = $('assets-balances-status');
-        if (busy || confirming() || !vault?.unlocked)
+        if (busy || confirming() || !vault?.unlocked || report.accepted || report.difference === 0)
             return;
         toggleBusy(true);
         status(node, '残高照合の確認状態を保存中…');
         try {
-            await vault.setBalanceReconciliationAccepted(report.latest, report.previous, report.predicted, !report.accepted);
+            await vault.acceptBalanceReconciliation(report.latest, report.previous, report.predicted);
             if (getVault() === vault && vault.unlocked) {
-                onSaved(report.accepted ? '残高照合の確認を取り消しました。' : '残高照合を確認済みにしました。');
+                onSaved('残高照合を確認済みにしました。');
                 render();
             }
         }
@@ -757,8 +757,24 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         const vault = getVault();
         if (!vault?.unlocked)
             return;
+        if (vault.hasCompleteRecords === false && $('assets-page').classList.contains('hidden'))
+            return;
+        const scoped = vault.hasCompleteRecords === false ? scopedSource?.() : undefined;
+        if (vault.hasCompleteRecords === false && !scoped?.source) {
+            for (const account of ASSET_ACCOUNTS) {
+                const label = latestTexts.get(account.id);
+                label.replaceChildren(make('small', 'assets-balance-date', scoped?.status ?? '年度明細を取得中…'));
+                if (scoped?.retry && scoped.status !== '年度明細を取得中…')
+                    label.append(addButton('再試行', scoped.retry));
+                reconciliationViews.get(account.id).replaceChildren();
+                accountDetails.get(account.id).replaceChildren();
+                histories.get(account.id).replaceChildren();
+                $(`assets-history-count-${account.id}`).textContent = '';
+            }
+            return;
+        }
         observeLocalPayroll(vault);
-        const records = vault.readonlyRecords(), today = new Date();
+        const records = scoped?.source?.records ?? vault.readonlyRecords(), today = new Date();
         const data = fixedCostCalculationAssets({ records, assets: vault.assetSettings(), rules: vault.merchantRules(), categories: [], fixedCostMigrations: vault.fixedCostMigrations(), payroll: { ready: false, syncedAt: null, entries: [] } }, localDay(today));
         const work = prepareBankForecast(records, data);
         const available = payrollOwner === vault && (payrollSynced || payrollStale) ? payrollIncome : [];
@@ -826,21 +842,24 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             const breakdownWasOpen = reconciliation.querySelector('details.assets-reconcile-breakdown')?.open ?? false;
             reconciliation.replaceChildren();
             let match = null;
-            try {
-                match = reconcileBalance(data, account.id, records, available, data.payrollDepositAccount, payrollSynced, localDay(today));
+            // NISA valuations fluctuate independently of recorded cash movements.
+            if (account.id !== 'nisa') {
+                try {
+                    match = reconcileBalance(data, account.id, records, available, data.payrollDepositAccount, payrollSynced, localDay(today));
+                }
+                catch {
+                    reconciliation.append(make('p', 'assets-reconcile-unavailable', '過去の残高を照合できませんでした。設定と記録を確認してください。'));
+                }
             }
-            catch {
-                reconciliation.append(make('p', 'assets-reconcile-unavailable', '過去の残高を照合できませんでした。設定と記録を確認してください。'));
-            }
-            if (match) {
+            if (match && match.difference !== 0 && !match.accepted) {
                 const report = match;
                 const gap = report.difference;
                 const block = document.createElement('details');
-                block.className = `assets-reconcile-card${report.accepted ? ' is-accepted' : gap !== 0 ? ' has-difference' : ' is-matched'}${report.valuationMayChange ? ' is-investment' : ''}`;
+                block.className = 'assets-reconcile-card';
                 block.open = reconciliationWasOpen;
                 const summary = make('summary', 'assets-reconcile-summary');
                 const heading = make('span', 'assets-reconcile-title', '残高照合（再計算と実績）');
-                const text = make('strong', 'assets-reconcile-difference', gap === 0 ? '再計算と一致' : `${report.accepted ? '確認済み · ' : ''}${gap > 0 ? '+' : '−'}${yen(Math.abs(gap))}`);
+                const text = make('strong', 'assets-reconcile-difference', `${gap > 0 ? '+' : '−'}${yen(Math.abs(gap))}`);
                 summary.append(heading, text);
                 block.append(summary);
                 const body = make('div', 'assets-reconcile-body');
@@ -868,7 +887,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 };
                 addLine('前回の確認残高', yen(report.previous.balance), report.previousDay, 'is-total');
                 for (const movement of included)
-                    addLine(movement.name, signed(movement.delta), `${movement.date} · ${movement.source}${movement.date === report.latestDay ? ' · 確認日と同日' : ''}`);
+                    addLine(movement.name, signed(movement.delta), `${movement.date} · ${movement.source}`);
                 if (!included.length)
                     ledger.append(make('p', 'assets-reconcile-advice', '期間内に計算へ反映された入出金はありません。'));
                 addLine('再計算残高', yen(report.predicted), '', 'is-total');
@@ -885,61 +904,40 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                     body.append(make('p', 'assets-reconcile-advice', '単発入出金と定期予定・給与の対応が確認できないため、照合結果は参考値です。'));
                 if (report.nisaOverlap)
                     body.append(make('p', 'assets-reconcile-advice', 'NISA積立の対応が確認できないため、照合結果は参考値です。'));
-                if (gap === 0 && report.provisionalEntries)
-                    body.append(make('p', 'assets-reconcile-advice', `期限経過・未確認：${report.provisionalEntries}件（実行時の差額 ${yen(report.provisionalDelta)}）`));
-                if (gap !== 0 && !report.accepted) {
-                    body.append(make('p', 'assets-reconcile-advice', report.valuationMayChange
-                        ? 'NISAの評価額には相場変動が含まれるため、差額は未記録の入出金を意味しません。'
-                        : '未記録の入出金がないか確認してください。予測と実際のズレは、未反映の予定や設定変更でも発生します。'));
-                    const findings = [];
-                    if (report.provisionalEntries)
-                        findings.push(`予定のままの単発入出金：${report.provisionalEntries}件（実行時の差額 ${yen(report.provisionalDelta)}）`);
-                    if (report.unmappedCard)
-                        findings.push('引落口座が未設定のカード明細があります');
-                    if (report.payrollNotReady)
-                        findings.push('給与データを取得できていません');
-                    if (findings.length) {
-                        const hints = make('ul', 'assets-reconcile-findings');
-                        for (const item of findings)
-                            hints.append(make('li', '', item));
-                        body.append(hints);
-                    }
-                    if (!report.valuationMayChange && !report.provisionalEntries && !report.nisaOverlap && !report.oneTimeOverlap) {
-                        const action = mutationButton('入出金を確認・登録', () => {
-                            openOnce();
-                            if (!onceDialog.open)
-                                return;
-                            const kind = gap < 0 ? 'expense' : 'income';
-                            $('assets-once-form').querySelector(`input[name="assets-once-kind"][value="${kind}"]`).checked = true;
-                            if (kind === 'expense')
-                                $('assets-once-from').value = account.id;
-                            else
-                                $('assets-once-to').value = account.id;
-                            onceFormFields();
-                            onceBaseline = onceSemanticSnapshot();
-                        });
-                        action.classList.add('assets-reconcile-action');
-                        body.append(action);
-                    }
+                body.append(make('p', 'assets-reconcile-advice', '未記録の入出金がないか確認してください。予測と実際のズレは、未反映の予定や設定変更でも発生します。'));
+                const findings = [];
+                if (report.provisionalEntries)
+                    findings.push(`予定のままの単発入出金：${report.provisionalEntries}件（実行時の差額 ${yen(report.provisionalDelta)}）`);
+                if (report.unmappedCard)
+                    findings.push('引落口座が未設定のカード明細があります');
+                if (report.payrollNotReady)
+                    findings.push('給与データを取得できていません');
+                if (findings.length) {
+                    const hints = make('ul', 'assets-reconcile-findings');
+                    for (const item of findings)
+                        hints.append(make('li', '', item));
+                    body.append(hints);
                 }
-                if (gap !== 0) {
-                    const actions = make('div', 'assets-reconcile-actions');
-                    if (report.accepted)
-                        body.append(make('p', 'assets-reconcile-advice', `確認済み · 今後の予測は今回の確認残高 ${yen(report.actual)} を基準に計算します。`));
-                    const accept = mutationButton(report.accepted ? '確認を取り消す' : '今回の残高で問題なし', () => { void acceptReconciliation(report); });
-                    accept.classList.add('assets-reconcile-action');
-                    actions.append(accept);
-                    body.append(actions);
+                if (!report.provisionalEntries && !report.nisaOverlap && !report.oneTimeOverlap) {
+                    const action = mutationButton('入出金を確認・登録', () => {
+                        openOnce();
+                        if (!onceDialog.open)
+                            return;
+                        const kind = gap < 0 ? 'expense' : 'income';
+                        $('assets-once-form').querySelector(`input[name="assets-once-kind"][value="${kind}"]`).checked = true;
+                        if (kind === 'expense')
+                            $('assets-once-from').value = account.id;
+                        else
+                            $('assets-once-to').value = account.id;
+                        onceFormFields();
+                        onceBaseline = onceSemanticSnapshot();
+                    });
+                    action.classList.add('assets-reconcile-action');
+                    body.append(action);
                 }
-                if (report.sameDayEntries) {
-                    const sameDay = make('div', 'assets-reconcile-same-day');
-                    sameDay.append(make('p', 'assets-reconcile-advice', '今回の確認日と同日の入出金が計算に含まれています（確認時刻より後の取引かもしれません）。'));
-                    const list = make('ul', 'assets-reconcile-findings');
-                    for (const movement of included.filter(e => e.date === report.latestDay))
-                        list.append(make('li', '', `${movement.name}（${movement.source}）：${signed(movement.delta)}`));
-                    sameDay.append(list);
-                    body.append(sameDay);
-                }
+                const accept = mutationButton('今回の残高で問題なし', () => { void acceptReconciliation(report); });
+                accept.classList.add('assets-reconcile-action');
+                body.append(accept);
                 block.append(body);
                 reconciliation.append(block);
             }

@@ -553,7 +553,7 @@ export function validateAssets(raw:unknown):AssetsDocument {
   const doc=raw as AssetsDocument;
   if(!['finance-assets-v1','finance-assets-v2','finance-assets-v3'].includes(doc.format)||!Array.isArray(doc.snapshots)||!Array.isArray(doc.recurring)||
     !Array.isArray(doc.deletedSnapshots)||!Array.isArray(doc.deletedRecurring)||!Array.isArray(doc.conflicts)||
-    doc.snapshots.length>1000||doc.recurring.length>300||doc.deletedSnapshots.length>2500||doc.deletedRecurring.length>2500||doc.conflicts.length>300)
+    doc.recurring.length>300||doc.deletedRecurring.length>2500||doc.conflicts.length>300)
     throw new Error('資産設定の形式または件数が不正です。');
   const snapshots=doc.snapshots.map(validateSnapshot),recurring=doc.recurring.map(validateRecurring);
   const fixedCosts=validateFixedCosts(doc.fixedCosts,doc.format!=='finance-assets-v1');
@@ -580,7 +580,8 @@ export function validateAssets(raw:unknown):AssetsDocument {
   const deletedSnapshots=checkDeleted(doc.deletedSnapshots),deletedRecurring=checkDeleted(doc.deletedRecurring);
   const deletedOneTime=checkDeleted(doc.deletedOneTime??[]);
   const deletedFixedCosts=checkDeleted(doc.deletedFixedCosts??[]);
-  if(snapshots.some(s=>deletedSnapshots.includes(s.id))||recurring.some(s=>deletedRecurring.includes(s.id))||oneTime.some(s=>deletedOneTime.includes(s.id))||
+  const deletedSnapshotIds=new Set(deletedSnapshots);
+  if(snapshots.some(s=>deletedSnapshotIds.has(s.id))||recurring.some(s=>deletedRecurring.includes(s.id))||oneTime.some(s=>deletedOneTime.includes(s.id))||
     doc.fixedCosts?.some(s=>deletedFixedCosts.includes(s.id)))throw new Error('削除済み設定と有効な設定が重複しています。');
   if(doc.conflicts.some(c=>!c||typeof c.itemId!=='string'||!idPattern.test(c.itemId)||typeof c.field!=='string'||c.field.length>50||typeof c.at!=='string'||!Number.isFinite(Date.parse(c.at))))
     throw new Error('資産設定の競合履歴が不正です。');
@@ -648,12 +649,13 @@ export function detectAssetsEditCollisions(base:AssetsDocument,local:AssetsDocum
   };
   const collection=<T extends {id:string}>(b:T[],l:T[],r:T[],bDeleted:string[],lDeleted:string[],rDeleted:string[],fields:(keyof T)[],contract=false)=>{
     const bm=new Map(b.map(x=>[x.id,x])),lm=new Map(l.map(x=>[x.id,x])),rm=new Map(r.map(x=>[x.id,x]));
+    const leftDeleted=new Set(lDeleted),rightDeleted=new Set(rDeleted);
     for(const id of new Set([...bm.keys(),...lm.keys(),...rm.keys(),...bDeleted,...lDeleted,...rDeleted])){
       if(contract&&relocated.has(id))continue; // Atomic relocation conflicts fail closed in mergeAssets.
       const bv=bm.get(id),lv=lm.get(id),rv=rm.get(id);
-      if(lDeleted.includes(id)&&rv&&!same(rv,bv))mark(id,'delete');
-      if(rDeleted.includes(id)&&lv&&!same(lv,bv))mark(id,'delete');
-      if(!lv||!rv||lDeleted.includes(id)||rDeleted.includes(id))continue;
+      if(leftDeleted.has(id)&&rv&&!same(rv,bv))mark(id,'delete');
+      if(rightDeleted.has(id)&&lv&&!same(lv,bv))mark(id,'delete');
+      if(!lv||!rv||leftDeleted.has(id)||rightDeleted.has(id))continue;
       for(const field of fields)sameEdit(id,String(field),bv?.[field],lv[field],rv[field]);
     }
   };
@@ -690,18 +692,19 @@ export function mergeAssets(base:AssetsDocument,local:AssetsDocument,remote:Asse
   for(const c of local.conflicts)if(!conflicts.some(x=>same(x,c)))conflicts.push(clone(c));
   const mergeGroup=<T extends {id:string}>(b:T[],l:T[],r:T[],bDeleted:string[],lDeleted:string[],rDeleted:string[],fields:(keyof T)[])=>{
     const bm=new Map(b.map(x=>[x.id,x])),lm=new Map(l.map(x=>[x.id,x])),rm=new Map(r.map(x=>[x.id,x]));
+    const leftDeleted=new Set(lDeleted),rightDeleted=new Set(rDeleted);
     const deleted=new Set([...bDeleted,...lDeleted,...rDeleted]);const entries:T[]=[];
     for(const id of new Set([...bm.keys(),...lm.keys(),...rm.keys(),...deleted])){
       const bv=bm.get(id),lv=lm.get(id),rv=rm.get(id);
-      if(lDeleted.includes(id)&&(!rv||same(bv,rv))){deleted.add(id);continue;}
-      if(rDeleted.includes(id)&&(!lv||same(bv,lv))){deleted.add(id);continue;}
-      if(lDeleted.includes(id)&&rv&&!same(rv,bv)){
+      if(leftDeleted.has(id)&&(!rv||same(bv,rv))){deleted.add(id);continue;}
+      if(rightDeleted.has(id)&&(!lv||same(bv,lv))){deleted.add(id);continue;}
+      if(leftDeleted.has(id)&&rv&&!same(rv,bv)){
         if(preferLocalDeletes){
           conflicts.push({itemId:id,field:'delete',discarded:clone(rv),chosen:'削除',at:now});deleted.add(id);continue;
         }
         conflicts.push({itemId:id,field:'delete',discarded:'削除',chosen:clone(rv),at:now});entries.push(clone(rv));deleted.delete(id);continue;
       }
-      if(rDeleted.includes(id)&&lv&&!same(lv,bv)){
+      if(rightDeleted.has(id)&&lv&&!same(lv,bv)){
         conflicts.push({itemId:id,field:'delete',discarded:'削除',chosen:clone(lv),at:now});entries.push(clone(lv));deleted.delete(id);continue;
       }
       if(!lv&&!rv)continue;

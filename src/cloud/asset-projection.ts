@@ -67,8 +67,8 @@ export function matchingNisaRows(doc:Pick<AssetsDocument,'nisaCardRule'|'nisaCar
 }
 /**
  * Project from the latest snapshot on/before the target date.
- * All events on a snapshot's calendar day are excluded, because a manually
- * confirmed balance may already include them. Future entries are included up
+ * Treat the confirmed balance as the closing balance for that calendar day.
+ * Events through that day are not applied a second time. Future entries are included up
  * to and including the selected target date. Card rows are never bank debits.
  */
 export function forecastAssets(
@@ -143,8 +143,7 @@ export function forecastAssets(
     if(!Number.isSafeInteger(scheduledDelta)||!Number.isSafeInteger(balance-scheduledDelta))throw Error('NISA積立の参考額が大きすぎます。');
     if(!Number.isSafeInteger(balance+overdue.delta)||!Number.isSafeInteger(balance+overdue.debit))throw Error('未確認予定を含む予測額が大きすぎます。');
     result[account.id]={accountId:account.id,baseline,balance,recurringDelta,oneTimeDelta,cardNisaDelta,payrollDelta,forecastEvents,
-      ...(overdue.count?{overdue}:{}),...(ambiguousRecurring||salaryOverlap?{oneTimeOverlap:true as const}:{}),...(candidates.length?{nisaOverlap:{count:candidates.length,scheduledDelta}}:{}),warning:[account.id==='nisa'?'評価額の変動は含まず、積立額のみを加算した参考値です。':null,
-        ambiguousRecurring?'単発入出金と定期予定の対応が不明です。重複候補を含む参考値です。':null,
+      ...(overdue.count?{overdue}:{}),...(ambiguousRecurring||salaryOverlap?{oneTimeOverlap:true as const}:{}),...(candidates.length?{nisaOverlap:{count:candidates.length,scheduledDelta}}:{}),warning:[ambiguousRecurring?'単発入出金と定期予定の対応が不明です。重複候補を含む参考値です。':null,
         salaryOverlap?'単発給与とPayrollの対応が不明です。重複候補を含む参考値です。':null,
         overdue.count?'期限経過・未確認の単発入出金は基準参考値に含めていません。':null,
         candidates.length?'NISAのカード積立と銀行積立の対応が不明です。両方を含む参考値であり、積立設定を確認してください。':null].filter(Boolean).join(' ')||null};

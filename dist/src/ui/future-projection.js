@@ -238,7 +238,7 @@ function drawChart(container, points, born, compare, filter, selectedMonth, onFi
     container.append(legend);
     return stopResize;
 }
-export function initFutureProjection(getSource) {
+export function initFutureProjection(getSource, scopedSource) {
     const find = (id) => {
         const n = document.getElementById(id);
         if (!n)
@@ -309,7 +309,7 @@ export function initFutureProjection(getSource) {
     });
     const moneyField = (input) => input.value.trim() && Number.isSafeInteger(Number(input.value)) && Number(input.value) >= 0 ? Number(input.value) : null;
     const updateAgeTarget = () => {
-        const calculated = targetMonthForAge(getSource()?.assets.birthMonth ?? '', Number(age.value));
+        const calculated = targetMonthForAge((scopedSource ? scopedSource().source : getSource())?.assets.birthMonth ?? '', Number(age.value));
         if (calculated)
             target.value = calculated;
         render();
@@ -335,12 +335,26 @@ export function initFutureProjection(getSource) {
             clearTimeout(renderTimer);
             renderTimer = null;
         }
-        const source = getSource();
+        const scoped = scopedSource?.(), source = scoped ? scoped.source : getSource();
         const previousList = results.querySelector('.future-annual-list');
         if (previousList)
             yearListOpen = previousList.open;
         results.replaceChildren();
         find('future-scenario-hint').textContent = '';
+        if (!source && scoped?.status) {
+            find('future-age-value').textContent = '—';
+            find('future-target-label').textContent = '';
+            hint.textContent = scoped.status;
+            if (scoped.retry && scoped.status !== '年度明細を取得中…') {
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'secondary-action';
+                retry.textContent = '再試行';
+                retry.addEventListener('click', scoped.retry);
+                hint.append(' ', retry);
+            }
+            return;
+        }
         if (!source) {
             find('future-age-value').textContent = '—';
             find('future-target-label').textContent = '';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {emptyAssets} from '../dist/src/cloud/assets.js';
 import {emptyRules,validateRules,mergeRules,displayMerchant,matchingRule} from '../dist/src/cloud/merchant-rules.js';
 import {encryptRules,decryptRules,freshSalt,deriveCloudKey} from '../dist/src/cloud/cloud-crypto.js';
-import {fixedCostRuleViews,fixedCostCalculationAssets,prepareCardFixedRule,editRuleFixedDraft,latestFixedEvidence,legacyRuleFixedCost} from '../dist/src/fixed-costs/rule-fixed-costs.js';
+import {fixedCostRuleViews,fixedCostCalculationAssets,prepareFixedCostCalculation,prepareCardFixedRule,editRuleFixedDraft,latestFixedEvidence,legacyRuleFixedCost} from '../dist/src/fixed-costs/rule-fixed-costs.js';
 import {detectCardSubscriptions,pendingCardSubscriptions} from '../dist/src/subscriptions/detect.js';
 import {cardFixedForecast,estimatedCardFixedBills,estimatedMizuhoFunding} from '../dist/src/cloud/card-fixed-estimates.js';
 import {reconcileBalance} from '../dist/src/cloud/balance-reconciliation.js';
@@ -192,7 +192,15 @@ test('M03: pending ended charge reaches bank forecast and Mizuho funding only un
  const projected=forecastBankBalances(view,'2026-12-31',s.records,[],null,today);
  assert.equal(projected.fixedCostCardEstimatesByAccount['mizuho-bank'],1500);
  assert.equal(projected.estimatedTransferByAccount['rakuten-bank'],-5000);
- assert.equal(forecastAccounts(s,today).debits.find(d=>d.estimated).amount,1500);
+ s.payroll={ready:true,syncedAt:Date.parse(today+'T00:00:00Z'),entries:[]};
+ const planned=forecastAccounts(s,today).debits.find(d=>d.estimated);assert.equal(planned.amount,1500);assert.deepEqual(planned.balanceIssues,[]);
+ assert.equal(projected.accounts['mizuho-bank'].warning,null);assert.equal(projected.accounts['rakuten-bank'].warning,null);
+ const late=forecastAccounts({...s,payroll:{...s.payroll,syncedAt:Date.parse('2026-12-26T00:00:00Z')}},'2026-12-26').debits.find(d=>d.estimated);
+ assert.ok(late.balanceIssues.some(issue=>issue.reason==='unrecorded-funding'&&issue.date==='2026-12-25'));
+ const afterFunding={...s,assets:{...assets,snapshots:assets.snapshots.map(x=>({...x,observedAt:'2026-12-25T00:00:00Z'}))},payroll:{...s.payroll,syncedAt:Date.parse('2026-12-26T00:00:00Z')}};
+ assert.deepEqual(forecastAccounts(afterFunding,'2026-12-26').debits.find(d=>d.estimated).balanceIssues,[]);
+ assert.match(bankTimeline('2026-12',s,'2026-12-26').warning,/送金予定日が経過/);
+ assert.doesNotMatch(bankTimeline('2026-12',afterFunding,'2026-12-26').warning??'',/送金予定日が経過/);
  assert.ok(bankTimeline('2026-12',s,today).days.some(d=>d.date===funding[0].date&&d.items.some(x=>x.kind==='transfer'&&x.amount===-5000)));
  assert.equal(estimatedMizuhoFunding({...view,oneTime:[{id:'manual-funding',date:funding[0].date,kind:'transfer',status:'done',amount:5000,fromAccountId:'rakuten-bank',toAccountId:'mizuho-bank',cardFunding:true}]},s.records,today,'2026-12-31').length,0);
  assert.equal(estimatedCardFixedBills({...view,cardNoUseMonths:['2026-12']},s.records,'2026-12-01','2026-12-31').length,0);
@@ -465,11 +473,51 @@ test('unknown fixed-cost timing marks only affected balances, without inventing 
   const r=rule({fixedCost:{...rule().fixedCost,aggregation}}),s=source(records,[r],assets);s.payroll={ready:true,syncedAt:Date.parse(day+'T00:00:00Z'),entries:[]};
   const calc=fixedCostCalculationAssets(s,day);const result=cardFixedForecast(calc,records,day,end);
   assert.deepEqual(result.bills,[]);assert.deepEqual([...result.unknownTimingCards],['smbc-nl']);
-  const h=forecastAccounts(s,day,30);assert.deepEqual(h.accounts.map(a=>a.reason),['estimated-card-debit',null,null]);assert.equal(h.accounts[0].projected,1000);
+  const h=forecastAccounts(s,day,30);assert.deepEqual(h.accounts.map(a=>a.reason),['unknown-fixed-date',null,null]);assert.equal(h.accounts[0].projected,1000);
   assert.match(bankTimeline('2026-12',s,day).warning,/引落日が不明/);
   const b=forecastBankBalances(calc,end,records,[],assets.payrollDepositAccount,day);assert.match(b.accounts['rakuten-bank'].warning,/引落日が不明/);assert.ok(!b.accounts['cash-savings'].warning?.includes('引落日が不明'));
   const known={...assets,cardPreferences:{'smbc-nl':{paymentHistory:[{effectiveMonth:'2026-08',timing:{monthOffset:0,day:27}}]}}};
   const resolved=source(records,[r],known);resolved.payroll=s.payroll;assert.equal(forecastAccounts(resolved,day,30).accounts[0].projected,-500);
   const actual=record('2026-12',1500);assert.equal(cardFixedForecast(calc,[...records,actual],day,end).unknownTimingCards.size,0);
  }
+});
+
+test('unknown fixed-cost amount is shared across forecasts but scoped to the account route',()=>{
+ const day='2026-12-01',assets=emptyAssets();assets.cardDebitAccounts={'smbc-nl':'mizuho-bank'};assets.payrollDepositAccount='mizuho-bank';
+ assets.snapshots=['rakuten-bank','mizuho-bank'].map(accountId=>({id:'snap-'+accountId,accountId,balance:10000,observedAt:'2026-12-01T00:00:00Z'}));
+ const s=source([],[rule()],assets);s.payroll={ready:true,syncedAt:Date.parse(day+'T00:00:00Z'),entries:[]};
+ assert.equal(forecastAccounts(s,day,30).accounts[0].reason,null);assert.equal(bankTimeline('2026-12',s,day).warning,null);
+ assets.cardDebitAccounts['smbc-nl']='rakuten-bank';
+ assert.equal(forecastAccounts(s,day,30).accounts[0].reason,'unknown-fixed-amount');assert.match(bankTimeline('2026-12',s,day).warning,/カード固定費/);
+});
+
+// Out-of-window rows must not hide a duplicate ID affecting recent evidence.
+test('fixed cost skips irrelevant payment periods while keeping global conflict checks',()=>{
+ const recent=record('2026-11',2500),older=record('2022-01',900);
+ assert.equal(fixedCostRuleViews(source([recent,older],[rule()]),today)[0].charge.amount,2500);
+ const conflict={...older,id:recent.id};
+ assert.equal(fixedCostRuleViews(source([recent,conflict],[rule()]),today)[0].charge,null);
+});
+
+// The production vault's read-only record arrays are deeply frozen. A settings
+// edit, new date or new immutable record snapshot must invalidate the projection.
+test('fixed cost projection reuses an immutable snapshot but never stale settings or mutable drafts',()=>{
+  const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
+  const records=freeze([record('2026-09',1500),record('2026-10',2000),record('2026-11',2500)]);
+  const s=source(records,[rule()]);
+  const a=prepareFixedCostCalculation(s,today),b=prepareFixedCostCalculation({...s,rules:structuredClone(s.rules),assets:structuredClone(s.assets)},today);
+  assert.strictEqual(a.views,b.views);
+  assert.strictEqual(a.assets.fixedCosts,b.assets.fixedCosts);
+  assert.ok(Object.isFrozen(a.views[0].rule));
+  assert.equal(a.assets.fixedCosts[0].amount,2500);
+  assert.deepEqual(a,prepareFixedCostCalculation({...s,records:structuredClone(records)},today));
+  const unrelated=prepareFixedCostCalculation({...s,assets:{...s.assets,balanceWarningLimits:{'rakuten-bank':123}}},today);
+  assert.strictEqual(unrelated.views,a.views);assert.equal(unrelated.assets.balanceWarningLimits['rakuten-bank'],123);
+  const revised=prepareFixedCostCalculation({...s,rules:[rule({pattern:'OTHER'})]},today);
+  assert.notStrictEqual(revised.views,a.views);assert.equal(revised.views[0].charge,null);
+  const earlier=prepareFixedCostCalculation(s,'2026-10-26');assert.equal(earlier.views[0].charge.amount,2000);
+  const corrected=structuredClone(records);corrected[2].statement.rows[0].amount=3000;corrected[2].statement.statedTotal=3000;
+  assert.equal(prepareFixedCostCalculation({...s,records:freeze(corrected)},today).views[0].charge.amount,3000);
+  const draft=structuredClone(s);prepareFixedCostCalculation(draft,today);draft.records[2].statement.rows[0].amount=3500;draft.records[2].statement.statedTotal=3500;
+  assert.equal(prepareFixedCostCalculation(draft,today).views[0].charge.amount,3500);
 });

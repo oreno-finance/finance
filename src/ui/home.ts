@@ -1,4 +1,4 @@
-import {requestConfirmation,confirmationPending,cancelConfirmation} from './modal.js';
+import {requestConfirmation,confirmationPending,cancelConfirmation,bindModalDismiss,modalHeader} from './modal.js';
 import {monthlyReport,changePeriod,PAYROLL_STALE_NOTICE} from '../summary/monthly-summary.js';
 import {DATA_STATUS,financialStatusClass,formatYen as sharedYen,formatSignedYen,formatShortDate,formatDateTime,formatMonth,formatDate} from './formatters.js';
 import {showActivity,finishActivity} from './activity-feedback.js';
@@ -16,6 +16,7 @@ import type { HomeDestination } from '../home/action-items.js';
 export interface HomeUi {render():void; renderFundingHistory():void; reset():void;isBusy():boolean}
 export interface HomeDeps {
   source():MonthlySource|null;
+  scopedSource?():{source:MonthlySource|null;status?:string;retry?:()=>void};
   navigate(destination:HomeDestination,recordId?:string,period?:string):void;
   openCardSettings?():void;
   openPayrollSettings?():void;
@@ -59,7 +60,15 @@ export function initHome(deps:HomeDeps):HomeUi {
   let showAllActions=false,showAllMovements=false;
   let fundingBusy=false;
   const confirmationOwner={};let epoch=0;
+  const currentSource=()=>deps.scopedSource?deps.scopedSource().source:deps.source();
   const go=(destination:HomeDestination,recordId?:string,period?:string)=>deps.navigate(destination,recordId,period);
+  let debitInfoDialog:HTMLDialogElement|null=null;
+  function closeDebitInfo():void {
+    const dialog=debitInfoDialog;if(!dialog)return;
+    debitInfoDialog=null;
+    if(dialog.open)dialog.close();
+    dialog.remove();
+  }
   function fundingPanel(status:MizuhoFundingStatus):HTMLElement {
     const section=element('div','home-funding'+(status.overdue&&status.billConfirmed?' home-funding-overdue':''));
     const head=element('div','home-funding-heading');
@@ -83,7 +92,7 @@ export function initHome(deps:HomeDeps):HomeUi {
         if(!status.completed&&(!status.billConfirmed||!status.billSnapshot))return;
         const started=epoch,baseline=JSON.stringify(status);
         const current=()=>{
-          const source=deps.source();if(!source)return null;
+          const source=currentSource();if(!source)return null;
           const today=todayLocal();
           try{return mizuhoFundingStatusForMonth(source,monthlyReport(status.month,source),today);}catch{return null;}
         };
@@ -93,7 +102,7 @@ export function initHome(deps:HomeDeps):HomeUi {
           message:status.completed?`${formatMonth(status.month)}分の送金済み記録を取り消します。よろしいですか？`:
             `${formatMonth(status.month)}分の確定請求額：${yen(snapshot!.billAmount)}\n支払日：${formatDate(snapshot!.paymentDate)}\n送金目安：${yen(snapshot!.transferAmount)}\n\n実際の送金は行いません。送金済みとして記録します。よろしいですか？`,
           acceptLabel:status.completed?'取り消す':'はい',destructive:status.completed}))return;
-        if(started!==epoch||fundingBusy||!deps.source())return;
+        if(started!==epoch||fundingBusy||!currentSource())return;
         if(JSON.stringify(current())!==baseline){showActivity('請求内容または送金記録が変更されました。再確認してください。','warn');render();renderFundingHistory();return;}
         const progress='みずほ送金の確認を保存中…';
         fundingBusy=true;showActivity(progress,'working');render();renderFundingHistory();
@@ -110,7 +119,7 @@ export function initHome(deps:HomeDeps):HomeUi {
       button.disabled=fundingBusy||(!status.completed&&!status.billConfirmed);controls.append(button);
     }
     if(status.periodOpen&&!status.billConfirmed&&!status.completed){
-      const source=deps.source();
+      const source=currentSource();
       const bills=source?.records.filter(record=>record.statement.cardId==='rakuten-mizuho'&&record.statement.paymentDate?.slice(0,7)===status.month)??[];
       controls.append(link(bills.length===1?'明細を確認':bills.length?'明細管理':'明細を取り込む',()=>go(bills.length?'manage':'import',bills.length===1?bills[0]!.id:undefined),'secondary-action home-funding-review'));
       copy.append(element('p','home-muted home-funding-facts','請求明細の確定後に送金済みを記録できます。'));
@@ -129,7 +138,7 @@ export function initHome(deps:HomeDeps):HomeUi {
     const panel=document.getElementById('assets-funding-history-panel');
     if(!history||!panel)return;
     history.replaceChildren();panel.classList.add('hidden');
-    const source=deps.source();if(!source){(panel as HTMLDetailsElement).open=false;return;}
+    const source=currentSource();if(!source){(panel as HTMLDetailsElement).open=false;return;}
     const today=todayLocal(),month=today.slice(0,7),prior=changePeriod(month,-1);
     for(const period of [month,prior]){
       if(!source.assets.mizuhoFundingChecks?.[period]?.done)continue;
@@ -189,25 +198,19 @@ export function initHome(deps:HomeDeps):HomeUi {
     const movementRows:Array<{date:string;node:HTMLElement}>=[];
     const next=forecast.debits;
 
-    const reasonDetails:Record<DebitBalanceIssue['reason'],[string,string?,HomeDestination?]>={
-      'no-snapshot':['確認残高が登録されていません。','残高を登録','assets'],
-      'stale-snapshot':['最終確認残高が90日より古いため、現在の残高を計算できません。','残高を更新','assets'],
-      'missing-card-account':['引落口座が設定されていません。','カード設定','settings'],
-      'overdue-movement':['期限を過ぎた未確認の入出金があります。','入出金を確認','assets'],
-      'possible-duplicate':['重複している可能性がある入出金があります。','入出金を確認','assets'],
-      'invalid-statement':['計算に含められない明細があります。','明細を確認','manage'],
-      'unverified-debit':['請求額が暫定または未確認です。','明細を確認','manage'],
-      'estimated-card-debit':['固定費から算出した請求見込みを含みます。確定明細の取得後に更新されます。'],
-      'unknown-fixed-amount':['金額を取得できていない固定費があります。','固定費を確認','subscriptions'],
-      'unknown-fixed-date':['引落日が不明な固定費があります。','カード設定','settings'],
-      'estimated-transfer':['送金見込みを含みます。'],
-      'estimated-salary':['給与の見込みを含みます。'],
-      'payroll-unavailable':['給与が未取得、前回取得分、または振込先未設定です。','給与連携を確認','settings'],
-      'same-day-snapshot':['残高確認と引落が同じ日です。確認時刻前後の取引を判定できません。','残高を確認','assets'],
-      'same-day-events':['残高確認日と同日の入出金があり、確認時刻前後を区別できません。','残高を確認','assets'],
+    const reasonDetails:Record<DebitBalanceIssue['reason'],[string,string,string,HomeDestination,string]>={
+      'no-snapshot':['残高未登録','確認残高を登録してください。','残高を登録','assets','balance'],
+      'stale-snapshot':['残高の更新が必要','最終確認から90日を超えています。','残高を更新','assets','balance'],
+      'missing-card-account':['引落口座未設定','引落口座を設定してください。','カード設定','settings','cards'],
+      'overdue-movement':['未実行の入出金','予定日を過ぎた単発入出金があります。','入出金を確認','assets','movements'],
+      'unrecorded-funding':['送金の記録がありません','予定日を過ぎた送金見込みは残高に反映していません。','入出金を確認','assets','movements'],
+      'possible-duplicate':['入出金の重複候補','カード明細・給与・登録済み入出金の重複を確認してください。','入出金を確認','assets','movements'],
+      'invalid-statement':['明細の不備','計算に含められない明細があります。','明細を確認','manage','statements'],
+      'unknown-fixed-amount':['固定費の金額が不明','見込み額を算出できない固定費があります。','固定費を確認','subscriptions','fixed'],
+      'unknown-fixed-date':['固定費の引落日が不明','カードの引落日を設定してください。','カード設定','settings','cards'],
+      'payroll-unavailable':['給与データの不足','給与連携の状態を確認してください。','給与連携を確認','settings','payroll'],
     };
     for(const debit of next){
-      const wrap=element('div','home-debit-wrap');
       const item=element('div','home-list-row home-debit');
       const left=debit.estimated?element('span','home-debit-main'):link('',()=>go('manage',debit.id),'home-debit-main home-debit-link');
       left.append(element('strong','',debit.estimated?debit.name:(model.cardNames[debit.cardId]??debit.name)),element('small','home-muted',`${shortDay(debit.date)} · ${debit.estimated?'見込み':confirmationLabel(debit.confirmation)}`));
@@ -215,27 +218,54 @@ export function initHome(deps:HomeDeps):HomeUi {
       const balance=element('span','home-debit-balance');
       balance.append(element('small','home-muted',!debit.accountId?'引落口座未設定':debit.afterBalance===null?`引落後残高：${DATA_STATUS.unavailable}`:`引落後 ${debit.balanceReliable?'':'約'}${yen(debit.afterBalance)}`));
       right.append(element('b','',formatSignedYen(-debit.amount)),balance);
-      item.append(left,right);wrap.append(item);
+      item.append(left,right);
       if(debit.balanceIssues.length){
-        const panel=element('div','home-debit-info-panel');panel.hidden=true;
-        const toggle=link('ⓘ',()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));},'home-debit-info');
-        toggle.setAttribute('aria-label','引落後残高の理由');toggle.setAttribute('aria-expanded','false');balance.append(toggle);
-        panel.append(element('strong','',debit.afterBalance===null?'残高を算出できない理由':'残高が参考値である理由'));
-        for(const issue of debit.balanceIssues){
-          const [message,label,destination]=reasonDetails[issue.reason],line=element('div','home-debit-info-line');
-          line.append(element('span','',`${issue.title?`${issue.title}${issue.date?`（${shortDay(issue.date)}）`:''}：`:''}${issue.detail??message}`));
-          if(label&&destination)line.append(link(label,()=>{
-            if(issue.reason==='payroll-unavailable'&&deps.openPayrollSettings)deps.openPayrollSettings();
-            else if(destination==='settings'&&deps.openCardSettings)deps.openCardSettings();
-            else if(destination==='assets'&&(issue.reason==='overdue-movement'||issue.reason==='possible-duplicate')&&deps.openOneTimeMovements)deps.openOneTimeMovements();
-            else if(destination==='assets'&&debit.accountId&&deps.openBalanceAccount)deps.openBalanceAccount(debit.accountId);
-            else go(destination,destination==='manage'?issue.recordId:undefined);
-          },'text-button home-debit-info-link'));
-          panel.append(line);
-        }
-        wrap.append(panel);
+        const toggle=link('ⓘ',()=>{
+          if(debitInfoDialog||confirmationPending()||!currentSource())return;
+          const dialog=document.createElement('dialog');dialog.className='finance-modal home-debit-info-dialog';
+          const title=element('h2','','引落後残高の確認事項');
+          title.id='home-debit-info-title';dialog.setAttribute('aria-labelledby',title.id);
+          dialog.append(modalHeader(title,closeDebitInfo));
+          const panel=element('div','home-debit-info-panel');
+          // Group related issues by their navigation target. Each group gets
+          // one action, below its content, on all viewport widths.
+          const groups=new Map<string,DebitBalanceIssue[]>();
+          for(const issue of debit.balanceIssues){
+            const key=reasonDetails[issue.reason][4];
+            const group=groups.get(key)??[];group.push(issue);groups.set(key,group);
+          }
+          for(const [key,issues] of groups){
+            const line=element('section','home-debit-info-line');
+            const byReason=new Map<DebitBalanceIssue['reason'],DebitBalanceIssue[]>();
+            for(const issue of issues){const group=byReason.get(issue.reason)??[];group.push(issue);byReason.set(issue.reason,group);}
+            for(const [reason,items] of byReason){
+              const [heading,message]=reasonDetails[reason],copy=element('div','home-debit-info-copy');
+              copy.append(element('h3','',heading));
+              const details=[...new Set(items.map(issue=>issue.detail).filter((detail):detail is string=>!!detail))];
+              const targets=[...new Set(items.filter(issue=>issue.title).map(issue=>`${issue.title}${issue.date?`（${shortDay(issue.date)}）`:''}`))];
+              if(targets.length){const list=element('ul','home-debit-info-targets');for(const target of targets)list.append(element('li','',target));copy.append(list);}
+              for(const detail of details.length?details:[message])copy.append(element('p','',detail));
+              line.append(copy);
+            }
+            const [, ,label,destination]=reasonDetails[issues[0]!.reason];
+            const actions=element('div','home-debit-info-actions');
+            actions.append(link(label,()=>{
+              closeDebitInfo();
+              if(key==='payroll'&&deps.openPayrollSettings)deps.openPayrollSettings();
+              else if(key==='cards'&&deps.openCardSettings)deps.openCardSettings();
+              else if(key==='movements'&&deps.openOneTimeMovements)deps.openOneTimeMovements();
+              else if(key==='balance'&&debit.accountId&&deps.openBalanceAccount)deps.openBalanceAccount(debit.accountId);
+              else go(destination,destination==='manage'&&issues.length===1?issues[0]!.recordId:undefined);
+            },'secondary-action home-debit-info-action'));
+            line.append(actions);panel.append(line);
+          }
+          dialog.append(panel);bindModalDismiss(dialog,closeDebitInfo);
+          debitInfoDialog=dialog;document.body.append(dialog);
+          try{dialog.showModal();}catch{closeDebitInfo();}
+        },'home-debit-info');
+        toggle.setAttribute('aria-label','引落後残高の理由');toggle.setAttribute('aria-haspopup','dialog');balance.append(toggle);
       }
-      movementRows.push({date:debit.date,node:wrap});
+      movementRows.push({date:debit.date,node:item});
     }
     // Keep the original per-account events for calculations; collapse only the display.
     const seenTransfers=new Set<string>();
@@ -271,9 +301,11 @@ export function initHome(deps:HomeDeps):HomeUi {
     const endCard=link('',()=>go('assets'),'home-account home-month-end');
     const endTitle=element('div','home-account-title');
     endTitle.append(element('strong','','月末の銀行残高見込み'),element('span',`home-account-balance ${end.total===null?'data-status-muted':''}`,end.total===null?DATA_STATUS.unavailable:yen(end.total)));
-    endCard.append(endTitle,element('small','home-muted',`楽天銀行 ${yen(end.rakuten)} · みずほ銀行 ${yen(end.mizuho)}`),
-      element('small','home-muted',`${formatDate(end.date)}時点 · ${end.total===null?'両口座の最新残高を確認してください':end.reference?'予定・未確認等を含む参考値':'登録済み入出金からの見込み'} · 貯金・NISAは対象外`));
-    if(end.sameDayEvents)endCard.append(element('small','home-muted','残高確認日と同日の入出金は残高に含まれる前提です。入出金後に残高を再確認してください。'));
+    endCard.append(endTitle,element('small','home-muted',`楽天銀行 ${end.rakuten===null?DATA_STATUS.unavailable:yen(end.rakuten)} · みずほ銀行 ${end.mizuho===null?DATA_STATUS.unavailable:yen(end.mizuho)}`));
+    if(end.total===null){
+      const missing=[end.rakuten===null?'楽天銀行':null,end.mizuho===null?'みずほ銀行':null].filter(Boolean);
+      if(missing.length)endCard.append(element('small','home-muted',`${missing.join('・')}の残高を確認してください。`));
+    }
     accountSection.body.append(endCard);root!.append(accountSection.section);
     root!.append(pointBenefitsSection('今月の推定ポイント',measureFinanceSync('ui.home.points',
       ()=>pointBenefitsFromMonthlyReport(report,source)),pointCoverage([report])));
@@ -281,11 +313,13 @@ export function initHome(deps:HomeDeps):HomeUi {
   }
   function render():void {
     return measureFinanceSync('ui.home.render',()=>{
+    closeDebitInfo();
     root!.replaceChildren();
     const title=document.getElementById('home-period-label');
     const today=todayLocal();
     if(title)title.textContent=`${Number(today.slice(5,7))}月の状況`;
-    const source=deps.source();
+    const scoped=deps.scopedSource?.(),source=scoped?scoped.source:deps.source();
+    if(scoped?.status&&!source){const loading=element('section','panel home-locked');loading.append(element('p','home-muted',scoped.status));if(scoped.retry&&scoped.status!=='年度明細を取得中…')loading.append(link('再試行',scoped.retry));root!.append(loading);return;}
     if(!source){
       const locked=element('section','panel home-locked');
       locked.append(element('h2','','OneDrive保管庫を開く'),element('p','home-muted','接続・ロック解除後にホームを表示します。'),

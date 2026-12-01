@@ -8,6 +8,7 @@ import {fixedCostEvidence,type SubscriptionCandidate} from '../subscriptions/det
 import {fixedCostState,pausedOnDay,withCardForecastPrice,type FixedCostEntry,type CostFrequency} from './contracts.js';
 import type {MonthlySource} from '../summary/monthly-summary.js';
 import {fixedCostsForCalculation,type ContractOrigin} from './payment-history.js';
+import {measureFinanceSync} from '../cloud/performance-diagnostics.js';
 import type {AssetsDocument} from '../cloud/assets.js';
 export type Charge={usedOn:string;paymentDate:string;period:string;amount:number;previousRoute?:true;cardId?:string;merchant?:string};
 export function latestFixedEvidence(rows:readonly Charge[],frequency:CostFrequency):Charge|null {
@@ -137,7 +138,7 @@ export function fixedCostRuleViews(source:MonthlySource,today:string,evidence=fi
   });
 }
 /** No write, no synthetic actual expense. Only future estimates use the projected price. */
-export function prepareFixedCostCalculation(source:MonthlySource,today:string){
+function calculateFixedCosts(source:MonthlySource,today:string){
   const migrated=migratedCardCostIds(source), evidence=fixedCostEvidence(source,today),views=fixedCostRuleViews(source,today,evidence);
   const fixedCosts=(source.assets.fixedCosts??[]).flatMap(item=>{
     if(migratableCardCost(item)&&(migrated.has(item.id)||source.rules.some(rule=>ruleOverlapsContract(rule,item))))return [];
@@ -178,7 +179,38 @@ export function prepareFixedCostCalculation(source:MonthlySource,today:string){
       if(oldCharge&&!candidates.some(({key,row})=>source.rules.some(other=>other.id!==rule.id&&ruleOwnsKeyOnDay(other,key,row.usedOn))))append(previous.key,previous.mode??'exact',lower,end,previous.frequency,previous.pauses,oldCharge);
     }
   }
-  return {assets:withUsageForecast({...source.assets,snapshots:source.assets.snapshots??[],fixedCosts} as AssetsDocument,usageForecasts),views};
+  return {fixedCosts,usageForecasts,views};
+}
+// The vault owns deeply immutable record snapshots. Mutable editor/test sources
+// are always recomputed. Weak keys release projections when their snapshot dies.
+const calculationCache=new WeakMap<MonthlySource['records'],{signature:string;result:ReturnType<typeof calculateFixedCosts>}>();
+export function prepareFixedCostCalculation(source:MonthlySource,today:string){
+  const immutable=Object.isFrozen(source.records);
+  // Only calculation inputs, not unrelated asset settings or Payroll credentials.
+  const inputs={rules:source.rules,migrations:source.fixedCostMigrations,recurring:source.assets.recurring,fixedCosts:source.assets.fixedCosts,
+    nisaCardRule:source.assets.nisaCardRule,nisaCardRuleHistory:source.assets.nisaCardRuleHistory,cardNoUseMonths:source.assets.cardNoUseMonths};
+  const signature=immutable?JSON.stringify([today,inputs]):'';
+  const cached=immutable?calculationCache.get(source.records):undefined;
+  let result=cached?.signature===signature?cached.result:undefined;
+  if(!result){
+    // Isolate cached rule and contract references from any mutable settings draft.
+    const copied=immutable?structuredClone(inputs):inputs;
+    const calculationSource:MonthlySource={...source,rules:copied.rules,fixedCostMigrations:copied.migrations,
+      assets:{...source.assets,recurring:copied.recurring,fixedCosts:copied.fixedCosts,nisaCardRule:copied.nisaCardRule,nisaCardRuleHistory:copied.nisaCardRuleHistory,cardNoUseMonths:copied.cardNoUseMonths}};
+    result=measureFinanceSync('ui.fixed-cost.calculate',()=>calculateFixedCosts(calculationSource,today));
+    if(immutable){
+      const freeze=(value:unknown):void=>{if(value&&typeof value==='object'&&!Object.isFrozen(value)){for(const child of Object.values(value))freeze(child);Object.freeze(value);}};
+      freeze(result);calculationCache.set(source.records,{signature,result});
+    }
+  }
+  // Unrelated asset settings (e.g. snapshots, routes) must always be current.
+  return {assets:withUsageForecast({...source.assets,snapshots:source.assets.snapshots??[],fixedCosts:result.fixedCosts} as AssetsDocument,result.usageForecasts),views:result.views};
+}
+/** Unknown amounts affect only the configured debit routes of the contract. */
+export function unknownFixedCostScopes(source:MonthlySource,views:ReturnType<typeof prepareFixedCostCalculation>['views']){
+  const allRoutedCards=Object.keys({...source.assets.cardDebitAccounts,...source.assets.cardDebitAccountHistory});
+  return views.filter(x=>x.status==='active'&&(x.usage?x.usage.average===null||x.usage.average>0&&!x.usage.cards.some(c=>c.amount>0)||x.usage.months.some(m=>m.amount===null):!x.charge))
+    .map(x=>({title:x.rule.displayName||x.rule.pattern,cards:new Set(x.rule.cardId===null?allRoutedCards:[x.rule.cardId])}));
 }
 export function fixedCostCalculationAssets(source:MonthlySource,today:string):AssetsDocument {return prepareFixedCostCalculation(source,today).assets;}
 export function legacyRuleFixedCost(item:FixedCostEntry):RuleFixedCost {

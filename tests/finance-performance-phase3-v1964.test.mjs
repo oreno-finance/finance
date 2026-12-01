@@ -63,8 +63,8 @@ test('only the visible import view is rebuilt and source snapshots are not reque
   assert.match(render,/if \(!\$\('import-view'\)\.classList\.contains\('hidden'\)\) \{[\s\S]*buildStatementList\(\); renderSummary\(\); renderRows\(\); updateBatchStatus\(\);[\s\S]*\}/);
   assert.match(home,/renderOverview\(measureFinanceSync\('ui\.home\.overview',\(\)=>homeOverview\(source,today\)\),source\)/);
   assert.doesNotMatch(home,/const source=deps\.source\(\);\s*if\(source\)/);
-  assert.match(analysis,/function controls\(today:string,source:MonthlySource\|null\)/);
-  assert.match(analysis,/const source=deps\.source\(\);\s*reportContext=null;\s*root!\.append\(controls\(today,source\)\)/);
+  assert.match(analysis,/function controls\(today:string,source:MonthlySource\|null,available:readonly string\[\]=\[\]\)/);
+  assert.match(analysis,/const scoped=deps\.scopedSource\?\.\(mode,end,count,year,today\);\s*const source=scoped\?scoped\.source:deps\.source\(\);\s*reportContext=null;\s*root!\.append\(controls\(today,source,scoped\?\.years\)\)/);
 });
 
 test('diagnostic timing records only fixed phase names and aggregate duration, no financial data',()=>{

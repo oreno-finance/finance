@@ -144,3 +144,20 @@ test('M304: payment date and paidOn agree across bank forecasts, timeline, home 
  assert.equal(cipher.includes('cardDebitAccountHistory'),false);
  assert.deepEqual(await decryptAssets(cipher,key,salt),validateAssets(assets));
 });
+
+test('timeline warns only for payroll data affecting the unconfirmed Rakuten interval',()=>{
+ const today='2026-11-17',s=make();s.assets.payrollDepositAccount='mizuho-bank';s.payroll={ready:false,syncedAt:null,entries:[]};
+ assert.equal(bankTimeline('2026-11',s,today).warning,null);
+ s.assets.payrollDepositAccount='rakuten-bank';assert.match(bankTimeline('2026-11',s,today).warning,/給与データが未取得/);
+ s.payroll.loading=true;assert.equal(bankTimeline('2026-11',s,today).warning,null);
+ s.payroll={ready:true,stale:true,syncedAt:1000,entries:[salary('old','2026-10-27')]};assert.equal(bankTimeline('2026-11',s,today).warning,null);
+ s.payroll.entries=[];assert.match(bankTimeline('2026-11',s,today).warning,/見込み額も算出できません/);
+ assert.equal(bankTimeline('2026-11',s,'2026-12-01').warning,null,'current salary estimate is irrelevant to a completed month');
+ s.payroll={ready:true,syncedAt:Date.parse(today+'T00:00:00Z'),entries:[salary('now','2026-11-27')]};s.assets.payrollDepositAccount=null;
+ assert.match(bankTimeline('2026-11',s,today).warning,/振込先口座が設定されていません/);
+ s.assets.snapshots=[{...snap(),observedAt:'2026-11-30T12:00:00Z'}];assert.equal(bankTimeline('2026-11',s,'2026-12-01').warning,null);
+});
+test('an unassigned card before the confirmed balance or after month end is not a timeline warning',()=>{
+ const s=make({});s.records=[{...record,statement:{...record.statement,paymentDate:'2026-11-15'}},{...record,id:'next-bill',statement:{...record.statement,billingMonth:'2026-12',paymentDate:'2026-12-05'}}];
+ assert.deepEqual(bankTimeline('2026-11',s,'2026-11-17').missingCardAccounts,[]);
+});

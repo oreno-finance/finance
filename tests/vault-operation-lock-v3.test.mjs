@@ -36,12 +36,20 @@ test('Phase 6E: 実Graphクライアントは固定名の新規作成のみを�
  const release=await a.acquireVaultMutation(valid);const first=shared.marker.id;
  await assert.rejects(b.acquireVaultMutation(valid),VaultOperationBusyError);
  assert.equal(shared.marker.id,first);assert.equal(shared.requests.filter(r=>r.method==='DELETE').length,0);
- await release();assert.equal(shared.marker,null);
- const next=await b.acquireVaultMutation(valid);assert.notEqual(shared.marker.id,first);await next();assert.equal(shared.marker,null);
+ assert.equal(shared.requests.filter(r=>r.method==='POST').length,4,'initial creation and three bounded attempts');
+ // Release the other writer after the first definite rejection, not by deleting its marker ourselves.
+ const request=b.http;let rejected=false;
+ b.http=async(url,init)=>{const response=await request.call(b,url,init);if(response.status===409&&!rejected){rejected=true;await release();}return response;};
+ const next=await b.acquireVaultMutation(valid);assert.equal(rejected,true);assert.notEqual(shared.marker.id,first);
+ await b.writeAssetSettings('synthetic-ciphertext',null);await next();assert.equal(shared.marker,null);
+ assert.equal(shared.requests.filter(r=>r.url==='https://upload.invalid/session').length,1);
+ const before=shared.requests.length;const again=await b.acquireVaultMutation(valid);await again();
+ assert.deepEqual(shared.requests.slice(before).map(r=>r.method),['POST','DELETE']);
 });
 test('Phase 6E: 操作ロックの作成応答を失った場合は既存フォルダーを横取りしない',async()=>{
  const shared=state(),a=driver(shared),b=driver(shared);shared.mode='lost-create';
  await assert.rejects(a.acquireVaultMutation(valid),/操作権を確認できません/);
+ assert.equal(shared.requests.filter(r=>r.method==='POST').length,1);
  const first=shared.marker.id;shared.mode='normal';await assert.rejects(b.acquireVaultMutation(valid),VaultOperationBusyError);
  assert.equal(shared.marker.id,first);assert.equal(shared.requests.filter(r=>r.method==='DELETE').length,0);
 });

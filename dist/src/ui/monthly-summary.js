@@ -242,6 +242,7 @@ export function initMonthlySummary(deps) {
     const reportOpen = document.getElementById('monthly-report-open');
     reportOpen?.addEventListener('click', () => deps.openReport?.(period));
     let period = localPeriod();
+    const currentSource = () => deps.scopedSource ? deps.scopedSource(period).source : deps.source();
     let stopBankChartResize = () => { };
     const confirmationOwner = {};
     let epoch = 0, cardCheckBusy = false, cardCheckError = null, cardCheckErrorPeriod = null, cardCheckRefresh = false;
@@ -262,7 +263,7 @@ export function initMonthlySummary(deps) {
     $('monthly-period-controls').append(copyButton);
     copyButton.onclick = async () => {
         try {
-            const source = deps.source();
+            const source = currentSource();
             if (!source)
                 return;
             // Capture the selected month and the current saved snapshot synchronously,
@@ -297,7 +298,21 @@ export function initMonthlySummary(deps) {
         label.textContent = periodDisplay(period);
         main.replaceChildren();
         copyButton.disabled = true;
-        const source = deps.source();
+        const scoped = deps.scopedSource?.(period);
+        const source = scoped ? scoped.source : deps.source();
+        if (scoped?.status) {
+            const state = element('div', 'panel monthly-lock', scoped.status);
+            if (scoped.retry) {
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'secondary-action';
+                retry.textContent = '再試行';
+                retry.onclick = scoped.retry;
+                state.append(retry);
+            }
+            main.append(state);
+            return;
+        }
         if (source === null) {
             main.append(element('div', 'panel monthly-lock', '月別サマリーを見るにはOneDrive保管庫のロック解除が必要です。'));
             return;
@@ -312,6 +327,7 @@ export function initMonthlySummary(deps) {
             main.append(element('div', 'panel monthly-lock', `集計できませんでした：${err instanceof Error ? err.message : 'データエラー'}`));
             return;
         }
+        const openRecord = (id) => deps.openRecord(id, source.records.find(record => record.id === id)?.statement.billingMonth);
         copyButton.disabled = false;
         const grid = element('div', 'monthly-metrics');
         main.append(grid);
@@ -345,7 +361,7 @@ export function initMonthlySummary(deps) {
                 const target = report.period, started = epoch;
                 // The selected month is pinned, and fresh data must still permit the action.
                 const eligible = () => {
-                    const latest = deps.source();
+                    const latest = currentSource();
                     if (!latest || period !== target || target > localPeriod())
                         return false;
                     try {
@@ -362,7 +378,7 @@ export function initMonthlySummary(deps) {
                     message: `${formatMonth(target)}の利用なし確認を取り消します。`,
                     acceptLabel: '取り消す', destructive: true }))
                     return;
-                if (started !== epoch || cardCheckBusy || !deps.source())
+                if (started !== epoch || cardCheckBusy || !currentSource())
                     return;
                 if (!eligible()) {
                     cardCheckError = '明細または表示年月が変更されました。再確認してください。';
@@ -458,11 +474,11 @@ export function initMonthlySummary(deps) {
             if (unknown.length) {
                 quality.body.append(element('h3', 'monthly-subheading', '確定状態が不明な明細（集計済み）'));
                 empty(quality.body, '請求額は集計済みですが、原本から確定済みか判定できていません。カード会社の確定明細を確認してください。');
-                cardRows(quality.body, unknown, deps.openRecord);
+                cardRows(quality.body, unknown, openRecord);
             }
             if (report.provisional.length) {
                 quality.body.append(element('h3', 'monthly-subheading', '暫定明細（集計済み・後で金額が変動する可能性あり）'));
-                cardRows(quality.body, report.provisional, deps.openRecord);
+                cardRows(quality.body, report.provisional, openRecord);
             }
             if (report.issues.some(item => item.month === null))
                 empty(quality.body, '支払日不明の明細は対象月を特定できないため、すべての月に表示されます。');
@@ -474,7 +490,7 @@ export function initMonthlySummary(deps) {
                     action.type = 'button';
                     action.className = 'monthly-link';
                     action.textContent = issue.title;
-                    action.addEventListener('click', () => deps.openRecord(issue.id));
+                    action.addEventListener('click', () => openRecord(issue.id));
                     row.append(action, element('small', 'monthly-muted', `${issue.month === null ? '全期間共通 · ' : ''}${issue.reason}`));
                     quality.body.append(row);
                 }
@@ -585,7 +601,7 @@ export function initMonthlySummary(deps) {
         else if (!report.cardLines.length)
             empty(cards, '明細未取得');
         else
-            cardRows(cards, [...report.cardLines].sort((a, b) => (a.paymentDate ?? '').localeCompare(b.paymentDate ?? '') || a.name.localeCompare(b.name, 'ja')), deps.openRecord);
+            cardRows(cards, [...report.cardLines].sort((a, b) => (a.paymentDate ?? '').localeCompare(b.paymentDate ?? '') || a.name.localeCompare(b.name, 'ja')), openRecord);
         if (report.cardOutflow !== null) {
             line(cards, 'カード合計', yen(report.cardOutflow));
             line(cards, 'うちNISA積立（資産移動）', yen(report.nisaOutflow));
