@@ -5,7 +5,7 @@ import {requestConfirmation,cancelConfirmation,confirmationPending} from './moda
 import {CARDS} from '../models/types.js';
 import {DEFAULT_POINT_RATES,editPointRate,type PointRateEditMode} from '../summary/point-benefits.js';
 import {validateCardPreferences,type CardPreference,type AssetAccountId} from '../cloud/assets.js';
-import {editCardPaymentTiming,paymentTimingForMonth,type CardPaymentTiming} from '../importers/payment-date.js';
+import {editCardPaymentTiming,paymentTimingForMonth,type CardPaymentTiming,type PaymentTimingEditMode} from '../importers/payment-date.js';
 import {CloudWriteUncertainError,type LiveVault,type AssetEditBase} from '../cloud/live-vault.js';
 import { showActivity, simpleActivity } from './activity-feedback.js';
 import {offerSettingsDraftRecovery} from '../cloud/cloud-settings.js';
@@ -25,7 +25,7 @@ function dayInput(value:string):HTMLInputElement{
   const el=document.createElement('input');el.type='number';el.min='1';el.max='31';el.step='1';el.inputMode='numeric';el.value=value;return el;
 }
 interface Controls {name:HTMLInputElement;mode:HTMLSelectElement;month:HTMLSelectElement;day:HTMLInputElement;
- paymentMonth:HTMLSelectElement;paymentDay:HTMLInputElement;paymentEffective:HTMLInputElement;initialPayment:string;rate:HTMLInputElement;effectiveOn:HTMLInputElement;debit:HTMLSelectElement;panel:HTMLElement;rateMode?:HTMLSelectElement;expectedFuture?:string;initialRate:string;initialDay:string}
+ paymentMonth:HTMLSelectElement;paymentDay:HTMLInputElement;paymentEffective:HTMLInputElement;initialPayment:string;paymentMode?:HTMLSelectElement;expectedPaymentFuture?:string;rate:HTMLInputElement;effectiveOn:HTMLInputElement;debit:HTMLSelectElement;panel:HTMLElement;rateMode?:HTMLSelectElement;expectedFuture?:string;initialRate:string;initialDay:string}
 export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):CardSettingsUi{
   const form=document.getElementById('settings-card-form') as HTMLFormElement;
   const list=document.getElementById('settings-card-list')!;
@@ -36,12 +36,12 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
   let configurationBaseline='',draftBaseline='',epoch=0,recoveryBase:AssetEditBase|undefined;
   const confirmationOwner={};
   const discard=make('button','secondary-action','編集内容を破棄');discard.type='button';discard.hidden=true;save.after(discard);
-  const fields=(row:Controls)=>({name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,paymentEffective:row.paymentEffective,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
+  const fields=(row:Controls)=>({name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,paymentEffective:row.paymentEffective,paymentMode:row.paymentMode,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
   const values=()=>Object.fromEntries([...rows].map(([id,row])=>[id,Object.fromEntries(Object.entries(fields(row)).flatMap(([key,control])=>control?[[key,control.value]]:[]))]));
   const fingerprint=()=>JSON.stringify(values());
   const draftSnapshot=()=>JSON.stringify([...rows].map(([id,row])=>[id,row.name.value.trim(),row.debit.value,row.mode.value,
     row.mode.value==='custom'?[row.month.value,row.day.value]:null,
-    [row.paymentMonth.value,row.paymentDay.value,row.paymentEffective.value],
+    row.paymentMode?.value??'change',row.paymentMode?.value==='cancel'?null:[row.paymentMonth.value,row.paymentDay.value,row.paymentEffective.value],
     row.rateMode?.value??'change',row.rateMode?.value==='cancel'?null:[row.rate.value,row.effectiveOn.value]]));
   const updateDirty=()=>{dirty=draftSnapshot()!==draftBaseline;discard.hidden=!dirty;};
   discard.addEventListener('click',async()=>{
@@ -96,16 +96,34 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
       const paymentDay=dayInput(timing?String(timing.day):'');paymentDay.placeholder='27';
       paymentMonth.setAttribute('aria-label','引落月');paymentDay.setAttribute('aria-label','毎月の引落日');paymentEffective.setAttribute('aria-label','適用開始（請求月）');
       paymentFields.append(field('引落月',paymentMonth),field('毎月の引落日',paymentDay),field('適用開始（請求月）',paymentEffective));payment.append(paymentFields);
+      let paymentMode:HTMLSelectElement|undefined,expectedPaymentFuture:string|undefined;
+      if(latestPayment&&latestPayment.effectiveMonth>currentMonth){
+        expectedPaymentFuture=latestPayment.effectiveMonth;
+        const operation=paymentMode=select([['replace','最新の変更予定を修正'],['cancel','変更予定を取り消す'],['append','次の変更予定を追加'],['change','指定月の設定を修正']],'replace');
+        const adjustPayment=()=>{
+          const cancel=operation.value==='cancel';paymentMonth.disabled=cancel;paymentDay.disabled=cancel;paymentEffective.disabled=cancel;
+          paymentEffective.min='2024-01';
+          if(operation.value==='append'){
+            const next=new Date(`${latestPayment.effectiveMonth}-01T00:00:00Z`);next.setUTCMonth(next.getUTCMonth()+1);
+            paymentEffective.min=next.toISOString().slice(0,7);paymentEffective.value=paymentEffective.min;
+          }else if(operation.value==='replace'||cancel){
+            paymentEffective.min=currentMonth;paymentEffective.value=latestPayment.effectiveMonth;
+            paymentMonth.value=String(latestPayment.timing?.monthOffset??0);paymentDay.value=latestPayment.timing?String(latestPayment.timing.day):'';
+          }
+        };
+        operation.addEventListener('change',adjustPayment);
+        paymentFields.append(field('引落日の変更予定の操作',operation));adjustPayment();
+      }
       if(pref?.paymentHistory?.length){
         const history=make('details','card-setting-payment-history');history.append(make('summary','','引落日の変更履歴'));
         for(const change of pref.paymentHistory){
           const label=change.timing?`${change.timing.monthOffset?'請求翌月':'請求月'} ${change.timing.day}日`:'未設定';
           const entry=make('button','secondary-action',`${change.effectiveMonth}〜 ${label}`);entry.type='button';
-          entry.addEventListener('click',()=>{paymentEffective.value=change.effectiveMonth;paymentMonth.value=String(change.timing?.monthOffset??0);paymentDay.value=change.timing?String(change.timing.day):'';updateDirty();});history.append(entry);
+          entry.addEventListener('click',()=>{if(paymentMode){paymentMode.value=change.effectiveMonth===expectedPaymentFuture?'replace':'change';paymentMode.dispatchEvent(new Event('change'));}paymentEffective.value=change.effectiveMonth;paymentMonth.value=String(change.timing?.monthOffset??0);paymentDay.value=change.timing?String(change.timing.day):'';updateDirty();});history.append(entry);
         }payment.append(history);
       }
       panel.append(payment);
-      const initialPayment=JSON.stringify([paymentMonth.value,paymentDay.value,paymentEffective.value]);
+      const initialPayment=JSON.stringify([paymentMode?.value??'change',paymentMonth.value,paymentDay.value,paymentEffective.value]);
 
       // Both optional settings share a single compact two-column row.
       const extras=make('div','card-setting-secondary-fields');
@@ -156,7 +174,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
       mode.addEventListener('change',adjust);adjust();reminder.append(dates);
       extras.append(points,reminder);panel.append(extras);
       panels.append(panel);
-      rows.set(card.id,{name,mode,month,day,paymentMonth,paymentDay,paymentEffective,initialPayment,rate,effectiveOn,debit,panel,rateMode,expectedFuture,initialRate:rate.value,initialDay:effectiveOn.value});
+      rows.set(card.id,{name,mode,month,day,paymentMonth,paymentDay,paymentEffective,initialPayment,paymentMode,expectedPaymentFuture,rate,effectiveOn,debit,panel,rateMode,expectedFuture,initialRate:rate.value,initialDay:effectiveOn.value});
     }
     list.append(picker,panels);if(!CARDS.some(c=>c.id===selectedCardId))selectedCardId=CARDS[0]!.id;
     activate(selectedCardId);
@@ -198,14 +216,16 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
             pref.review={monthOffset:Number(row.month.value) as -1|0,day:n};
           }
           const old=prior[card.id];
-          if(JSON.stringify([row.paymentMonth.value,row.paymentDay.value,row.paymentEffective.value])!==row.initialPayment){
+          const paymentMode=(row.paymentMode?.value??'change') as PaymentTimingEditMode;
+          if(JSON.stringify([paymentMode,row.paymentMonth.value,row.paymentDay.value,row.paymentEffective.value])!==row.initialPayment){
             let timing:CardPaymentTiming|null=null;
-            if(row.paymentDay.value.trim()){
+            if(paymentMode!=='cancel'&&row.paymentDay.value.trim()){
               const n=Number(row.paymentDay.value);
               if(!/^\d{1,2}$/.test(row.paymentDay.value)||n<1||n>31)throw new Error(`${card.name}の引落日を1〜31日で入力してください。`);
               timing={monthOffset:Number(row.paymentMonth.value) as 0|1,day:n};
             }
-            pref.paymentHistory=editCardPaymentTiming(old,row.paymentEffective.value,timing,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7));
+            const history=editCardPaymentTiming(old,row.paymentEffective.value,timing,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7),paymentMode,row.expectedPaymentFuture);
+            if(history.length)pref.paymentHistory=history;
           }else{
             if(old?.payment)pref.payment=structuredClone(old.payment);
             if(old?.paymentHistory)pref.paymentHistory=structuredClone(old.paymentHistory);
@@ -236,8 +256,8 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
           // Rebuild the history controls from the acknowledged submission, then restore only later edits.
           for(const [id,row] of rows){
             const before=submittedValues[id]??{},after=latestInput[id]??{},controls=fields(row);
-            for(const key of ['mode','rateMode'] as const){const control=controls[key];if(control&&after[key]!==before[key]&&after[key]!==undefined&&Array.from(control.options).some(o=>o.value===after[key])){control.value=after[key];control.dispatchEvent(new Event('change'));}}
-            for(const [key,control] of Object.entries(controls)){if(!control||key==='mode'||key==='rateMode'||after[key]===before[key]||after[key]===undefined)continue;control.value=after[key];}
+            for(const key of ['mode','rateMode','paymentMode'] as const){const control=controls[key];if(control&&after[key]!==before[key]&&after[key]!==undefined&&Array.from(control.options).some(o=>o.value===after[key])){control.value=after[key];control.dispatchEvent(new Event('change'));}}
+            for(const [key,control] of Object.entries(controls)){if(!control||key==='mode'||key==='rateMode'||key==='paymentMode'||after[key]===before[key]||after[key]===undefined)continue;control.value=after[key];}
             // Editing the newly confirmed future rate defaults to revising it, not appending it twice.
             if(row.rateMode&&after.rateMode===before.rateMode&&after.rate!==before.rate&&after.effectiveOn===before.effectiveOn&&row.expectedFuture)row.effectiveOn.value=row.expectedFuture;
           }

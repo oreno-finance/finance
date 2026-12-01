@@ -44,11 +44,11 @@ test('same-day corrections and future-dated confirmations do not produce false c
   d.snapshots[1].observedAt='2026-12-10T12:00:00Z';
   assert.equal(recon(d),null);
 });
-test('investment market-value difference is explicitly distinct from an unrecorded expense',()=>{
+test('investment reconciliation calculation remains read-only even though the UI does not display it',()=>{
   const d=emptyAssets();d.snapshots=[{...saved('old-investment',100000,'2026-11-01'),accountId:'nisa'},
     {...saved('new-investment',107000,'2026-11-10'),accountId:'nisa'}];
   const r=reconcileBalance(d,'nisa',[],[],null,true,'2026-11-22');
-  assert.equal(r.difference,7000);assert.equal(r.valuationMayChange,true);
+  assert.equal(r.difference,7000);assert.equal(r.actual,107000);assert.equal(r.predicted,100000);
 });
 test('graph pointer position is clamped and consistently resolves monthly values',()=>{
   assert.equal(nearestProjectionIndex(10,10,840,13),0);
@@ -85,9 +85,9 @@ test('reconciliation lists the exact signed calculation inputs, excludes suppres
   assert.deepEqual(r.movements.filter(e=>e.included).map(e=>[e.date,e.source,e.delta]),[['2026-11-05','Payroll',12000],['2026-11-07','単発入出金',500],['2026-11-08','定期予定',-2000],['2026-11-10','カード引落',-4000]]);
   assert.equal(r.previous.balance+r.movements.filter(e=>e.included).reduce((sum,e)=>sum+e.delta,0),r.predicted);
   assert.deepEqual(r.movements.filter(e=>!e.included).map(e=>[e.name,e.delta]),[['未確認引落',-3000]]);
-  assert.equal(r.sameDayEntries,true);assert.equal(r.provisionalEntries,1);assert.equal(r.provisionalDelta,-3000);assert.deepEqual(d,before);
+  assert.equal(r.provisionalEntries,1);assert.equal(r.provisionalDelta,-3000);assert.deepEqual(d,before);
   const pendingOnly=reconcileBalance({...d,recurring:[]},'rakuten-bank',[],[],null,true,'2026-11-22');
-  assert.equal(pendingOnly.sameDayEntries,false,'excluded same-day plans are not described as included');
+  assert.ok(!pendingOnly.movements.some(e=>e.included&&e.date===pendingOnly.latestDay),'excluded same-day plans are not included');
 });
 
 

@@ -80,15 +80,12 @@
 /* Read-only reconciliation of confirmed balances. The gap is never posted as a transaction. */
 .assets-reconciliation{min-width:0;margin:8px 0 12px}
 .assets-reconciliation:empty{display:none}
-.assets-reconcile-card{min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
-.assets-reconcile-card.has-difference{border-color:var(--accent)}
-.assets-reconcile-card.is-investment.has-difference{border-color:var(--line)}
+.assets-reconcile-card{min-width:0;border:1px solid var(--accent);border-radius:10px;background:var(--bg);overflow:hidden}
 .assets-reconcile-summary{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 11px;cursor:pointer;list-style:none}
 .assets-reconcile-summary::-webkit-details-marker{display:none}
 .assets-reconcile-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .assets-reconcile-title{font-size:10px;font-weight:650;color:var(--muted)}
 .assets-reconcile-difference{font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums;text-align:right}
-.assets-reconcile-card.is-investment .assets-reconcile-difference{color:var(--ink)}
 .assets-reconcile-body{border-top:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:9px}
 .assets-reconcile-period,.assets-reconcile-unavailable{font-size:10px;color:var(--muted);line-height:1.65;margin:0}
 .assets-reconcile-figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
@@ -129,6 +126,3 @@
 .assets-reconcile-line.is-total{font-weight:700}
 .assets-reconcile-line.is-excluded{color:var(--muted)}
 .assets-reconcile-ledger>.assets-reconcile-advice{margin:8px 0 0}
-.assets-reconcile-same-day{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
-
-.assets-reconcile-card.is-accepted .assets-reconcile-difference{color:var(--muted)}.assets-reconcile-actions{display:flex;flex-wrap:wrap;gap:6px}

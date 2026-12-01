@@ -53,6 +53,26 @@ test('validation rejects negative balances, noninteger money, invalid dates and 
   assert.throws(()=>validateAssets({...emptyAssets(),snapshots:[snap(),snap()]}),/重複/);
 });
 
+test('long balance histories and tombstones survive encrypted sync beyond the old count limits',async()=>{
+  const store=new Map(),graph=new FakeGraph(store),writer=new LiveVault(graph);
+  await writer.create(secret);
+  const salt=JSON.parse(store.get('index').text).salt,key=await deriveCloudKey(secret,salt);
+  const base={...emptyAssets(),snapshots:Array.from({length:1000},(_,i)=>snap(`history-${i}`,'rakuten-bank',i,new Date(Date.UTC(2020,0,1+i)).toISOString())),deletedSnapshots:Array.from({length:2501},(_,i)=>`deleted-${i}`)};
+  graph.write('assets',await encryptAssets(base,key,salt),null);
+  const a=new LiveVault(new FakeGraph(store)),b=new LiveVault(new FakeGraph(store));await a.unlock(secret);await b.unlock(secret);
+  await a.addBalanceSnapshot(snap('history-new'));await b.addBalanceSnapshot(snap('history-peer','cash-savings',20000));
+  const saved=await decryptAssets(store.get('assets').text,key,salt);
+  assert.equal(saved.snapshots.length,1002);assert.deepEqual(saved.deletedSnapshots,base.deletedSnapshots);
+  assert.equal(latestBalance(saved,'rakuten-bank','2020-01-02T00:00:00Z').balance,1);
+  assert.ok(saved.snapshots.some(x=>x.id==='history-new'));assert.ok(saved.snapshots.some(x=>x.id==='history-peer'));
+  await a.refresh();await a.deleteBalanceSnapshot('history-0');
+  const deleted=await decryptAssets(store.get('assets').text,key,salt);assert.equal(deleted.deletedSnapshots.length,2502);assert.ok(!deleted.snapshots.some(x=>x.id==='history-0'));
+  // The existing encrypted-byte cap remains enforced before any upload attempt.
+  const huge={...base,snapshots:Array.from({length:16000},(_,i)=>snap(`large-history-${String(i).padStart(6,'0')}`))};
+  await assert.rejects(encryptAssets(huge,key,salt),/保存容量/);
+  assert.throws(()=>validateAssets({...base,snapshots:[...base.snapshots,snap('deleted-0')]}),/重複/);
+});
+
 test('assets encryption uses independent authenticated context and hides personal values',async()=>{
   const salt=freshSalt(),key=await deriveCloudKey(secret,salt);
   const doc={...emptyAssets(),snapshots:[snap()],recurring:[item()]};
@@ -66,6 +86,35 @@ test('assets encryption uses independent authenticated context and hides persona
   await assert.rejects(decryptAssets(rules,key,salt),/暗号形式/);
   const parsed=JSON.parse(encoded);parsed.data='AAAA'+parsed.data.slice(4);
   await assert.rejects(decryptAssets(JSON.stringify(parsed),key,salt),/復号/);
+});
+
+test('debit histories in legacy assets migrate on save, retain concurrent edits and authenticate the version',async()=>{
+  const store=new Map(),graph=new FakeGraph(store),writer=new LiveVault(graph);
+  await writer.create(secret);
+  const salt=JSON.parse(store.get('index').text).salt,key=await deriveCloudKey(secret,salt);
+  const paymentHistory=[{effectiveMonth:'2026-01',timing:{monthOffset:0,day:10}},{effectiveMonth:'2026-12',timing:null}];
+  const cardPreferences={'smbc-nl':{paymentHistory,pointRatePercent:1}};
+  const legacy={...emptyAssets(),cardPreferences,snapshots:[snap()]};
+  // Reproduce the previous authenticated envelope, without calling the new writer.
+  const iv=crypto.getRandomValues(new Uint8Array(12)),enc=new TextEncoder();
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('Finance OneDrive assets settings v1')},key,enc.encode(JSON.stringify(legacy)));
+  const oldText=JSON.stringify({format:'finance-cloud-assets-envelope-v1',salt,iterations:310000,iv:btoa(String.fromCharCode(...iv)),data:btoa(String.fromCharCode(...new Uint8Array(data)))});
+  graph.write('assets',oldText,null);
+  const a=new LiveVault(new FakeGraph(store)),b=new LiveVault(new FakeGraph(store));
+  await a.unlock(secret);await b.unlock(secret);
+  assert.equal(store.get('assets').text,oldText); // read-only unlock never migrates
+  assert.deepEqual(a.assetSettings().cardPreferences,cardPreferences);
+  await a.setBirthMonth('2000-01');
+  const protectedText=store.get('assets').text,env=JSON.parse(protectedText);
+  assert.equal(env.format,'finance-cloud-assets-envelope-v2');
+  assert.deepEqual((await decryptAssets(protectedText,key,salt)).cardPreferences,cardPreferences);
+  await assert.rejects(decryptAssets(JSON.stringify({...env,format:'finance-cloud-assets-envelope-v1'}),key,salt),/復号/);
+  await b.addBalanceSnapshot(snap('snapshot-peer','cash-savings',10000));
+  const saved=await decryptAssets(store.get('assets').text,key,salt);
+  assert.equal(JSON.parse(store.get('assets').text).format,'finance-cloud-assets-envelope-v2');
+  assert.equal(saved.birthMonth,'2000-01');assert.equal(saved.snapshots.length,2);
+  assert.deepEqual(saved.cardPreferences,cardPreferences);
+  assert.equal(JSON.parse(await encryptAssets(emptyAssets(),key,salt)).format,'finance-cloud-assets-envelope-v1');
 });
 
 test('independent inserts, edits and tombstone deletion safely merge from stale clients',()=>{
@@ -214,15 +263,16 @@ test('bank warning settings survive encrypted writes, unlock, independent edits 
 });
 
 
-test('balance acknowledgement is encrypted, reversible, and does not replace observations or create movements',async()=>{
+test('balance acknowledgement is encrypted, exact, and does not replace observations or create movements',async()=>{
  const store=new Map(),vault=new LiveVault(new FakeGraph(store));await vault.create(secret);
  await vault.addBalanceSnapshots([snap('previous-check','rakuten-bank',50000,'2026-11-01T01:30:00.000Z'),snap('latest-check','rakuten-bank',43000)]);
  let [prev,latest]=vault.assetSettings().snapshots;
- await vault.setBalanceReconciliationAccepted(latest,prev,50000,true);
+ await vault.acceptBalanceReconciliation(latest,prev,50000);
  const other=new LiveVault(new FakeGraph(store));await other.unlock(secret);
  assert.deepEqual(other.assetSettings().snapshots[1].reconciliationAcceptance,{previousId:prev.id,predicted:50000,actual:43000});
  assert.equal(other.assetSettings().snapshots[1].balance,43000);assert.equal(other.assetSettings().snapshots.length,2);assert.equal((other.assetSettings().oneTime??[]).length,0);
- await assert.rejects(other.setBalanceReconciliationAccepted(latest,prev,50000,false),/更新/);
- await other.setBalanceReconciliationAccepted(other.assetSettings().snapshots[1],prev,50000,false);
- await vault.refresh();assert.equal(vault.assetSettings().snapshots[1].reconciliationAcceptance,undefined);
+ await assert.rejects(other.acceptBalanceReconciliation(latest,prev,50000),/更新/);
+ await assert.rejects(other.acceptBalanceReconciliation(other.assetSettings().snapshots[1],prev,43000),/照合金額/);
+ await other.acceptBalanceReconciliation(other.assetSettings().snapshots[1],prev,49000);
+ await vault.refresh();assert.deepEqual(vault.assetSettings().snapshots[1].reconciliationAcceptance,{previousId:prev.id,predicted:49000,actual:43000});
 });

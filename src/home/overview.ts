@@ -14,7 +14,7 @@ export interface HomeAccount {
 export interface HomeOverview {
   today:string; period:string; report:MonthlyReport; coverage:HomeCoverage;
   outflow:number|null; balanceDelta:number|null; cardNames:Record<string,string>; accounts:HomeAccount[]; forecast:AccountForecasts; actions:HomeAction[];
-  monthEnd:{date:string;rakuten:number|null;mizuho:number|null;total:number|null;reference:boolean;sameDayEvents:boolean};
+  monthEnd:{date:string;rakuten:number|null;mizuho:number|null;total:number|null};
   /** Prior-month card report for stale/unfinished funding reminders. */
   priorFundingReport:MonthlyReport|null;
 }
@@ -58,10 +58,7 @@ export function homeOverview(source:MonthlySource,today:string):HomeOverview {
   };
   const rakuten=bankEnd('rakuten-bank'),mizuho=bankEnd('mizuho-bank');
   const sum=rakuten===null||mizuho===null?null:rakuten+mizuho;
-  const monthEnd={date:monthEndDate,rakuten,mizuho,total:sum!==null&&Number.isSafeInteger(sum)?sum:null,
-    sameDayEvents:forecast.accounts.some(a=>a.accountId!=='cash-savings'&&a.sameDayEvents),
-    reference:coverage!=='registered'||forecast.accounts.some(a=>a.accountId!=='cash-savings'&&(!a.reliable||a.sameDayEvents))||
-      forecast.accounts.some(a=>a.accountId!=='cash-savings'&&a.days.some(d=>d.date<=monthEndDate&&d.events.some(e=>e.kind==='salary-estimate'||e.estimated||e.movementStatus==='estimated'||e.movementStatus==='planned')))};
+  const monthEnd={date:monthEndDate,rakuten,mizuho,total:sum!==null&&Number.isSafeInteger(sum)?sum:null};
   const cardNames=Object.fromEntries(Object.entries(source.assets.cardPreferences??{}).filter(([,preference])=>!!preference.name).map(([id,preference])=>[id,preference.name!]));
   const actions=homeActions(source,report,forecast,today);
   const candidates=pendingCardSubscriptions(source,today.slice(0,7));

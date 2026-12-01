@@ -46,7 +46,9 @@ test('one NISA extraction is reused by the estimate, asset forecast and future p
  const ui=readFileSync('src/ui/future-projection.ts','utf8');
  assert.match(ui,/cachedNisa\.records!==source\.records\|\|cachedNisa\.rules!==ruleFingerprint/);
  assert.match(ui,/scheduleRender/);
- assert.match(readFileSync('src/main.ts','utf8'),/futureUi=initFutureProjection\(\(\)=>!liveVault\?\.unlocked\|\|liveVault\.recoveryOnly\?null:\{assets:liveVault\.assetSettings\(\),records:liveVault\.readonlyRecords\(\)\}\)/);
+ const main=readFileSync('src/main.ts','utf8');
+ assert.match(main,/scopedReportSource\('future',base,v=>homeYearSelection/);
+ assert.match(main,/assets:vault\.assetSettings\(\),records:result\.source\.records/);
 });
 
 test('bank forecasts share reports and source index, preserving current and next-month balances',()=>{

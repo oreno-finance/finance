@@ -9,15 +9,17 @@ test('明細のPDF原本ボタンは保存済みの参照がある場合だけ�
   const end=main.indexOf("$('manage-add-row').disabled",start);
   assert.ok(start>=0&&end>start);
   const snippet=main.slice(start,end);
-  for(const {saved,unlocked,original,busy,expected} of [
+  for(const {saved,unlocked,original,busy,scopedMode=false,expected} of [
     {saved:true,unlocked:true,original:true,busy:false,expected:[false,false]},
     {saved:true,unlocked:true,original:true,busy:true,expected:[false,true]},
     {saved:true,unlocked:true,original:false,busy:false,expected:[true,true]},
     {saved:false,unlocked:true,original:true,busy:false,expected:[true,true]},
     {saved:true,unlocked:false,original:true,busy:false,expected:[true,true]},
+    {saved:true,unlocked:true,original:true,busy:false,scopedMode:true,expected:[false,false]},
+    {saved:true,unlocked:true,original:false,busy:false,scopedMode:true,expected:[true,true]},
   ]){
     const s={},button={hidden:false,disabled:false,classList:{toggle(name,value){assert.equal(name,'hidden');button.hidden=value;}}};
-    vm.runInNewContext(snippet,{$:()=>button,s,savedIds:new Map(saved?[[s,'record-a']]:[]),liveVault:{unlocked,readonlyRecords:()=>[{id:'record-a',originalId:original?'original-a':null}]},batchBusy:busy,filesBusy:false,yearConflict:false});
+    vm.runInNewContext(snippet,{$:()=>button,s,savedIds:new Map(saved?[[s,'record-a']]:[]),scopedMode,originalSaved:new Set(original?[s]:[]),liveVault:{unlocked,readonlyRecords:()=>{assert.equal(scopedMode,false);return [{id:'record-a',originalId:original?'original-a':null}];}},batchBusy:busy,filesBusy:false,yearConflict:false});
     assert.deepEqual([button.hidden,button.disabled],expected);
   }
 });

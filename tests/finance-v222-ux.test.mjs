@@ -26,9 +26,9 @@ test('Home income keeps estimates and confirmed one-time income, never counts un
 function harness(){
   const code=readFileSync(new URL('../dist/src/main.js',import.meta.url),'utf8');
   const fn=code.slice(code.indexOf('async function completeVaultOpening('),code.indexOf('function updateCloudStatus(',code.indexOf('async function completeVaultOpening(')));
-  const events=[],vault={unlocked:true,recoveryOnly:false};let settle,fail;
+  const events=[],vault={unlocked:true,recoveryOnly:false,hasCompleteRecords:true,records:()=>[]};let settle,fail;
   const promise=new Promise((resolve,reject)=>{settle=resolve;fail=reject;});
-  const ctx=vm.createContext({liveVault:vault,initialPayrollVault:null,lockSequence:1,lastCloudCheckAt:0,$:id=>({classList:{contains:()=>id!=='home-view'}}),
+  const ctx=vm.createContext({liveVault:vault,initialPayrollVault:null,lockSequence:1,lastCloudCheckAt:0,homeVisible:()=>true,$:id=>({classList:{contains:()=>id!=='home-view'}}),
     syncCloudGate:()=>events.push('gate'),appendCloudRecordsKeepingDrafts:(_records,redraw)=>events.push(`records:${redraw}`),
     assetsUi:{refreshPayroll:()=>{events.push('payroll');return promise;}},cardSettingsUi:null,reportsUi:null,render:()=>events.push('render'),updateCloudStatus:()=>events.push('status'),operationResult:()=>events.push('warning')});
   vm.runInContext(fn+'\nthis.open=completeVaultOpening;',ctx);
@@ -36,20 +36,20 @@ function harness(){
 }
 
 test('Finance opens before delayed Payroll completes, without a global gate',async()=>{
- const {ctx,vault,events,settle}=harness();assert.equal(await ctx.open(vault,[]),true);
+ const {ctx,vault,events,settle}=harness();assert.equal(await ctx.open(vault),true);
  assert.deepEqual(events,['records:false','payroll','render','status']);
  settle();await Promise.resolve();assert.deepEqual(events,['records:false','payroll','render','status']);
 });
 test('Initial Payroll failure preserves the usable Finance view',async()=>{
- const {ctx,vault,events,fail}=harness();assert.equal(await ctx.open(vault,[]),true);
+ const {ctx,vault,events,fail}=harness();assert.equal(await ctx.open(vault),true);
  fail(Error('synthetic failure'));await Promise.resolve();await Promise.resolve();
  assert.deepEqual(events,['records:false','payroll','render','status','warning']);
 });
 test('A lock while Payroll is loading suppresses a late error',async()=>{
- const {ctx,vault,events,fail}=harness();assert.equal(await ctx.open(vault,[]),true);
+ const {ctx,vault,events,fail}=harness();assert.equal(await ctx.open(vault),true);
  ctx.lockSequence++;vault.unlocked=false;fail(Error('synthetic failure'));await Promise.resolve();await Promise.resolve();
  assert.deepEqual(events,['records:false','payroll','render','status']);
- assert.equal(await ctx.open(vault,[]),false);
+ assert.equal(await ctx.open(vault),false);
 });
 test('Income stays unknown while Payroll is loading; card outflow remains available',()=>{
  const period='2026-11',assets=emptyAssets();assets.cardNoUseMonths=[period];

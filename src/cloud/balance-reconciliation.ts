@@ -19,11 +19,9 @@ export interface BalanceReconciliation {
   accepted:boolean;
   provisionalEntries: number;
   provisionalDelta:number;
-  sameDayEntries: boolean;
   movements: BalanceMovement[];
   unmappedCard: boolean;
   payrollNotReady: boolean;
-  valuationMayChange: boolean;
   nisaOverlap?:boolean;
   oneTimeOverlap?:boolean;
 }
@@ -68,13 +66,12 @@ export function reconcileBalance(
   const pending=result.accounts[accountId].overdue;
   const provisionalEntries=pending?.count??0,provisionalDelta=pending?.delta??0;
   if(!Number.isSafeInteger(provisionalDelta))throw Error('未確認予定の合計額が大きすぎます。');
-  const sameDayEntries=movements.some(e=>e.included&&e.date===latestDay);
   const unmappedCard=(accountId==='rakuten-bank'||accountId==='mizuho-bank')&&
     records.some(r=>inInterval(r.statement.paymentDate??'')&&(r.statement.cardId===null||!cardDebitAccountOnDay(doc,r.statement.cardId,r.statement.paymentDate)));
   const acceptance=latest.reconciliationAcceptance;
   const accepted=!!acceptance&&acceptance.previousId===previous.id&&acceptance.predicted===predicted&&acceptance.actual===latest.balance&&difference!==0;
   return {accountId,previous,latest,previousDay,latestDay,predicted,actual:latest.balance,difference,accepted,
-    provisionalEntries,provisionalDelta,sameDayEntries,movements,unmappedCard:!!unmappedCard,
+    provisionalEntries,provisionalDelta,movements,unmappedCard:!!unmappedCard,
     payrollNotReady:!payrollReady&&(payrollDepositAccountOnDay(doc,latestDay,payrollDepositAccount)===accountId||payrollDepositAccountOnDay(doc,previousDay,payrollDepositAccount)===accountId||!!doc.payrollDepositAccountHistory?.some(h=>h.effectiveOn>previousDay&&h.effectiveOn<=latestDay&&h.accountId===accountId)),
-    valuationMayChange:accountId==='nisa',...(result.accounts[accountId].oneTimeOverlap?{oneTimeOverlap:true}:{}),...(result.accounts[accountId].nisaOverlap?{nisaOverlap:true}:{})};
+    ...(result.accounts[accountId].oneTimeOverlap?{oneTimeOverlap:true}:{}),...(result.accounts[accountId].nisaOverlap?{nisaOverlap:true}:{})};
 }

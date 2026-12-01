@@ -4,11 +4,12 @@ export type FinancePhase =
   | 'vault.lock-acquire' | 'vault.lock-release' | 'vault.lock-inspect' | 'vault.lock-revalidate'
   | 'startup.auth' | 'startup.discover'
   | 'vault.auto-unlock' | 'vault.manual-unlock'
-  | 'vault.load-all' | 'vault.years' | 'vault.rules' | 'vault.assets'
+  | 'vault.load-all' | 'vault.load-scoped' | 'vault.years' | 'vault.rules' | 'vault.assets'
+  | 'payroll.year-decode'
   | 'vault.refresh'
   | 'vault.rule-commit' | 'vault.asset-commit' | 'vault.year-commit'
   | 'vault.save-batch' | 'vault.delete-record' | 'vault.encrypted-upload'
-  | 'ui.home.overview' | 'ui.analysis.aggregate'
+  | 'ui.home.overview' | 'ui.analysis.aggregate' | 'ui.fixed-cost.calculate'
   | 'ui.home.render' | 'ui.home.points'
   | 'ui.analysis.render' | 'ui.analysis.points' | 'ui.analysis.chart';
 export type FinanceRequestKind = 'graph.get' | 'graph.write' | 'graph.download' | 'graph.upload-chunk';

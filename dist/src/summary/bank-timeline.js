@@ -1,12 +1,13 @@
 import { reconcileNisaMovements } from '../cloud/nisa-movements.js';
 import { matchingNisaRows } from '../cloud/asset-projection.js';
-import { prepareFixedCostCalculation } from '../fixed-costs/rule-fixed-costs.js';
+import { prepareFixedCostCalculation, unknownFixedCostScopes } from '../fixed-costs/rule-fixed-costs.js';
 import { recurringForCalculation } from '../fixed-costs/payment-history.js';
 /** Read-only, event-by-event projection for the explicitly selected bank account.
  * No transaction is marked as bank-confirmed, and no debit account is inferred. */
 import { isOverdueOneTime, overdueAccountImpact, cardDebitAccountOnDay, payrollDepositAccountOnDay, recurringOneTimeMatch } from '../cloud/assets.js';
 import { payrollRole, payrollRoleLabel, payrollCoversRecurringSalary, recurringSalaryRole, reconcileManualSalary, manualMainSalaryInMonth } from '../cloud/payroll-income.js';
 import { expectedMainSalaries } from '../cloud/salary-projection.js';
+import { preparePayrollBalanceWarnings } from '../cloud/salary-estimate.js';
 import { recurringInMonth } from '../cloud/recurring-schedule.js';
 import { monthlyReport } from './monthly-summary.js';
 import { cardFixedForecast, estimatedMizuhoFunding, unresolvedCardAffectsAccount } from '../cloud/card-fixed-estimates.js';
@@ -48,7 +49,8 @@ export function bankTimeline(period, source, today, work) {
                 continue;
             const account = cardDebitAccountOnDay(assets, card.cardId, card.paymentDate);
             if (!account) {
-                missing.add(card.name);
+                if (card.paymentDate > start && card.paymentDate <= end)
+                    missing.add(card.name);
                 continue;
             }
             if (account === 'rakuten-bank')
@@ -75,7 +77,7 @@ export function bankTimeline(period, source, today, work) {
         }
     }
     const fixed = prepareFixedCostCalculation(source, today), fixedAssets = fixed.assets;
-    const { bills: estimatedBills, unknownTimingCards } = cardFixedForecast(fixedAssets, source.records, today, end);
+    const { bills: estimatedBills, unknownTimingFrom } = cardFixedForecast(fixedAssets, source.records, today, end);
     for (const bill of estimatedBills) {
         if (cardDebitAccountOnDay(assets, bill.cardId, bill.paymentDate) === 'rakuten-bank')
             add({ date: bill.paymentDate, title: bill.name, amount: -bill.amount, kind: 'card', provisional: true });
@@ -92,12 +94,13 @@ export function bankTimeline(period, source, today, work) {
         if (delta)
             add({ date: entry.date, title: `${entry.name}${entry.status === 'planned' ? '（予定）' : ''}`, amount: delta, kind: 'one-time' });
     }
+    const salaryEstimates = source.payroll.ready ? expectedMainSalaries(source.payroll.entries, today, end) : [];
     if (source.payroll.ready) {
         for (const entry of source.payroll.entries) {
             if (entry.paidOn > start && entry.paidOn <= end && payrollDepositAccountOnDay(assets, entry.paidOn) === 'rakuten-bank')
                 add({ date: entry.paidOn, title: `${payrollRoleLabel(payrollRole(entry))} · ${entry.kind === 'bonus' ? '賞与' : entry.kind === 'adjustment' ? '調整' : '給与'}`, amount: entry.netPay, kind: 'salary' });
         }
-        for (const item of expectedMainSalaries(source.payroll.entries, today, end)) {
+        for (const item of salaryEstimates) {
             if (payrollDepositAccountOnDay(assets, item.date) !== 'rakuten-bank')
                 continue;
             if (manualMainSalaryInMonth(assets.oneTime, item.date, 'rakuten-bank') || assets.recurring.some(r => r.toAccountId === 'rakuten-bank' && recurringSalaryRole(r) === 'main' &&
@@ -152,8 +155,8 @@ export function bankTimeline(period, source, today, work) {
     if (!Number.isSafeInteger(current + overdue.delta) || !Number.isSafeInteger(current + overdue.debit))
         throw Error('未確認予定を含む予測額が大きすぎます。');
     return { startDay: start, startBalance: baseline.balance, endBalance: current, minimum, days,
-        missingCardAccounts: [...missing], warning: [salaryPlan.ambiguous.some(e => e.toAccountId === 'rakuten-bank' && e.date > start && e.date <= end) ? '単発給与とPayrollの対応が不明です。重複候補を含む参考値です。' : null, ambiguousRecurring ? '単発入出金と定期予定の対応が不明です。重複候補を含む参考値です。' : null, nisaPlan.ambiguousFor('rakuten-bank', start, end).length ? 'NISA積立の対応が不明なため、両方の経路を含む参考値です。' : null, conservativeShortage ? '未確認入金を除き、未確認出金を考慮すると残高が不足する可能性があります。' : null, overdue.count ? `期限経過・未確認 ${overdue.count}件。すべて実行された場合の月末参考値：${(current + overdue.delta).toLocaleString('ja-JP')}円` : null, payrollDepositAccountOnDay(assets, end) !== 'rakuten-bank' ? '給与振込先が楽天銀行以外、または未設定です。' : !source.payroll.ready ? 'Payroll未連携のため給与は含みません。' : null,
-            (end >= today && fixed.views.some(x => x.status === 'active' && (x.usage ? x.usage.average === null || x.usage.average > 0 && !x.usage.cards.some(c => c.amount > 0) : !x.charge))) ? '一部のカード固定費は明細未取得・照合不可のため、予測に含まれていません。' : null,
-            unresolvedCardAffectsAccount(fixedAssets, unknownTimingCards, today, end, 'rakuten-bank') ? '引落日が不明なカード固定費は予測に含まれていません。' : null,
-            estimatedBills.some(b => { const funding = mizuhoTransferForBill(b, assets); return !!funding && funding.date < today; }) ? '推定請求の送金予定日が経過しているため、仮の送金は未反映です。' : null].filter(Boolean).join(' ') || null };
+        missingCardAccounts: [...missing], warning: [salaryPlan.ambiguous.some(e => e.toAccountId === 'rakuten-bank' && e.date > start && e.date <= end) ? '単発給与とPayrollの対応が不明です。重複候補を含む参考値です。' : null, ambiguousRecurring ? '単発入出金と定期予定の対応が不明です。重複候補を含む参考値です。' : null, nisaPlan.ambiguousFor('rakuten-bank', start, end).length ? 'NISA積立の対応が不明なため、両方の経路を含む参考値です。' : null, conservativeShortage ? '未確認入金を除き、未確認出金を考慮すると残高が不足する可能性があります。' : null, overdue.count ? `期限経過・未確認 ${overdue.count}件。すべて実行された場合の月末参考値：${(current + overdue.delta).toLocaleString('ja-JP')}円` : null, ...preparePayrollBalanceWarnings(source, today, salaryEstimates)(start, end, 'rakuten-bank'),
+            end > start && unknownFixedCostScopes(source, fixed.views).some(scope => unresolvedCardAffectsAccount(fixedAssets, scope.cards, today, end, 'rakuten-bank')) ? '一部のカード固定費は明細未取得・照合不可のため、予測に含まれていません。' : null,
+            end > start && [...unknownTimingFrom].some(([cardId, first]) => unresolvedCardAffectsAccount(fixedAssets, new Set([cardId]), first, end, 'rakuten-bank')) ? '引落日が不明なカード固定費は予測に含まれていません。' : null,
+            estimatedBills.some(b => { const funding = mizuhoTransferForBill(b, assets); return !!funding && funding.date > start && funding.date <= end && funding.date < today; }) ? '推定請求の送金予定日が経過しているため、仮の送金は未反映です。' : null].filter(Boolean).join(' ') || null };
 }

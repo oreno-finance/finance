@@ -3,8 +3,13 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { LiveVault } from './helpers/coordinated-vault.mjs';
 import { GraphError } from '../dist/src/cloud/onedrive-api.js';
+import {homeOverview} from '../dist/src/home/overview.js';
+import {analysisYearSelection,monthlyYearSelection} from '../dist/src/cloud/layout.js';
+import {monthlyReport} from '../dist/src/summary/monthly-summary.js';
+import {annualAnalytics,priorYearAnalytics} from '../dist/src/analysis/period-analytics.js';
+import {bankTimeline} from '../dist/src/summary/bank-timeline.js';
 import { emptyDocument } from '../dist/src/cloud/merge.js';
-import { encryptDocument, deriveCloudKey, freshSalt } from '../dist/src/cloud/cloud-crypto.js';
+import { encryptDocument, deriveCloudKey, freshSalt, encryptIndex, decryptIndex, parseIndexEnvelope } from '../dist/src/cloud/cloud-crypto.js';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const secret='password-of-test-12345';
@@ -711,7 +716,8 @@ test('M201: an active foreign save prevents ordinary refresh from publishing its
  const [a,b,mock]=drivers();await a.create(secret);await b.unlock(secret);const prior=b.readonlyRecords();
  mock.inspectVaultMutationLock=async()=>({state:'present',createdAt:null});
  await assert.rejects(b.refresh(),/保存操作が進行中/);assert.strictEqual(b.readonlyRecords(),prior);
- mock.inspectVaultMutationLock=async()=>({state:'absent',createdAt:null});await b.refresh();
+ let probes=0;mock.inspectVaultMutationLock=async()=>({state:++probes===1?'present':'absent',createdAt:null});
+ await b.refresh();assert.equal(probes,4);assert.equal(b.recoveryOnly,false);
 });
 
 test('M201: unlocking under a residual marker authenticates only for recovery, never publishes intermediate finances',async()=>{
@@ -893,7 +899,19 @@ test('cold unlock preserves all three lock observations and closing metadata fen
  await b.unlock(secret);assert.deepEqual(events,['lock','cold-list','lock','closing-list','lock']);
  events.length=0;await b.refresh();assert.deepEqual(events,['lock','closing-list','lock','closing-list','lock']);
  let probes=0;mock.inspectVaultMutationLock=async()=>({state:++probes===2?'present':'absent',createdAt:null});
- await assert.rejects(b.refresh(),/保存ロック/);assert.equal(b.records()[0].id,'saved');
+ await b.refresh();assert.equal(probes,5);assert.equal(b.records()[0].id,'saved');
+ // Reuse a prefetched index only for the first attempt. A new year is committed while waiting.
+ const savedKey=b.verifiedBrowserKey(),initial=await mock.readFinanceIndex();b.lock();
+ let checks=0;const inspect=async()=>{
+  if(++checks===1){
+   mock.inspectVaultMutationLock=async()=>({state:'absent',createdAt:null});
+   try{await a.saveBatch([{id:'new-year',statement:statement('2027-01')}]);}finally{mock.inspectVaultMutationLock=inspect;}
+   return {state:'present',createdAt:null};
+  }
+  return {state:'absent',createdAt:null};
+ };mock.inspectVaultMutationLock=inspect;
+ await b.unlockBrowserKey(savedKey,initial);assert.equal(b.recoveryOnly,false);assert.deepEqual(b.records().map(x=>x.id).sort(),['new-year','saved']);
+ assert.equal(checks,4);
 });
 
 test('existing-year PDF batch reuses the asset verification performed in its own write lease',async()=>{
@@ -938,4 +956,291 @@ test('confirmation-only rejects a conditional write conflict without reusing a s
  let attempts=0;mock.writeYearVault=async()=>{attempts++;throw new GraphError(412,'preconditionFailed');};
  await assert.rejects(a.saveBatch([{id:'confirm-conflict',statement:{...prior,confirmation:'confirmed'}}]),/確定する明細が更新/);
  assert.equal(attempts,1);assert.equal(a.records()[0].statement.confirmation,'provisional');assert.equal(a.hasPendingYearBatch,false);
+});
+
+// Real encryption/decryption and the production reader, with a synthetic Graph
+// directory. The SPA remains full-read until its consumers are scope-aware.
+test('scoped year reader: cold legacy discovery, selective reads, stale hints and all-year closing fence',async()=>{
+ const [, ,mock]=drivers();
+ const salt=freshSalt(),key=await deriveCloudKey(secret,salt);
+ const years=Array.from({length:10},(_,i)=>String(2017+i));
+ const docFor=(year,changes={})=>({...emptyDocument(),records:[{id:`bill-${year}`,statement:{...statement(`${year}-07`),paymentDate:`${year}-07-27`,rows:[{id:'r',usedOn:`${year}-06-15`,merchant:'fixture',amount:100}],...changes}}]});
+ for(const year of years)await mock.writeYearVault(year,await encryptDocument(docFor(year),key,salt),null);
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years},key,salt),null);
+ const selection={years:['2025','2026'],periods:[{first:'2025-01',last:'2026-12'}]};
+ const cold=new LiveVault(mock);mock.calls=[];
+ const legacy=await cold.readYearSnapshot(key,salt,undefined,()=>{},selection);
+ assert.equal(legacy.documents.size,10);assert.equal(legacy.index.coverage.length,10);
+ assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,10);
+ // The display reader persists verified hints itself, without changing any year.
+ await cold.unlock(secret);mock.calls=[];
+ const same=cold.readDisplayYears(selection),parallel=cold.readDisplayYears(selection);
+ assert.equal(same,parallel);
+ const view=await same;assert.equal(view.availableYears.length,10);assert.equal(view.loadedYears.length,10);
+ assert.equal(cold.records().length,10);assert.ok(Object.isFrozen(view.records[0].statement));
+ assert.deepEqual(mock.calls,['index:finance']);
+ const persisted=await decryptIndex(parseIndexEnvelope((await mock.readFinanceIndex()).text),key);
+ assert.equal(persisted.coverage.length,10);
+ mock.calls=[];const cached=await cold.readDisplayYears(selection);
+ assert.deepEqual(cached.loadedYears,['2025','2026']);assert.equal(cached.records.length,2);
+ assert.deepEqual(mock.calls,[]);assert.equal(cold.records().length,10);
+ const next=new LiveVault(mock);mock.calls=[];
+ const selected=await next.readYearSnapshot(key,salt,undefined,()=>{},selection);
+ assert.deepEqual([...selected.documents.keys()],['2025','2026']);
+ assert.equal(selected.files.size,10);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2025','read:2026']);
+ await next.readClosingYearMetadata(selected.indexRef,selected.files,()=>{});
+ assert.equal(next.unlocked,false,'scoped read cannot silently publish a writable vault');
+ // Older writer updates a skipped shard with a payment in the selected range.
+ await mock.writeYearVault('2017',await encryptDocument(docFor('2017',{paymentDate:'2026-03-27'}),key,salt),await mock.readYearVault('2017'));
+ await assert.rejects(next.readClosingYearMetadata(selected.indexRef,selected.files,()=>{}),/更新/);
+ mock.calls=[];
+ const changed=await next.readYearSnapshot(key,salt,undefined,()=>{},selection);
+ assert.deepEqual([...changed.documents.keys()],['2017','2025','2026']);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2017','read:2025','read:2026']);
+ assert.equal(changed.index.coverage.find(c=>c.year==='2017').payment.last,'2026-03');
+ // The ordinary write/management reader remains complete, including tombstones.
+ const full=await next.readCurrent(key,salt);
+ assert.equal(full.shards.size,10);
+ // An indexed but missing unselected year is a recovery error, not empty data.
+ mock.store.files.delete('year:2018');
+ await assert.rejects(next.readYearSnapshot(key,salt,undefined,()=>{},selection),/2018.*ありません/);
+});
+
+test('scoped year reader retains cross-year duplicate peers, undated and orphan shards',async()=>{
+ const [, ,mock]=drivers();const salt=freshSalt(),key=await deriveCloudKey(secret,salt);
+ const records=[['2019','duplicate','2019-02','2019-02-27'],['2024','other','2024-07','2026-01-27'],['2026','duplicate','2026-02','2026-02-27'],['undated','unknown',null,null],['2020','unused','2020-01','2020-01-27']];
+ for(const [year,id,billingMonth,paymentDate] of records){
+  const statementValue={...statement(billingMonth),paymentDate,rows:[{id:'r',usedOn:billingMonth?`${billingMonth}-01`:'unknown',merchant:'fixture',amount:100}]};
+  await mock.writeYearVault(year,await encryptDocument({...emptyDocument(),records:[{id,statement:statementValue}]},key,salt),null);
+ }
+ // The undated shard was committed but index registration failed.
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:records.map(r=>r[0]).filter(y=>y!=='undated')},key,salt),null);
+ const vault=new LiveVault(mock),selection={years:['2026'],periods:[{first:'2026-01',last:'2026-12'}]};
+ const first=await vault.readYearSnapshot(key,salt,undefined,()=>{},selection);
+ assert.ok(first.index.years.includes('undated'));
+ await mock.writeFinanceIndex(await encryptIndex(first.index,key,salt),await mock.readFinanceIndex());
+ mock.calls=[];
+ const result=await vault.readYearSnapshot(key,salt,undefined,()=>{},selection);
+ assert.deepEqual([...result.documents.keys()].sort(),['2019','2024','2026','undated']);
+ assert.ok(!mock.calls.includes('read:2020'));
+ await vault.readClosingYearMetadata(result.indexRef,result.files,()=>{});
+});
+
+
+test('scoped index publication checks every year under the existing write lock, and never changes the edit baseline',async()=>{
+ const [a,,mock]=drivers();await a.create(secret);
+ await a.saveBatch([{id:'recent',statement:statement('2026-11')}]);
+ const key=a.verifiedBrowserKey().key,salt=a.verifiedBrowserKey().salt;
+ const initial=await mock.readFinanceIndex();
+ assert.equal((await decryptIndex(parseIndexEnvelope(initial.text),key)).coverage.length,1,'new year registration includes the verified hint without an extra write');
+ // Emulate an old writer removing optional hints.
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:['2026']},key,salt,null,true),initial);
+ const before=await mock.readFinanceIndex();mock.failIndex=true;
+ await assert.rejects(a.readDisplayYears({years:['2026']}),/index outage/);
+ assert.deepEqual(await mock.readFinanceIndex(),before);assert.equal(a.records()[0].id,'recent');
+ assert.equal(a.activeMutation,null);mock.failIndex=false;
+ const result=await a.readDisplayYears({years:['2026']});assert.equal(result.records.length,1);
+ const valid=await mock.readFinanceIndex();assert.notEqual(valid.etag,before.etag);
+ // An intervening index write between discovery and persistence must not be overwritten.
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:['2026']},key,salt,null,true),valid);
+ const write=mock.writeFinanceIndex.bind(mock);const persist=a.persistYearCoverage.bind(a);
+ a.persistYearCoverage=async(...args)=>{const current=await mock.readFinanceIndex();await write(current.text,current);return persist(...args);};
+ await assert.rejects(a.readDisplayYears({years:['2026']}),/索引が更新/);
+ assert.equal(a.records()[0].id,'recent');assert.equal(a.activeMutation,null);
+ a.persistYearCoverage=persist;const retry=await a.readDisplayYears({years:['2026']});assert.equal(retry.records.length,1);
+ a.lock();await assert.rejects(a.readDisplayYears({years:['2026']}),/解除/);
+ assert.equal(a.displayShards.size,0);
+});
+
+// The production Home opening APIs must keep the partial records out of the
+// editable baseline and preserve Home's calculation on a long-lived vault.
+test('Home opening: legacy index migration, cold selective unlock, parity and full promotion',async()=>{
+ const [, ,mock]=drivers(),salt=freshSalt(),key=await deriveCloudKey(secret,salt),today='2026-12-01';
+ const years=Array.from({length:10},(_,i)=>String(2017+i));
+ const docFor=year=>({...emptyDocument(),records:[{id:`bill-${year}`,statement:{...statement(`${year}-07`),paymentDate:`${year}-07-27`,rows:[{id:'r',usedOn:`${year}-06-15`,merchant:'fixture',amount:100}]}}]});
+ for(const year of years)await mock.writeYearVault(year,await encryptDocument(docFor(year),key,salt),null);
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years},key,salt),null);
+ const first=new LiveVault(mock);mock.calls=[];await first.openHomeWithPassphrase(secret,today);
+ assert.equal(first.hasCompleteRecords,true);assert.equal(first.records().length,10);
+ assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,10);
+ const cold=new LiveVault(mock);mock.calls=[];await cold.openHomeWithBrowserKey(first.verifiedBrowserKey(),today);
+ assert.equal(cold.unlocked,true);assert.equal(cold.hasCompleteRecords,false);
+ assert.deepEqual(cold.scopedOpening.loadedYears,['2024','2025','2026']);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2024','read:2025','read:2026']);
+ const overview=(vault,records)=>homeOverview({records,rules:vault.merchantRules(),categories:vault.merchantCategories(),assets:vault.assetSettings(),payroll:{ready:false,syncedAt:null,entries:[]}},today);
+ assert.deepEqual(overview(cold,cold.scopedOpening.records),overview(first,first.readonlyRecords()));
+ assert.throws(()=>cold.records(),/全年度/);assert.throws(()=>cold.readonlyRecords(),/全年度/);
+ mock.calls=[];await assert.rejects(cold.saveBatch([{id:'new',statement:statement()}]),/全年度/);
+ assert.ok(!mock.calls.some(x=>x.startsWith('year:')||x.startsWith('index:')));
+ mock.calls=[];await cold.refreshScopedOpening(today);assert.equal(cold.hasCompleteRecords,false);assert.ok(!mock.calls.some(x=>x.startsWith('read:')));
+ // Cached current-year scopes are usable immediately, while historical comparisons fetch only missing shards.
+ const currentScope=analysisYearSelection('month','2026-12',6,2026,'2026-12');
+ mock.calls=[];assert.ok(cold.cachedDisplayYears(currentScope));assert.deepEqual(mock.calls,[]);
+ assert.deepEqual(cold.cachedDisplayYears({...currentScope,latestCardEvidence:true}).loadedYears,['2026']);assert.deepEqual(mock.calls,[]);
+ const historic=analysisYearSelection('year','2021-12',6,2021,'2026-12');
+ assert.equal(cold.cachedDisplayYears(historic),null);
+ const view=await cold.readDisplayYears(historic);
+ assert.deepEqual(view.loadedYears,['2020','2021']);assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2020','read:2021']);
+ const source=(records)=>({records,rules:cold.merchantRules(),categories:cold.merchantCategories(),assets:cold.assetSettings(),payroll:{ready:false,syncedAt:null,entries:[]},currentDay:today});
+ assert.deepEqual(annualAnalytics(source(view.records),2021,'2026-12'),annualAnalytics(source(first.readonlyRecords()),2021,'2026-12'));
+ assert.deepEqual(priorYearAnalytics(source(view.records),2021,'2026-12'),priorYearAnalytics(source(first.readonlyRecords()),2021,'2026-12'));
+ mock.calls=[];assert.strictEqual(cold.cachedDisplayYears(historic),view);assert.deepEqual(mock.calls,[]);
+ const monthly=monthlyYearSelection('2021-07',today,cold.assetSettings(),false);
+ const monthView=cold.cachedDisplayYears(monthly);assert.ok(monthView);assert.deepEqual(mock.calls,[]);
+ assert.deepEqual(monthlyReport('2021-07',source(monthView.records)),monthlyReport('2021-07',source(first.readonlyRecords())));
+ assert.deepEqual(bankTimeline('2021-07',source(monthView.records),today),bankTimeline('2021-07',source(first.readonlyRecords()),today));
+ assert.equal(cold.hasCompleteRecords,false);assert.throws(()=>cold.records(),/全年度/);
+ // Settings writes are independent of statement coverage; their ETags and
+ // existing exclusive mutation lease still protect concurrent writers.
+ mock.readMerchantRules=async()=>mock.read('rules','settings');
+ mock.writeMerchantRules=async(text,ref)=>{mock.write('rules','settings',text,ref);return mock.read('rules','settings');};
+ mock.readAssetSettings=async()=>mock.read('assets','settings');
+ mock.writeAssetSettings=async(text,ref)=>{mock.write('assets','settings',text,ref);return mock.read('assets','settings');};
+ const savedYears=structuredClone([...mock.store.files].filter(([name])=>name.startsWith('year:')));
+ const rule={id:'fixture-rule',pattern:'fixture shop',mode:'exact',displayName:'',cardId:null,categoryId:null,priority:100,enabled:true};
+ mock.calls=[];await cold.upsertMerchantRule(rule);await cold.setBirthMonth('1990-01');
+ assert.equal(cold.hasCompleteRecords,false);assert.equal(cold.merchantRules()[0].id,rule.id);assert.equal(cold.assetSettings().birthMonth,'1990-01');
+ assert.ok(!mock.calls.some(x=>/^(read|year):/.test(x)));assert.deepEqual([...mock.store.files].filter(([name])=>name.startsWith('year:')),savedYears);
+ mock.calls=[];await cold.setCardNoUseMonth('2026-01',true);
+ assert.equal(cold.hasCompleteRecords,false);assert.ok(cold.assetSettings().cardNoUseMonths.includes('2026-01'));
+ assert.ok(!mock.calls.some(x=>x.startsWith('read:')||x.startsWith('year:')));
+ await assert.rejects(cold.setCardNoUseMonth('2026-07',true),/カード明細がある月/);
+ await cold.setCardNoUseMonth('2026-01',false);assert.ok(!cold.assetSettings().cardNoUseMonths.includes('2026-01'));
+ // An acknowledged write whose reply is lost must retain the previous edit
+ // baseline until explicit recovery, even when promoting a scoped opening.
+ const write=mock.writeMerchantRules;mock.writeMerchantRules=async(...args)=>{await write(...args);throw new Error('fixture lost reply');};
+ await assert.rejects(cold.upsertMerchantRule({...rule,displayName:'updated fixture'}),e=>e.name==='CloudWriteUncertainError');
+ assert.equal(cold.hasSettingsWriteRecovery,true);assert.equal(cold.merchantRules()[0].displayName,'');
+ mock.writeMerchantRules=write;
+ mock.calls=[];await cold.completeScopedOpening();assert.equal(cold.hasCompleteRecords,true);assert.equal(cold.records().length,10);
+ assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,5);
+ assert.equal(cold.merchantRules()[0].displayName,'');assert.equal(cold.hasSettingsWriteRecovery,true);
+ await cold.refreshSettingsDraft(()=>true);
+ assert.equal(cold.hasSettingsWriteRecovery,false);assert.equal(cold.merchantRules()[0].displayName,'updated fixture');
+ assert.deepEqual([...mock.store.files].filter(([name])=>name.startsWith('year:')),savedYears);
+ cold.lock();assert.equal(cold.scopedOpening,null);assert.equal(cold.displayShards.size,0);
+});
+
+// A partial view can change one existing year without promoting the vault.
+test('scoped existing statement edit, delete and original read retain other years and reject stale baselines',async()=>{
+ const [writer,,mock,store]=drivers(),today='2026-12-01',years=Array.from({length:10},(_,i)=>String(2017+i));
+ const bill=year=>({...statement(`${year}-07`),paymentDate:`${year}-07-27`,rows:[{id:'r',usedOn:`${year}-06-15`,merchant:'fixture',amount:100}]});
+ await writer.create(secret);
+ const bytes=new Uint8Array([37,80,68,70,1]);
+ await writer.saveBatch(years.map(year=>year==='2020'?{id:`bill-${year}`,statement:{...bill(year),sourceKind:'pdf'},source:{bytes,mime:'application/pdf'}}:{id:`bill-${year}`,statement:bill(year)}));
+ const first=new LiveVault(mock);await first.openHomeWithPassphrase(secret,today);
+ const partial=new LiveVault(mock);await partial.openHomeWithBrowserKey(first.verifiedBrowserKey(),today);
+ assert.equal(partial.hasCompleteRecords,false);
+ const view=await partial.readDisplayYears({years:['2020']});const oldRecord=view.records[0],old=oldRecord.statement;
+ const untouched=structuredClone([...store.files].filter(([name])=>name.startsWith('year:')&&name!=='year:2020'));
+ mock.calls=[];assert.deepEqual(await partial.original('bill-2020'),bytes);assert.deepEqual(mock.calls,[]);
+ const edited=structuredClone(old);edited.rows[0].merchant='edited fixture';
+ mock.calls=[];await assert.rejects(partial.editDisplayedStatement('bill-2020',{...oldRecord,originalId:'stale-original'},edited,today),/更新/);assert.deepEqual(mock.calls,[]);
+ mock.calls=[];await partial.editDisplayedStatement('bill-2020',oldRecord,edited,today);
+ assert.equal(partial.hasCompleteRecords,false);assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ assert.ok(mock.calls.filter(x=>x.startsWith('read:')).every(x=>x==='read:2020'));
+ assert.equal(partial.cachedDisplayYears({years:['2020']}).records[0].statement.rows[0].merchant,'edited fixture');
+ assert.deepEqual([...store.files].filter(([name])=>name.startsWith('year:')&&name!=='year:2020'),untouched);
+ await assert.rejects(partial.editDisplayedStatement('bill-2020',oldRecord,null,today),/更新/);
+ await writer.refresh();const remote=writer.records().find(r=>r.id==='bill-2020').statement;remote.rows[0].merchant='remote fixture';await writer.saveBatch([{id:'bill-2020',statement:remote}]);
+ mock.calls=[];await assert.rejects(partial.editDisplayedStatement('bill-2020',{...oldRecord,statement:edited},null,today),/別端末/);assert.ok(!mock.calls.some(x=>x.startsWith('year:')));
+ // A fresh view sees the updated statement; deletion must preserve tombstones and originals.
+ await partial.refreshScopedOpening(today);const current=(await partial.readDisplayYears({years:['2020']})).records[0];
+ assert.equal(current.statement.rows[0].merchant,'remote fixture');mock.calls=[];
+ await partial.editDisplayedStatement('bill-2020',current,null,today);
+ assert.equal(partial.hasCompleteRecords,false);assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ assert.equal(partial.cachedDisplayYears({years:['2020']}).records.length,0);
+ assert.deepEqual([...store.files].filter(([name])=>name.startsWith('year:')&&name!=='year:2020'),untouched);
+ assert.equal(store.originals.size,1);await writer.refresh();assert.ok(!writer.records().some(r=>r.id==='bill-2020'));
+ assert.ok(writer.shards.get('2020').document.deleted.includes('bill-2020'));
+ // A response lost after commit is not retried from the now-invalid display baseline.
+ const recent=(await partial.readDisplayYears({years:['2025']})).records[0];
+ const write=mock.writeYearVault.bind(mock);mock.writeYearVault=async(...args)=>{await write(...args);throw new Error('fixture lost reply');};
+ mock.calls=[];await assert.rejects(partial.editDisplayedStatement('bill-2025',recent,null,today),error=>error.name==='CloudWriteUncertainError');
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2025']);
+ await assert.rejects(partial.editDisplayedStatement('bill-2025',recent,null,today),/最新データ/);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2025']);
+ mock.writeYearVault=write;await partial.refreshScopedOpening(today);
+ assert.equal(partial.cachedDisplayYears({years:['2025']}).records.length,0);
+});
+
+test('scoped single-bill import, new-year creation and reviewed PDF replacement preserve unrelated shards',async()=>{
+ const [writer,,mock,store]=drivers(),today='2026-12-01',years=Array.from({length:10},(_,i)=>String(2017+i));
+ const bill=(year,month='07')=>({...statement(`${year}-${month}`),paymentDate:`${year}-${month}-27`,rows:[{id:'r',usedOn:`${year}-${month}-01`,merchant:'fixture',amount:100}]});
+ await writer.create(secret);
+ await writer.saveBatch(years.map(year=>({id:`bill-${year}`,statement:bill(year)})));
+ const first=new LiveVault(mock);await first.openHomeWithPassphrase(secret,today);
+ const partial=new LiveVault(mock);await partial.openHomeWithBrowserKey(first.verifiedBrowserKey(),today);
+ const untouched=structuredClone([...store.files].filter(([name])=>name.startsWith('year:')&&name!=='year:2020'));
+ const incoming={...bill('2020','08'),sourceKind:'pdf'},source={bytes:new Uint8Array([37,80,68,70,2]),mime:'application/pdf'};
+ mock.calls=[];await assert.rejects(partial.saveDisplayedImport(incoming,today),/不正な取込/);assert.deepEqual(mock.calls,[]);
+ const id=await partial.saveDisplayedImport(incoming,today,undefined,source);
+ assert.equal(partial.hasCompleteRecords,false);assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ assert.ok(mock.calls.filter(x=>x.startsWith('read:')).every(x=>x==='read:2020'));
+ assert.deepEqual(await partial.original(id),source.bytes);
+ const reviewed=(await partial.readDisplayYears({years:['2020']})).records.find(r=>r.id===id);
+ assert.ok(reviewed.originalSha256);
+ const replacement={...incoming,rows:[{...incoming.rows[0],merchant:'new original'}]};
+ const replacementSource={bytes:new Uint8Array([37,80,68,70,3]),mime:'application/pdf'};
+ mock.calls=[];await assert.rejects(partial.saveDisplayedImport(replacement,today,undefined,replacementSource),/重複/);
+ assert.ok(!mock.calls.some(x=>x.startsWith('year:')||x.startsWith('original:')));
+ await assert.rejects(partial.saveDisplayedImport({...replacement,billingMonth:'2019-08'},today,reviewed,replacementSource),/年度移動/);
+ mock.calls=[];assert.equal(await partial.saveDisplayedImport(replacement,today,reviewed,replacementSource),id);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ assert.deepEqual(await partial.original(id),replacementSource.bytes);assert.equal(store.originals.size,2);
+ await assert.rejects(partial.saveDisplayedImport(replacement,today,reviewed,replacementSource),/更新/);
+ assert.deepEqual([...store.files].filter(([name])=>name.startsWith('year:')&&name!=='year:2020'),untouched);
+ await writer.refresh();const stored=writer.records().find(r=>r.id===id);assert.equal(stored.statement.rows[0].merchant,'new original');assert.notEqual(stored.originalId,reviewed.originalId);
+ // A lost reply must invalidate the selection and must not silently create a duplicate on retry.
+ const write=mock.writeYearVault.bind(mock);mock.writeYearVault=async(...args)=>{await write(...args);throw new Error('fixture lost reply');};
+ const uncertain=bill('2020','09');mock.calls=[];
+ await assert.rejects(partial.saveDisplayedImport(uncertain,today),e=>e.name==='CloudWriteUncertainError');
+ await assert.rejects(partial.saveDisplayedImport(uncertain,today),/最新データ/);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ mock.writeYearVault=write;await partial.refreshScopedOpening(today);
+ await assert.rejects(partial.saveDisplayedImport(uncertain,today),/重複/);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ // A first statement for an absent year uses the same conditional create and index publication.
+ mock.calls=[];const newId=await partial.saveDisplayedImport(bill('2016'),today);
+ assert.equal(partial.hasCompleteRecords,false);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2016']);
+ assert.ok(mock.calls.filter(x=>x.startsWith('read:')).every(x=>x==='read:2016'));
+ assert.ok(partial.displayAvailableYears().includes('2016'));
+ assert.equal((await partial.readDisplayYears({years:['2016']})).records[0].id,newId);
+ // Even a definite index failure occurs AFTER the year write; never report it as a rejected bill.
+ mock.failIndex=true;mock.calls=[];
+ await assert.rejects(partial.saveDisplayedImport(bill('2015'),today),e=>e.name==='CloudWriteUncertainError');
+ assert.ok(store.files.has('year:2015'));
+ await assert.rejects(partial.saveDisplayedImport(bill('2015'),today),/最新データ/);
+ mock.failIndex=false;await partial.refreshScopedOpening(today);
+ assert.ok(partial.displayAvailableYears().includes('2015'));
+ await assert.rejects(partial.saveDisplayedImport(bill('2015'),today),/重複/);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2015']);
+});
+
+// A monthly transfer acknowledgement is an asset setting, not an all-year edit.
+test('scoped funding acknowledgement verifies the relevant bill under the mutation lease without full-year promotion',async()=>{
+ const [writer,,mock,store]=drivers(),now=new Date(),prior=new Date(now.getFullYear(),now.getMonth()-1,1),month=`${prior.getFullYear()}-${String(prior.getMonth()+1).padStart(2,'0')}`,today=now.toLocaleDateString('sv-SE');
+ const bill=(period,amount=100)=>({...statement(period),paymentDate:`${period}-27`,statedTotal:amount,rows:[{id:'r',usedOn:`${period}-01`,merchant:'fixture',amount}]});
+ mock.readMerchantRules=async()=>mock.read('rules','settings');
+ mock.readAssetSettings=async()=>mock.read('assets','settings');
+ mock.writeAssetSettings=async(text,ref)=>{mock.write('assets','settings',text,ref);return mock.read('assets','settings');};
+ await writer.create(secret);await writer.saveBatch([...Array.from({length:10},(_,i)=>({id:`old-${i}`,statement:bill(`${prior.getFullYear()-i-1}-07`)})),{id:'reviewed-bill',statement:bill(month)}]);
+ const {emptyAssets}=await import('../dist/src/cloud/assets.js');const {encryptAssets}=await import('../dist/src/cloud/cloud-crypto.js');
+ const {key,salt}=writer.verifiedBrowserKey();
+ await mock.writeAssetSettings(await encryptAssets({...emptyAssets(),mizuhoTransferPlan:{enabled:true,leadDays:3,extraForSmallBills:true},cardDebitAccounts:{'rakuten-mizuho':'mizuho-bank'}},key,salt),null);
+ const partial=new LiveVault(mock);await partial.openHomeWithPassphrase(secret,today);
+ // The original writer published valid index hints; the cold opening remains partial.
+ assert.equal(partial.hasCompleteRecords,false);
+ const snapshot={billId:'reviewed-bill',billAmount:100,paymentDate:`${month}-27`,transferAmount:5000};
+ const {estimateMizuhoTransferAmount}=await import('../dist/src/cloud/mizuho-transfer.js');snapshot.transferAmount=estimateMizuhoTransferAmount(snapshot.billAmount,true);
+ mock.calls=[];await partial.setMizuhoFundingChecked(month,true,snapshot);
+ assert.equal(partial.hasCompleteRecords,false);assert.equal(partial.assetSettings().mizuhoFundingChecks[month].done,true);
+ assert.ok(mock.calls.every(x=>!x.startsWith('year:')&&(!x.startsWith('read:')||x===`read:${month.slice(0,4)}`)));
+ await partial.setMizuhoFundingChecked(month,false);assert.equal(partial.assetSettings().mizuhoFundingChecks[month].done,false);
+ await writer.refresh();await writer.saveBatch([{id:'reviewed-bill',statement:bill(month,200)}]);
+ mock.calls=[];await assert.rejects(partial.setMizuhoFundingChecked(month,true,snapshot),/請求内容が変更|最新データ/);
+ assert.ok(!mock.calls.some(x=>x==='assets:settings'||x.startsWith('year:')));
+ assert.equal(partial.hasCompleteRecords,false);assert.equal(partial.assetSettings().mizuhoFundingChecks[month].done,false);
 });

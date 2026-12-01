@@ -4,7 +4,7 @@ import { displayMerchant, normalizeMerchant, fixedRuleKey, fixedRuleMatchesKey, 
 import { cardRecurringKey, nisaRuleOnDay, type CardRecurringDecision } from '../cloud/assets.js';
 import type { MonthlySource } from '../summary/monthly-summary.js';
 import {contractMerchantKeys, contractPaymentHistory, paymentTermsOn, type ContractOrigin} from '../fixed-costs/payment-history.js';
-import { confirmedRecords } from '../importers/batch-policy.js';
+import { recordIssues, statementConflicts } from '../importers/batch-policy.js';
 import { CARDS } from "../models/types.js";
 
 export interface SubscriptionCandidate {
@@ -24,11 +24,15 @@ interface Group {cardId:string;merchant:string;values:Observation[]}
 function eligibleCardChargeGroups(source:MonthlySource,asOf:string,allowFuturePayment=false):Map<string,Group> {
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(asOf))throw new Error('検出対象の年月が不正です。');
   const groups=new Map<string,Group>();
-  for(const record of confirmedRecords(source.records)){
+  // Conflicts remain global: an old shard can invalidate a current record.
+  // But irrelevant payment periods need no expensive row-level validation.
+  const conflicts=statementConflicts(source.records);
+  for(const record of source.records){
     const s=record.statement;
-    if(!s.cardId||!validDate(s.paymentDate))continue;
+    if(s.confirmation!=='confirmed'||!s.cardId||!validDate(s.paymentDate))continue;
     const period=s.paymentDate!.slice(0,7);
     if((!allowFuturePayment&&period>asOf)||periodNumber(asOf)-periodNumber(period)>37)continue;
+    if(recordIssues(record,conflicts).length)continue;
     for(const row of s.rows){
       if(!Number.isSafeInteger(row.amount)||row.amount===0||!validDate(row.usedOn))continue;
       const nisa=nisaRuleOnDay(source.assets,row.usedOn);

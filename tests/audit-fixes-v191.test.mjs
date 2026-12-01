@@ -51,7 +51,7 @@ test('manager displays only card transactions while monthly summary retains recu
  assert.doesNotMatch(html,/id="manage-drilldown-breakdown"/);
  assert.doesNotMatch(main,/renderManagerDrilldownBreakdown/);
  assert.match(main,/支払月で絞り込み中 · カード取引のみ表示/);
- assert.match(main,/openRecurring:openRecurringForReview/);
+ assert.match(main,/openRecurring:id=>openRecurringForReview\(id\)/);
  assert.match(readFileSync('src/ui/assets-settings.ts','utf8'),/openRecurring:async\(id:string\)/);
  assert.match(readFileSync('src/ui/monthly-summary.ts','utf8'),/report\.recurringLines\.filter\(item=>item\.cardOverlap\)/);
 });

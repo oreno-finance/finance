@@ -27,7 +27,8 @@ test('invalid payment date is rejected if a non-null date is explicitly provided
 });
 test('CSV missing-date handling stays in the save gate, and settings can hydrate queued drafts',()=>{
  const source=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
- assert.match(source,/const date=csvPaymentDate\(meta\.cardId,meta\.billingMonth\)/);
+ assert.match(source,/const date=managerScoped\(\)\?null:csvPaymentDate\(meta\.cardId,meta\.billingMonth\)/);
+ assert.match(source,/await prepareImportEvidence\(s\);[\s\S]*?s\.paymentDate=csvPaymentDate\(s\.cardId,s\.billingMonth\)/);
  assert.match(source,/parseCardCsv\(text,file\.name,date\)/);
  assert.match(source,/function applyCsvPaymentSettings\(\)/);
  // Phase 3 skips rebuilding the hidden Import screen. It must apply saved CSV

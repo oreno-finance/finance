@@ -6,13 +6,13 @@ import { emptyDocument } from '../dist/src/cloud/merge.js';
 import { emptyRules } from '../dist/src/cloud/merchant-rules.js';
 import { emptyAssets } from '../dist/src/cloud/assets.js';
 
-const makeFiles = async () => {
+const makeFiles = async (withDebitHistory=false) => {
   const salt=freshSalt(),key=await deriveCloudKey('diagnostics-passphrase-for-tests',salt);
   const generation='2002a669-9cb4-41a6-9164-99d5f47f6df7';
   const index=await encryptIndex({format:'finance-cloud-index-v1',years:['2025']},key,salt,generation);
   const year=await encryptDocument(emptyDocument(),key,salt);
   const rules=await encryptRules(emptyRules(),key,salt);
-  const assets=await encryptAssets(emptyAssets(),key,salt);
+  const assets=await encryptAssets({...emptyAssets(),...(withDebitHistory?{cardPreferences:{'smbc-nl':{paymentHistory:[{effectiveMonth:'2026-01',timing:{monthOffset:0,day:27}}]}}}:{})},key,salt);
   return {index,year,rules,assets,generation};
 };
 function mockClient(files) {
@@ -71,7 +71,9 @@ test('read-only diagnosis reports rule file errors separately',async()=>{
 });
 
 test('optional password validates decryption without exposing the key or data',async()=>{
-  const files=await makeFiles();
+  const files=await makeFiles(true);
+  assert.equal(JSON.parse(files.assets).format,'finance-cloud-assets-envelope-v2');
+  assert.equal((await diagnoseVaultFiles(mockClient(files).client)).ok,true);
   const correct=await diagnoseVaultFiles(mockClient(files).client,'diagnostics-passphrase-for-tests');
   assert.equal(correct.ok,true);
   assert.match(correct.report,/索引の復号：正常/);

@@ -735,11 +735,6 @@ body{overflow:hidden}
 .recent-merchants-tools{display:grid;grid-template-columns:1fr 1.4fr;gap:12px}
 .recent-merchants-tools label{display:flex;flex-direction:column;gap:7px;font-size:11px;font-weight:700;color:var(--muted)}
 .recent-merchants-tools input,.recent-merchants-tools select{border:1px solid var(--line);background:var(--bg);border-radius:9px;color:var(--ink);height:40px;padding:7px 10px;font-size:12px;min-width:0}
-.recent-merchants-periods{display:flex;flex-wrap:wrap;gap:12px;min-width:0}
-.recent-merchants-periods>div{display:flex;align-items:center;gap:8px;min-width:0}
-.recent-merchants-periods .finance-period-nav{flex-wrap:nowrap}
-.recent-merchants-periods .finance-period-input{width:104px}
-.recent-merchants-periods span{font-size:11px;font-weight:700;color:var(--muted)}
 #recent-merchants-more{align-self:center;flex-shrink:0;margin:6px 0 2px;overflow-anchor:none}
 #recent-merchants-more[hidden]{display:none}
 .recent-merchants-count{font-size:11px;color:var(--muted)}
@@ -1172,8 +1167,8 @@ body{overflow:hidden}
 @media(max-width:800px){.home-header h1{font-size:27px}.home-content{gap:14px}.home-section{padding:15px 13px 13px}}
 @media(max-width:530px){.home-account-grid{grid-template-columns:1fr}.home-debit-amount{max-width:46%}.home-debit-main strong{font-size:12px}.home-debit-amount b{font-size:13px}.home-shortcut{flex:1 1 calc(50% - 8px);text-align:center}.home-locked{padding:22px}}
 
-.home-debit-wrap{min-width:0}.home-debit-link{appearance:none;background:none;border:0;color:inherit;text-align:left;padding:0;cursor:pointer;flex:1}.home-debit-link:hover strong{text-decoration:underline}.home-debit-balance{display:flex;align-items:center;justify-content:flex-end;gap:4px}.home-debit-info{appearance:none;border:0;background:none;color:var(--muted);font-size:13px;line-height:1;padding:5px;cursor:pointer;flex:none}.home-debit-info:focus-visible,.home-debit-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.home-debit-info-panel{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:10px 12px;margin-top:4px;font-size:12px;display:grid;gap:8px;overflow-wrap:anywhere}.home-debit-info-panel[hidden]{display:none}.home-debit-info-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:var(--muted)}.home-debit-info-link{font-size:11px;text-align:left;color:var(--accent)}
-.home-debit-wrap .home-debit{position:relative}.home-debit-link::after{content:"";position:absolute;inset:0}.home-debit-info{position:relative;z-index:1}
+.home-debit-link{appearance:none;background:none;border:0;color:inherit;text-align:left;padding:0;cursor:pointer;flex:1}.home-debit-link:hover strong{text-decoration:underline}.home-debit-balance{display:flex;align-items:center;justify-content:flex-end;gap:4px}.home-debit-info{appearance:none;border:0;background:none;color:var(--muted);font-size:13px;line-height:1;min-width:26px;min-height:26px;padding:5px;border-radius:6px;cursor:pointer;flex:none}.home-debit-info:focus-visible,.home-debit-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.home-debit-info-panel{margin-top:12px;display:grid}.home-debit-info-line{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:16px 0}.home-debit-info-line:first-child{padding-top:0}.home-debit-info-line+.home-debit-info-line{border-top:1px solid var(--line)}.home-debit-info-line:last-child{padding-bottom:0}.home-debit-info-copy{min-width:0;overflow-wrap:anywhere;display:grid;gap:6px;font-size:13px;line-height:1.6}.home-debit-info-copy h3{margin:0;font-size:14px;font-weight:700;line-height:1.5}.home-debit-info-copy p{margin:0;color:var(--muted)}.home-debit-info-targets{margin:0;padding-left:1.25em;display:grid;gap:3px}.home-debit-info-actions{display:flex;justify-content:flex-end}.home-debit-info-action{width:144px;max-width:100%;margin:0;white-space:normal;text-align:center}.home-debit-info:hover,.home-debit-info:focus-visible{color:var(--accent);background:var(--bg)}.home-list-row.home-debit:has(.home-debit-info:hover),.home-list-row.home-debit:has(.home-debit-info:focus-visible){border-color:var(--line);background:var(--panel)}
+.home-list-row.home-debit{position:relative;min-width:0}.home-debit-link::after{content:"";position:absolute;inset:0}.home-debit-info{position:relative;z-index:1}
 
 /* SOURCE: home-v171.css */
 /* v1.7.1: use the same content width as the rest of the workspace. */
@@ -3897,15 +3892,12 @@ input::placeholder,textarea::placeholder{color:var(--finance-placeholder)!import
 /* Read-only reconciliation of confirmed balances. The gap is never posted as a transaction. */
 .assets-reconciliation{min-width:0;margin:8px 0 12px}
 .assets-reconciliation:empty{display:none}
-.assets-reconcile-card{min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
-.assets-reconcile-card.has-difference{border-color:var(--accent)}
-.assets-reconcile-card.is-investment.has-difference{border-color:var(--line)}
+.assets-reconcile-card{min-width:0;border:1px solid var(--accent);border-radius:10px;background:var(--bg);overflow:hidden}
 .assets-reconcile-summary{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 11px;cursor:pointer;list-style:none}
 .assets-reconcile-summary::-webkit-details-marker{display:none}
 .assets-reconcile-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .assets-reconcile-title{font-size:10px;font-weight:650;color:var(--muted)}
 .assets-reconcile-difference{font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums;text-align:right}
-.assets-reconcile-card.is-investment .assets-reconcile-difference{color:var(--ink)}
 .assets-reconcile-body{border-top:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:9px}
 .assets-reconcile-period,.assets-reconcile-unavailable{font-size:10px;color:var(--muted);line-height:1.65;margin:0}
 .assets-reconcile-figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
@@ -3946,9 +3938,6 @@ input::placeholder,textarea::placeholder{color:var(--finance-placeholder)!import
 .assets-reconcile-line.is-total{font-weight:700}
 .assets-reconcile-line.is-excluded{color:var(--muted)}
 .assets-reconcile-ledger>.assets-reconcile-advice{margin:8px 0 0}
-.assets-reconcile-same-day{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
-
-.assets-reconcile-card.is-accepted .assets-reconcile-difference{color:var(--muted)}.assets-reconcile-actions{display:flex;flex-wrap:wrap;gap:6px}
 
 /* SOURCE: layout-v195.css */
 /* Finance v1.9.5: consistent compact navigation and card settings layout. */

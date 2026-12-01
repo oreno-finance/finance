@@ -100,25 +100,23 @@ test('month-end forecast excludes next-month debit and savings assets, and never
  const s=source(doc);s.records.push({...bill(12000,'2026-12-27'),id:'record-2',statement:{...bill(12000,'2026-12-27').statement,billingMonth:'2026-11'}});
  const home=homeOverview(s,'2026-11-26');
  assert.deepEqual([home.monthEnd.date,home.monthEnd.rakuten,home.monthEnd.mizuho,home.monthEnd.total],['2026-11-30',70000,5755,75755]);
- assert.equal(home.monthEnd.reference,true);
  doc.snapshots=doc.snapshots.filter(x=>x.accountId!=='mizuho-bank');
  assert.equal(homeOverview(s,'2026-11-26').monthEnd.total,null);
 });
 
-test('same-day actual movement is not blindly added to a balance snapshot and is marked as a reference',async()=>{
+test('same-day actual movement is absorbed by the authoritative balance snapshot',async()=>{
  const {homeOverview}=await import('../dist/src/home/overview.js');
  const doc=data();doc.snapshots=[snap('snap-r','rakuten-bank',100000,'2026-11-26T00:00:00Z'),snap('snap-m','mizuho-bank',0,'2026-11-25T00:00:00Z')];
  doc.oneTime=[{id:'actual-transfer',date:'2026-11-26',name:'実際の送金',amount:30000,kind:'transfer',status:'done',fromAccountId:'rakuten-bank',toAccountId:'mizuho-bank',cardFunding:true}];
- const h=homeOverview(source(doc),'2026-11-26');assert.equal(h.monthEnd.sameDayEvents,true);assert.equal(h.monthEnd.reference,true);assert.equal(h.monthEnd.rakuten,100000);
+ const h=homeOverview(source(doc),'2026-11-26');assert.equal(h.monthEnd.mizuho,5755);assert.equal(h.monthEnd.rakuten,100000);
 });
 
 test('reconciliation identifies salary and predicted funding on the balance observation date',async()=>{
  const {reconcileBalance}=await import('../dist/src/cloud/balance-reconciliation.js');
  const doc=data();doc.snapshots.push(snap('latest-r','rakuten-bank',70000,'2026-11-24T00:00:00Z'));
  const result=reconcileBalance(doc,'rakuten-bank',[bill(24245)],[],null,true,'2026-11-26');
- assert.equal(result.sameDayEntries,true);
  assert.deepEqual(result.movements.map(e=>[e.date,e.source,e.delta,e.included]),[['2026-11-24','みずほ送金予測',-30000,true]]);
  assert.equal(result.previous.balance+result.movements.reduce((sum,e)=>sum+e.delta,0),result.predicted);
  const income=[{id:'salary-test',employerId:'main',kind:'salary',paidOn:'2026-11-24',payPeriod:'2026-11',netPay:10000,grossPay:null,taxablePay:null,currency:'JPY',revision:1}];
- assert.equal(reconcileBalance(doc,'rakuten-bank',[],income,'rakuten-bank',true,'2026-11-26').sameDayEntries,true);
+ assert.ok(reconcileBalance(doc,'rakuten-bank',[],income,'rakuten-bank',true,'2026-11-26').movements.some(e=>e.included&&e.date==='2026-11-24'&&e.source==='Payroll'&&e.delta===10000));
 });

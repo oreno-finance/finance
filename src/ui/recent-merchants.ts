@@ -2,13 +2,8 @@ import { matchingSortedRule, sortedRules, normalizeMerchant, type MerchantRule }
 import type { ParsedStatement } from '../models/types.js';
 export interface RecentMerchant {merchant:string;cardId:string;lastDate:string;count:number;amount:number|null;partiallyRegistered:boolean;}
 const historyDate=(value:string):string=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value?value:'';
-export function merchantHistoryYears(statements:readonly ParsedStatement[]):string[] {
-  const years=new Set<string>();
-  for(const statement of statements)for(const row of statement.rows){const date=historyDate(row.usedOn);if(date)years.add(date.slice(0,4));}
-  return [...years].sort().reverse();
-}
 /** Raw issuer names, grouped across cards after filtering each card scope and usage date. */
-export function recentMerchants(statements:readonly ParsedStatement[],options:{cardId?:string;rules?:readonly MerchantRule[];merchant?:string;year?:string;month?:string}={}):RecentMerchant[] {
+export function recentMerchants(statements:readonly ParsedStatement[],options:{cardId?:string;rules?:readonly MerchantRule[];merchant?:string;period?:string}={}):RecentMerchant[] {
   const names=new Map<string,RecentMerchant>();
   const covered=new Map<string,boolean>(),coveredNames=new Set<string>();
   // Disabled rules are also registered; they can be edited in the existing list.
@@ -25,7 +20,7 @@ export function recentMerchants(statements:readonly ParsedStatement[],options:{c
       }
       if(covered.get(scope)){coveredNames.add(key);continue;}
       const date=historyDate(row.usedOn);
-      if((options.year&&date.slice(0,4)!==options.year)||(options.month&&date.slice(5,7)!==options.month))continue;
+      if(options.period&&date.slice(0,7)!==options.period)continue;
       const amount=Number.isSafeInteger(row.amount)?row.amount:null;
       const previous=names.get(key);
       if(previous){

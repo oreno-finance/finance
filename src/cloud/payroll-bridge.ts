@@ -1,4 +1,5 @@
 /** Read only Payroll annual records; project income in memory, never persist payroll detail. */
+import {measureFinancePhase} from './performance-diagnostics.js';
 import type {OneDriveTestClient} from './onedrive-api.js';
 import {combinePayrollIncome,validatePayrollIncome,type PayrollIncomeEntry,type PayrollIncomeDocument} from './payroll-income.js';
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
@@ -137,8 +138,13 @@ export class PayrollWriteBusyError extends Error {
 }
 /** A read raced a writer; the previous verified projection remains valid for this session. */
 export class PayrollReadChangedError extends Error {}
+type VerifiedAnnual={projected:AnnualProjection[];version:{name:string;id:string;etag:string}};
 /** Key is non-extractable and lives in memory until Finance is locked/closed. */
 export class PayrollReadSession {
+ // Only validated income projections are retained, never the full annual detail.
+ // Publish this cache only after the entire read has passed the closing checks.
+ private verifiedYears=new Map<string,VerifiedAnnual>();
+ private refreshing:Promise<PayrollIncomeEntry[]>|null=null;
  private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string,private readonly generation:string|undefined,private readonly indexId:string){}
  private static async open(client:OneDriveTestClient,passphrase:string){
   const file=await client.readPayrollPublishedFile([],'index.enc',1_000_000);
@@ -156,7 +162,15 @@ export class PayrollReadSession {
   const items=await session.readIncome(file,ix);guard();
   return {session,items};
  }
- async refresh():Promise<PayrollIncomeEntry[]>{
+ refresh():Promise<PayrollIncomeEntry[]>{
+  if(this.refreshing)return this.refreshing;
+  const job=this.refreshCurrent();
+  this.refreshing=job;
+  const clear=()=>{if(this.refreshing===job)this.refreshing=null;};
+  void job.then(clear,clear);
+  return job;
+ }
+ private async refreshCurrent():Promise<PayrollIncomeEntry[]>{
   const file=await this.client.readPayrollPublishedFile([],'index.enc',1_000_000);
   if(!file||file.id!==this.indexId)throw Error('Payrollの索引が見つかりません。保管庫を確認してください。');
   const head=envelope(file.text,'index');
@@ -168,23 +182,29 @@ export class PayrollReadSession {
  private async readIncome(file:{id:string;etag:string},ix:PayrollIndex):Promise<PayrollIncomeEntry[]>{
   if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
   const paths=ix.generation?['versions',ix.generation,'statements']:['statements'];
-  const groups:AnnualProjection[][]=[];
-  const versions:Array<{name:string;id:string;etag:string}>=[];
+  const next=new Map<string,VerifiedAnnual>();
+  const unchanged=(before:{id:string;etag:string},after:{id:string;etag:string}|null)=>
+    !!before.id&&!!before.etag&&!!after&&before.id===after.id&&before.etag===after.etag;
   const years=[...ix.years].sort();
   // Bound memory and parallel requests; retain only projected income, not annual detail.
   for(let start=0;start<years.length;start+=4){
    const group=await Promise.all(years.slice(start,start+4).map(async y=>{
-    const encrypted=await this.client.readPayrollPublishedFile(paths,`${y}.enc`,30_000_000);
+    const name=`${y}.enc`,cached=this.verifiedYears.get(y);
+    if(cached){
+     const remote=await this.client.readPayrollPublishedMetadata(paths,name);
+     if(!remote)throw Error(`Payrollの${y}年度の明細ファイルが見つかりません。`);
+     if(unchanged(cached.version,remote))return {y,value:cached};
+    }
+    const encrypted=await this.client.readPayrollPublishedFile(paths,name,30_000_000);
     if(!encrypted)throw Error(`Payrollの${y}年度の明細ファイルが見つかりません。`);
     const env=envelope(encrypted.text,'year');
     if(env.salt!==this.salt||env.iterations!==310000)throw Error('Payrollの年度明細の鍵情報が一致しません。');
-    const projected=projectPayrollAnnual(await decoded<unknown>(env,this.key,annualAAD),y);
-    return {projected,version:{name:`${y}.enc`,id:encrypted.id,etag:encrypted.etag}};
+    const projected=await measureFinancePhase('payroll.year-decode',async()=>projectPayrollAnnual(await decoded<unknown>(env,this.key,annualAAD),y));
+    return {y,value:{projected,version:{name,id:encrypted.id,etag:encrypted.etag}}};
    }));
-   for(const {projected,version} of group){groups.push(projected);versions.push(version);}
+   for(const {y,value} of group)next.set(y,value);
   }
-  const unchanged=(before:{id:string;etag:string},after:{id:string;etag:string}|null)=>
-    !!before.id&&!!before.etag&&!!after&&before.id===after.id&&before.etag===after.etag;
+  const versions=[...next.values()].map(x=>x.version);
   for(let start=0;start<versions.length;start+=4){
    const checks=await Promise.all(versions.slice(start,start+4).map(async before=>
     unchanged(before,await this.client.readPayrollPublishedMetadata(paths,before.name))));
@@ -194,6 +214,8 @@ export class PayrollReadSession {
   if(!closingIndex||closingIndex.id!==file.id)throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
   if(!unchanged(file,closingIndex))throw new PayrollReadChangedError('Payrollの索引が取得中に更新されました。再取得してください。');
   if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
-  return combineAnnualProjections(groups);
+  const income=combineAnnualProjections([...next.values()].map(x=>x.projected));
+  this.verifiedYears=next;
+  return income;
  }
 }

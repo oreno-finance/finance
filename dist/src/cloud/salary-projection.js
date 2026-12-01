@@ -123,11 +123,13 @@ export function forecastBankBalances(doc, asOf, records, income, payrollDepositA
         fixedCostCardEstimatesByAccount[account] = (fixedCostCardEstimatesByAccount[account] ?? 0) + estimate.amount;
         onMovement?.(account, { date: estimate.paymentDate, name: getCard(estimate.cardId)?.name ?? 'カード', delta: -estimate.amount, source: 'カード固定費見込み', included: true });
         const funding = mizuhoTransferForBill(estimate, doc);
-        const note = funding && funding.date < today ? '推定請求の送金予定日が経過しているため、仮の送金は未反映です。' : '';
-        bank.warning = [bank.warning, '固定費から推定したカード引落額を含みます（請求額未確定）。', note].filter(Boolean).join(' ');
-        if (note) {
-            const other = accounts['rakuten-bank'];
-            other.warning = [other.warning, note].filter(Boolean).join(' ');
+        if (funding && funding.date < today) {
+            for (const id of ['rakuten-bank', 'mizuho-bank']) {
+                const forecast = accounts[id];
+                if (forecast.balance === null || !forecast.baseline || funding.date <= snapshotDay(forecast.baseline))
+                    continue;
+                forecast.warning = [forecast.warning, '送金予定日を過ぎた見込み額は未反映です。入出金を確認してください。'].filter(Boolean).join(' ');
+            }
         }
     }
     for (const transfer of estimatedMizuhoFunding(doc, records, today, asOf)) {
@@ -140,7 +142,6 @@ export function forecastBankBalances(doc, asOf, records, income, payrollDepositA
                 throw Error('仮の送金予測額が大きすぎます。');
             estimatedTransferByAccount[id] = (estimatedTransferByAccount[id] ?? 0) + sign * transfer.amount;
             onMovement?.(id, { date: transfer.date, name: '楽天銀行 → みずほ銀行', delta: sign * transfer.amount, source: 'みずほ送金見込み', included: true });
-            forecast.warning = [forecast.warning, '固定費から推定したみずほ送金を含みます（未確定）。'].filter(Boolean).join(' ');
         }
     }
     for (const id of ['rakuten-bank', 'mizuho-bank', 'cash-savings'])

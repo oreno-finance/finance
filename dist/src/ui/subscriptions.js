@@ -45,6 +45,8 @@ export function initSubscriptions(deps) {
     const root = document.getElementById('subscriptions-content');
     if (!root)
         throw new Error('固定費管理画面が見つかりません。');
+    const currentSource = () => deps.scopedSource ? deps.scopedSource().source : deps.source();
+    let pendingFixedCost = null;
     let tab = 'registered', busy = false, notice = '';
     let editing = null;
     let baseline = '', rawBaseline = '', initialAmount = '', initialTerms = null;
@@ -159,7 +161,7 @@ export function initSubscriptions(deps) {
         histories.hidden = !item;
         if (!item)
             return;
-        const origin = item.contract ?? item.bank, source = deps.source(), today = localDate();
+        const origin = item.contract ?? item.bank, source = currentSource(), today = localDate();
         const section = (label) => { const d = el('details', 'fixed-cost-history'); d.append(el('summary', '', label)); histories.append(d); return d; };
         const line = (parent, left, right, cls = '') => { const row = el('div', `fixed-cost-detail-line ${cls}`); row.append(el('span', '', left), el('strong', '', right)); parent.append(row); };
         if (item.lastAmount !== undefined)
@@ -392,7 +394,7 @@ export function initSubscriptions(deps) {
         error.textContent = '';
         updateConditional();
     }
-    function startEdit(item, source = deps.source()) {
+    function startEdit(item, source = currentSource()) {
         if (busy || confirming() || !source || editorOpen())
             return;
         epoch++;
@@ -646,7 +648,7 @@ export function initSubscriptions(deps) {
                 removeRecovery();
                 if (!confirmedBase || revision !== epoch || !dialog.open || deps.vault() !== vault)
                     return;
-                const source = deps.source(), id = editing?.bank?.id ?? editing?.contract?.id ?? newContractId;
+                const source = currentSource(), id = editing?.bank?.id ?? editing?.contract?.id ?? newContractId;
                 if (!source || !id)
                     return;
                 const acknowledged = { ...source, assets: confirmedBase.document };
@@ -728,7 +730,13 @@ export function initSubscriptions(deps) {
     }
     function render() {
         root.replaceChildren();
-        const source = deps.source();
+        const scoped = deps.scopedSource?.(), source = scoped ? scoped.source : deps.source();
+        if (!source && scoped?.status) {
+            root.append(el('p', 'subscriptions-muted', scoped.status));
+            if (scoped.retry && scoped.status !== '年度明細を取得中…')
+                root.append(btn('再試行', scoped.retry));
+            return;
+        }
         if (!source || !deps.vault()?.unlocked) {
             root.append(el('p', 'subscriptions-muted', 'OneDriveに接続してください。'));
             return;
@@ -736,6 +744,13 @@ export function initSubscriptions(deps) {
         const candidates = detectCardSubscriptions(source);
         const latest = latestRegisteredCardCharges(source);
         const items = itemsFromSource(source, candidates, latest), today = localDate(), active = items.filter(x => x.status !== 'ended');
+        if (pendingFixedCost) {
+            const id = pendingFixedCost;
+            pendingFixedCost = null;
+            const item = items.find(x => x.id === id);
+            if (item)
+                openDetails(item);
+        }
         const groups = [{ label: 'カード払い', items: active.filter(x => x.kind === 'card') }, { label: '銀行・現金払い', items: active.filter(x => x.kind !== 'card') }];
         const subtotals = groups.map(group => {
             const activeItems = group.items.filter(x => x.status === 'active');
@@ -920,9 +935,12 @@ export function initSubscriptions(deps) {
         for (const button of root.querySelectorAll('.fixed-cost-registration-actions button,.fixed-cost-item-actions button'))
             button.disabled = busy;
     }
-    function reset() { epoch++; newContractId = null; cancelConfirmation(confirmationOwner); tab = 'registered'; busy = false; form.inert = false; notice = ''; if (dialog.open)
+    function reset() { pendingFixedCost = null; epoch++; newContractId = null; cancelConfirmation(confirmationOwner); tab = 'registered'; busy = false; form.inert = false; notice = ''; if (dialog.open)
         dialog.close(); editing = null; initialTerms = null; initialAmount = ''; futurePaymentDate = null; futurePriceDate = null; baseline = rawBaseline = ''; save.disabled = false; form.reset(); input('category').replaceChildren(); input('cardId').replaceChildren(); input('paymentDate').removeAttribute('min'); input('statusDate').removeAttribute('min'); context.textContent = ''; equivalent.textContent = ''; error.textContent = ''; histories.replaceChildren(); root.replaceChildren(); }
-    const openFixedCost = (id) => { const source = deps.source(); const item = source ? itemsFromSource(source).find(x => x.id === id) : undefined; if (item)
+    const openFixedCost = (id) => { const source = currentSource(); if (!source) {
+        pendingFixedCost = id;
+        return;
+    } const item = source ? itemsFromSource(source).find(x => x.id === id) : undefined; if (item)
         openDetails(item); };
     const selectCandidates = () => { tab = 'candidate'; };
     return { render, reset, isBusy: () => busy || confirming(), isDirty, openFixedCost, selectCandidates };

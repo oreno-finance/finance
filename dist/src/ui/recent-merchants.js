@@ -1,15 +1,5 @@
 import { matchingSortedRule, sortedRules, normalizeMerchant } from '../cloud/merchant-rules.js';
 const historyDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value ? value : '';
-export function merchantHistoryYears(statements) {
-    const years = new Set();
-    for (const statement of statements)
-        for (const row of statement.rows) {
-            const date = historyDate(row.usedOn);
-            if (date)
-                years.add(date.slice(0, 4));
-        }
-    return [...years].sort().reverse();
-}
 /** Raw issuer names, grouped across cards after filtering each card scope and usage date. */
 export function recentMerchants(statements, options = {}) {
     const names = new Map();
@@ -33,7 +23,7 @@ export function recentMerchants(statements, options = {}) {
                 continue;
             }
             const date = historyDate(row.usedOn);
-            if ((options.year && date.slice(0, 4) !== options.year) || (options.month && date.slice(5, 7) !== options.month))
+            if (options.period && date.slice(0, 7) !== options.period)
                 continue;
             const amount = Number.isSafeInteger(row.amount) ? row.amount : null;
             const previous = names.get(key);

@@ -1,7 +1,7 @@
 import { getCard } from '../models/types.js';
 import { reconcileNisaMovements } from '../cloud/nisa-movements.js';
 import { matchingNisaRows } from '../cloud/asset-projection.js';
-import { prepareFixedCostCalculation } from '../fixed-costs/rule-fixed-costs.js';
+import { prepareFixedCostCalculation, unknownFixedCostScopes } from '../fixed-costs/rule-fixed-costs.js';
 import { recurringForCalculation } from '../fixed-costs/payment-history.js';
 /** Read-only account-level cashflow. Bank balances are projections from a manually
  * observed snapshot, never a bank API balance. No assets or statements are mutated. */
@@ -11,6 +11,7 @@ import { cardFixedForecast, estimatedMizuhoFunding, unresolvedCardAffectsAccount
 import { mizuhoTransferForBill } from '../cloud/mizuho-transfer.js';
 import { payrollRole, payrollRoleLabel, payrollCoversRecurringSalary, recurringSalaryRole, reconcileManualSalary, manualMainSalaryInMonth } from '../cloud/payroll-income.js';
 import { expectedMainSalaries } from '../cloud/salary-projection.js';
+import { preparePayrollBalanceWarnings } from '../cloud/salary-estimate.js';
 import { changePeriod, monthlyReport } from '../summary/monthly-summary.js';
 const period = (day) => day.slice(0, 7);
 const isDay = (value) => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value) &&
@@ -119,7 +120,7 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             if (match === 'unique')
                 continue;
             if (match === 'ambiguous')
-                ambiguousRecurring.push({ date: occurrence.date, from: entry.fromAccountId, to: entry.toAccountId });
+                ambiguousRecurring.push({ date: occurrence.date, from: entry.fromAccountId, to: entry.toAccountId, title: entry.name });
             if (source.payroll.ready && payrollCoversRecurringSalary(entry, occurrence.date, source.payroll.entries, paidOn => payrollDepositAccountOnDay(source.assets, paidOn)))
                 continue;
             addMovement(`recurring:${occurrence.id}`, occurrence.date, entry.name, entry.amount, 'recurring', entry.fromAccountId, entry.toAccountId);
@@ -152,6 +153,7 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             push({ id: `${funding.id}:${accountId}`, date: funding.date, title: 'みずほ銀行へ送金（見込み）', amount: sign * funding.amount,
                 kind: 'transfer', accountId, estimated: true, movementStatus: 'estimated', transferId: funding.id, route: '楽天銀行 → みずほ銀行' });
     }
+    const salaryEstimates = source.payroll.ready ? expectedMainSalaries(source.payroll.entries, today, until) : [];
     const salaryPlan = reconcileManualSalary(source.assets.oneTime, source.payroll.ready ? source.payroll.entries : [], day => payrollDepositAccountOnDay(source.assets, day));
     for (const entry of source.assets.oneTime ?? [])
         if (!nisaPlan.excludesOneTime(entry.id) && !salaryPlan.excludes(entry.id))
@@ -164,7 +166,7 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             push({ id: `salary:${entry.id}`, date: entry.paidOn, accountId: payrollAccount,
                 title: `${payrollRoleLabel(payrollRole(entry))} · ${entry.kind === 'bonus' ? '賞与' : entry.kind === 'adjustment' ? '調整' : '給与'}`, amount: entry.netPay, kind: 'salary' });
         }
-        for (const estimate of expectedMainSalaries(source.payroll.entries, today, until)) {
+        for (const estimate of salaryEstimates) {
             const payrollAccount = payrollDepositAccountOnDay(source.assets, estimate.date);
             if (!payrollAccount || payrollAccount === 'nisa')
                 continue;
@@ -176,14 +178,14 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
         }
     }
     events.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-    const payrollStale = source.payroll.stale === true || !!source.payroll.syncedAt && Date.parse(`${today}T12:00:00Z`) - source.payroll.syncedAt > 14 * 86400000;
-    const unknownFixedViews = fixed.views.filter(x => x.status === 'active' && (x.usage ? x.usage.average === null || x.usage.average > 0 && !x.usage.cards.some(c => c.amount > 0) || x.usage.months.some(m => m.amount === null) : !x.charge));
     // An unresolved contract can affect only its configured debit routes, not
     // unrelated savings. Use dated routes throughout the prediction window.
     const routeAffects = (at, history, from, to, account) => at(from) === account || at(to) === account || !!history?.some(route => route.effectiveOn > from && route.effectiveOn <= to && route.accountId === account);
-    const allRoutedCards = Object.keys({ ...source.assets.cardDebitAccounts, ...source.assets.cardDebitAccountHistory });
-    const unknownAmountScopes = unknownFixedViews.map(x => ({ title: x.rule.displayName || x.rule.pattern, cards: new Set(x.rule.cardId === null ? allRoutedCards : [x.rule.cardId]) }));
+    const unknownAmountScopes = unknownFixedCostScopes(source, fixed.views);
+    const payrollWarnings = preparePayrollBalanceWarnings(source, today, salaryEstimates);
     const pendingEntries = (source.assets.oneTime ?? []).filter(e => !nisaPlan.excludesOneTime(e.id) && !salaryPlan.excludes(e.id));
+    const omittedFunding = estimates.flatMap(e => { const funding = mizuhoTransferForBill(e, source.assets); return funding && funding.date < today ? [funding] : []; });
+    const movementNames = new Map([...recurring, ...source.assets.oneTime ?? []].map(e => [e.id, e.name]));
     // A dated debit uses only its own account and the interval up to its payment.
     // Undated obligations remain uncertain because they cannot be placed after it.
     const balanceIssues = (accountId, start, end, forDebit) => {
@@ -191,6 +193,9 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             return [{ reason: 'no-snapshot' }];
         if (start < cutoff)
             return [{ reason: 'stale-snapshot' }];
+        // The confirmed balance is the end-of-day calculation boundary.
+        if (end <= start)
+            return [];
         const issues = [];
         const add = (reason, detail = {}) => { if (!issues.some(x => x.reason === reason && x.recordId === detail.recordId && x.title === detail.title && x.date === detail.date && x.detail === detail.detail))
             issues.push({ reason, ...detail }); };
@@ -208,8 +213,25 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             if (!forDebit)
                 add('overdue-movement');
         }
-        if (duplicateRecurring.some(e => inRange(e.date) && e.accountId === accountId) || salaryPlan.ambiguous.some(e => e.toAccountId === accountId && inRange(e.date)) || nisaPlan.ambiguousFor(accountId, start, end).length || ambiguousRecurring.some(e => inRange(e.date) && (e.from === accountId || e.to === accountId)) || (!forDebit && overlapMonths.some(month => month >= period(start) && month <= period(end))))
+        for (const e of duplicateRecurring)
+            if (inRange(e.date) && e.accountId === accountId)
+                add('possible-duplicate', { title: e.title, date: e.date });
+        for (const e of salaryPlan.ambiguous)
+            if (inRange(e.date) && e.toAccountId === accountId)
+                add('possible-duplicate', { title: e.name, date: e.date });
+        for (const e of nisaPlan.ambiguousFor(accountId, start, end))
+            add('possible-duplicate', { title: movementNames.get(e.sourceId) ?? 'NISA積立', date: e.date });
+        for (const e of ambiguousRecurring)
+            if (inRange(e.date) && (e.from === accountId || e.to === accountId))
+                add('possible-duplicate', { title: e.title, date: e.date });
+        if (!forDebit && overlapMonths.some(month => month >= period(start) && month <= period(end)))
             add('possible-duplicate');
+        // A past estimated transfer is deliberately not invented. A newer balance
+        // already accounts for it, otherwise an actual movement needs checking.
+        if (accountId === 'rakuten-bank' || accountId === 'mizuho-bank')
+            for (const funding of omittedFunding)
+                if (inRange(funding.date))
+                    add('unrecorded-funding', { title: '楽天銀行 → みずほ銀行', date: funding.date });
         for (const [recordId, item] of invalidRecords) {
             if (item.date && !inRange(item.date))
                 continue;
@@ -217,33 +239,14 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             if (affects)
                 add('invalid-statement', { recordId, title: item.title, ...(item.date ? { date: item.date } : {}) });
         }
-        for (const event of events) {
-            if (event.accountId !== accountId || !inRange(event.date))
-                continue;
-            if (event.kind === 'card' && event.confirmation !== 'confirmed')
-                add('unverified-debit', { recordId: event.recordId, title: event.title, date: event.date });
-            if (event.kind === 'card-estimate')
-                add('estimated-card-debit', { title: event.title, date: event.date });
-            else if (event.estimated === true || forDebit && event.movementStatus === 'estimated')
-                add('estimated-transfer', { title: event.title, date: event.date });
-            if (forDebit && event.kind === 'salary-estimate')
-                add('estimated-salary', { title: event.title, date: event.date });
-        }
         for (const [cardId, first] of unknownTimingFrom)
             if (first <= end && unresolvedCardAffectsAccount(source.assets, new Set([cardId]), first, end, accountId))
                 add('unknown-fixed-date', { title: source.assets.cardPreferences?.[cardId]?.name ?? getCard(cardId)?.name ?? 'カード' });
         for (const scope of unknownAmountScopes)
             if (unresolvedCardAffectsAccount(source.assets, scope.cards, today, end, accountId))
                 add('unknown-fixed-amount', { title: scope.title });
-        if (accountId === 'rakuten-bank' && estimates.some(e => { const funding = mizuhoTransferForBill(e, source.assets); return !!funding && funding.date < today && e.paymentDate <= end; }))
-            add('estimated-card-debit');
-        const payrollUnrouted = !source.assets.payrollDepositAccount && !source.assets.payrollDepositAccountHistory?.length;
-        if ((!source.payroll.ready || payrollStale) && (payrollUnrouted || routeAffects(day => payrollDepositAccountOnDay(source.assets, day), source.assets.payrollDepositAccountHistory, start, end, accountId)))
-            add('payroll-unavailable', { detail: !source.payroll.ready ? 'Payrollの給与データが未取得です。' : source.payroll.stale ? 'Payrollの最新取得に失敗し、前回取得分を使用しています。' : 'Payrollの最終取得から14日以上経過しています。' });
-        if (source.payroll.entries.some(e => inRange(e.paidOn) && !payrollDepositAccountOnDay(source.assets, e.paidOn)))
-            add('payroll-unavailable', { detail: '給与の振込先口座が設定されていません。' });
-        if (forDebit && events.some(e => e.accountId === accountId && e.date === start))
-            add(start === end ? 'same-day-snapshot' : 'same-day-events');
+        for (const detail of payrollWarnings(start, end, accountId))
+            add('payroll-unavailable', { detail });
         return issues;
     };
     const forecasts = bankIds.map(accountId => {
@@ -252,12 +255,11 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
         const start = snapshot ? observedDay(snapshot) : null;
         const overdue = start ? overdueAccountImpact(pendingEntries, accountId, start, until, today) : null;
         const reasons = balanceIssues(accountId, start, until, false).map(x => x.reason);
-        const priority = ['no-snapshot', 'stale-snapshot', 'missing-card-account', 'overdue-movement', 'possible-duplicate', 'invalid-statement', 'unverified-debit', 'estimated-card-debit', 'estimated-transfer', 'unknown-fixed-date', 'unknown-fixed-amount', 'payroll-unavailable'];
+        const priority = ['no-snapshot', 'stale-snapshot', 'missing-card-account', 'overdue-movement', 'unrecorded-funding', 'possible-duplicate', 'invalid-statement', 'unknown-fixed-date', 'unknown-fixed-amount', 'payroll-unavailable'];
         const first = priority.find(reason => reasons.includes(reason));
-        const reason = first === 'unknown-fixed-date' || first === 'unknown-fixed-amount' || first === 'estimated-transfer' ? 'estimated-card-debit' : (first ?? null);
-        const sameDayEvents = !!start && events.some(e => e.accountId === accountId && e.date === start);
+        const reason = first ?? null;
         if (!snapshot || !start || start < cutoff)
-            return { accountId, name, observed: snapshot, projected: null, projectedAt: until, sameDayEvents,
+            return { accountId, name, observed: snapshot, projected: null, projectedAt: until,
                 reliable: false, days: [], reason };
         const days = [];
         let balance = snapshot.balance;
@@ -280,7 +282,7 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
             safeAmount(balance, overdue.debit);
         }
         return { accountId, name, observed: snapshot, projected: balance, projectedAt: until,
-            reliable: reason === null, days, reason, sameDayEvents, ...(overdue?.count ? { overdue } : {}) };
+            reliable: reason === null, days, reason, ...(overdue?.count ? { overdue } : {}) };
     });
     const predictedCards = estimates.map(e => ({ id: e.id, cardId: e.cardId, name: e.name,
         billingMonth: null, paymentDate: e.paymentDate, amount: e.amount, confirmation: 'unknown' }));
@@ -291,11 +293,10 @@ export function forecastAccounts(source, today, horizonDays = 45, reportForMonth
         const forecast = forecasts.find(a => a.accountId === accountId);
         const day = forecast?.days.find(d => d.date === card.paymentDate);
         const issues = accountId ? balanceIssues(accountId, forecast?.observed ? observedDay(forecast.observed) : null, card.paymentDate, true) : [{ reason: 'missing-card-account', recordId: card.id, title: card.name, date: card.paymentDate }];
-        if (accountId && !day && forecast?.observed && observedDay(forecast.observed) === card.paymentDate && !issues.some(x => x.reason === 'same-day-snapshot'))
-            issues.push({ reason: 'same-day-snapshot' });
+        const afterBalance = day?.balance ?? (forecast?.observed && observedDay(forecast.observed) === card.paymentDate ? forecast.observed.balance : null);
         return { id: card.id, cardId: card.cardId, name: card.name, date: card.paymentDate, amount: card.amount,
-            confirmation: card.confirmation, accountId, estimated: card.id.startsWith('estimate:'), afterBalance: day?.balance ?? null,
-            balanceReliable: !!day && !issues.length, balanceIssues: issues };
+            confirmation: card.confirmation, accountId, estimated: card.id.startsWith('estimate:'), afterBalance,
+            balanceReliable: afterBalance !== null && !issues.length, balanceIssues: issues };
     })
         .sort((a, b) => a.date.localeCompare(b.date) || a.cardId.localeCompare(b.cardId) || a.id.localeCompare(b.id));
     const upcomingMovements = events.filter(event => event.date >= today && event.kind !== 'card' && event.kind !== 'card-estimate');
