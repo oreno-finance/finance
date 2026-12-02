@@ -382,7 +382,7 @@ body{overflow:hidden}
 .manage-editor .transaction-table .col-note{width:13%}
 .manage-row-delete{border:0;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
 .manage-row-delete:hover{color:#b74754}
-.manage-foot{justify-content:space-between;padding-top:17px;border-top:1px solid var(--line);margin-top:15px}
+.manage-foot{justify-content:space-between;padding-top:0;margin-top:10px}
 .manage-foot p{margin:0;color:var(--muted);font-size:11px;line-height:1.65}
 [data-theme="dark"] .card-display{background:#202f41;color:#edf5fd}
 [data-theme="dark"] .batch-bar{background:var(--panel);border-color:var(--line)}
@@ -733,8 +733,6 @@ body{overflow:hidden}
 .recent-merchants-tools{display:grid;grid-template-columns:1fr 1.4fr;gap:12px}
 .recent-merchants-tools label{display:flex;flex-direction:column;gap:7px;font-size:11px;font-weight:700;color:var(--muted)}
 .recent-merchants-tools input,.recent-merchants-tools select{border:1px solid var(--line);background:var(--bg);border-radius:9px;color:var(--ink);height:40px;padding:7px 10px;font-size:12px;min-width:0}
-#recent-merchants-more{align-self:center;flex-shrink:0;margin:6px 0 2px;overflow-anchor:none}
-#recent-merchants-more[hidden]{display:none}
 .recent-merchants-count{font-size:11px;color:var(--muted)}
 .recent-merchants-list{flex:1 1 0;overflow-y:auto;min-height:110px;display:flex;flex-direction:column;gap:7px;padding:1px 2px 4px}
 .recent-merchant-item{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:11px 13px;text-align:left;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:6px;min-width:0;flex-shrink:0}

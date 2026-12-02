@@ -40,7 +40,7 @@ export type YearCoverage=YearFileRef & {
   /** Cross-year record, billing and payment identities. No transaction rows or amounts. */
   keys:string[];
 };
-export type YearSelection={years?:readonly YearBucket[];periods?:readonly MonthRange[];latestCardEvidence?:boolean};
+export type YearSelection={years?:readonly YearBucket[];periods?:readonly MonthRange[];latestCardEvidence?:boolean;timingCards?:readonly string[];configuredTimingCards?:readonly string[]};
 function shiftScopeMonth(month:string,delta:number):string {
   if(!monthValid(month))throw new Error('取得期間が不正です。');
   const value=Math.max(1900*12,Math.min(2199*12+11,Number(month.slice(0,4))*12+Number(month.slice(5,7))-1+delta));
@@ -51,6 +51,7 @@ export function reportYearSelection(first:string,last:string):YearSelection {
   if(!monthValid(first)||!monthValid(last)||first>last)throw new Error('取得期間が不正です。');
   return {periods:[{first:shiftScopeMonth(first,-1),last:shiftScopeMonth(last,1)}]};
 }
+export function archivedReportYearSelection(period:string):YearSelection {return reportYearSelection(shiftScopeMonth(period,-1),period);}
 export function analysisYearSelection(mode:'month'|'year',end:string,count:3|6|12,year:number,today:string):YearSelection {
   if(mode==='month')return reportYearSelection(shiftScopeMonth(end,1-count),end);
   const first=`${Math.max(1900,year-1)}-01`;
@@ -69,25 +70,27 @@ export function monthlyYearSelection(period:string,today:string,assets:Pick<Asse
       if(month<first)first=month;
       last=shiftScopeMonth(period,1);
       if(period>=today.slice(0,7)&&(hasRuleCosts||assets.fixedCosts?.some(x=>x.payment==='card'||x.paymentHistory?.some(t=>t.payment==='card'))||assets.recurring.some(x=>x.paymentHistory?.some(t=>t.payment==='card')))){
-        const home=homeYearSelection(assets,today),report=reportYearSelection(first,last);
+        const home=homeYearSelection(assets,today,hasRuleCosts),report=reportYearSelection(first,last);
         return {...home,periods:[...(home.periods??[]),...(report.periods??[])]};
       }
     }
   }
   return reportYearSelection(first,last);
 }
-/** Home's existing recurring-charge detection uses up to 37 payment months.
+/** Registered card cost evidence uses up to 37 payment months.
  * Reconciliation may also inspect the adjacent usage month around a baseline.
  * Future imported bills can establish fixed-cost evidence, so do not cap those
  * dates at December of the current year. */
-export function homeYearSelection(assets:Pick<AssetsDocument,'snapshots'>,today:string):YearSelection {
+type HomeScopeAssets=Pick<AssetsDocument,'snapshots'>&Partial<Pick<AssetsDocument,'fixedCosts'|'recurring'|'cardPreferences'|'cardDebitAccounts'>>;
+export function homeYearSelection(assets:HomeScopeAssets,today:string,hasRuleCosts=false):YearSelection {
   if(!dayMonth(today))throw new Error('取得基準日が不正です。');
   const year=Number(today.slice(0,4));
   const shift=(month:string,n:number)=>{
     const value=Number(month.slice(0,4))*12+Number(month.slice(5,7))-1+n;
     return value<1900*12?'1900-01':`${Math.floor(value/12)}-${String(value%12+1).padStart(2,'0')}`;
   };
-  let first=shift(today.slice(0,7),-38);
+  const needsCostEvidence=hasRuleCosts||assets.fixedCosts?.some(c=>c.payment==='card'||c.paymentHistory?.some(t=>t.payment==='card'))||assets.recurring?.some(c=>c.paymentHistory?.some(t=>t.payment==='card'));
+  let first=needsCostEvidence?shift(today.slice(0,7),-38):`${Math.max(1900,year-1)}-01`;
   const latest=new Map<string,{observedAt:string;day:string}>();
   for(const snapshot of assets.snapshots){
     const date=new Date(snapshot.observedAt);
@@ -101,12 +104,12 @@ export function homeYearSelection(assets:Pick<AssetsDocument,'snapshots'>,today:
     const candidate=shift(day.slice(0,7),-1);
     if(candidate<first)first=candidate;
   }
-  return {years:[String(year-1),String(year)].filter(y=>Number(y)>=1900),periods:[{first,last:'2199-12'}],latestCardEvidence:true};
+  return {years:[String(year-1),String(year)].filter(y=>Number(y)>=1900),periods:[{first,last:'2199-12'}],latestCardEvidence:true,timingCards:Object.keys(assets.cardDebitAccounts??{}).filter(id=>!!assets.cardDebitAccounts?.[id]),configuredTimingCards:Object.entries(assets.cardPreferences??{}).filter(([,p])=>!!p.payment||!!p.paymentHistory?.length).map(([id])=>id)};
 }
 /** Account reconciliation needs the previous distinct-day observation too.
  * The existing reconciliation ignores intervals exceeding 1096 days. */
-export function accountYearSelection(assets:Pick<AssetsDocument,'snapshots'>,today:string):YearSelection {
-  const scope=homeYearSelection(assets,today),periods=[...(scope.periods??[])];
+export function accountYearSelection(assets:HomeScopeAssets,today:string,hasRuleCosts=false):YearSelection {
+  const scope=homeYearSelection(assets,today,hasRuleCosts),periods=[...(scope.periods??[])];
   for(const account of new Set(assets.snapshots.map(s=>s.accountId))){
     if(account==='nisa')continue;
     const sorted=assets.snapshots.filter(s=>s.accountId===account).sort((a,b)=>b.observedAt.localeCompare(a.observedAt)||b.id.localeCompare(a.id));
@@ -122,7 +125,7 @@ export function accountYearSelection(assets:Pick<AssetsDocument,'snapshots'>,tod
 /** Payment identity is already present in authenticated coverage. A candidate
  * in the same payment month can have a later day; include ties. If no valid
  * observation is loaded, conservatively include every candidate for that card. */
-export function latestEvidenceYears(index:FinanceIndex,loaded:ReadonlySet<YearBucket>,raw:ReadonlyMap<string,string>,verified:ReadonlyMap<string,string>):YearBucket[]{
+export function latestEvidenceYears(index:FinanceIndex,loaded:ReadonlySet<YearBucket>,raw:ReadonlyMap<string,string>,verified:ReadonlyMap<string,string>,timingCards:readonly string[]=[],configuredTimingCards:readonly string[]=[]):YearBucket[]{
   const years=new Set<YearBucket>();
   for(const hint of index.coverage??[]){
     if(loaded.has(hint.year))continue;
@@ -132,6 +135,10 @@ export function latestEvidenceYears(index:FinanceIndex,loaded:ReadonlySet<YearBu
       try{identity=JSON.parse(key.slice(4));}catch{years.add(hint.year);break;}
       if(!Array.isArray(identity)||typeof identity[0]!=='string'||!monthValid(identity[1])){years.add(hint.year);break;}
       const [card,month]=identity as [string,string];
+      if(configuredTimingCards.includes(card))continue;
+      // Current/previous-year activity is already loaded. Old evidence is only
+      // useful for an active card or an explicitly mapped debit account.
+      if(!raw.has(card)&&!timingCards.includes(card))continue;
       if(!raw.get(card)||!verified.get(card)||month>=raw.get(card)!||month>=verified.get(card)!){years.add(hint.year);break;}
     }
   }

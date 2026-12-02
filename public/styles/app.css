@@ -384,7 +384,7 @@ body{overflow:hidden}
 .manage-editor .transaction-table .col-note{width:13%}
 .manage-row-delete{border:0;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
 .manage-row-delete:hover{color:#b74754}
-.manage-foot{justify-content:space-between;padding-top:17px;border-top:1px solid var(--line);margin-top:15px}
+.manage-foot{justify-content:space-between;padding-top:0;margin-top:10px}
 .manage-foot p{margin:0;color:var(--muted);font-size:11px;line-height:1.65}
 [data-theme="dark"] .card-display{background:#202f41;color:#edf5fd}
 [data-theme="dark"] .batch-bar{background:var(--panel);border-color:var(--line)}
@@ -735,8 +735,6 @@ body{overflow:hidden}
 .recent-merchants-tools{display:grid;grid-template-columns:1fr 1.4fr;gap:12px}
 .recent-merchants-tools label{display:flex;flex-direction:column;gap:7px;font-size:11px;font-weight:700;color:var(--muted)}
 .recent-merchants-tools input,.recent-merchants-tools select{border:1px solid var(--line);background:var(--bg);border-radius:9px;color:var(--ink);height:40px;padding:7px 10px;font-size:12px;min-width:0}
-#recent-merchants-more{align-self:center;flex-shrink:0;margin:6px 0 2px;overflow-anchor:none}
-#recent-merchants-more[hidden]{display:none}
 .recent-merchants-count{font-size:11px;color:var(--muted)}
 .recent-merchants-list{flex:1 1 0;overflow-y:auto;min-height:110px;display:flex;flex-direction:column;gap:7px;padding:1px 2px 4px}
 .recent-merchant-item{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:11px 13px;text-align:left;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:6px;min-width:0;flex-shrink:0}
@@ -1130,11 +1128,6 @@ body{overflow:hidden}
 .monthly-line>span,.monthly-line>button{min-width:0;overflow-wrap:anywhere;max-width:70%}
 .monthly-line>strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 .monthly-link{background:none;border:0;padding:0;color:var(--accent);text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:3px;line-height:1.5}
-.monthly-bar-line{margin:13px 0 18px}
-.monthly-bar-head{display:flex;justify-content:space-between;gap:8px;line-height:1.6;font-size:12px;margin:0 0 7px}
-.monthly-bar-head strong{white-space:nowrap;font-variant-numeric:tabular-nums}
-.monthly-bar-track{height:8px;border-radius:8px;background:var(--bg);overflow:hidden}
-.monthly-bar-fill{height:100%;border-radius:8px;background:var(--accent);min-width:0}
 .monthly-subheading{font-size:13px;margin:18px 0 9px}
 .monthly-issue{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-top:1px solid var(--line)}
 .monthly-issue button{align-self:flex-start}
@@ -1142,9 +1135,6 @@ body{overflow:hidden}
 @media(max-width:670px){.monthly-heading h1{font-size:24px}.monthly-paired{grid-template-columns:minmax(0,1fr)}.monthly-panel{padding:15px}.monthly-line{font-size:12px}}
 
 /* Accessible monthly-summary drilldown controls use the existing link treatment. */
-.monthly-bar-head .monthly-ranking-link{min-width:0;max-width:72%;overflow-wrap:anywhere;white-space:normal;font:inherit;font-weight:650}
-.monthly-bar-head .monthly-ranking-link:hover,.monthly-line .monthly-link:hover{text-decoration-thickness:2px}
-.monthly-bar-head .monthly-ranking-link:focus-visible,.monthly-line .monthly-link:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
 
 /* Shared financial KPI cards: layout depends on available width, not the page. */
 :is(.home-metrics,.monthly-metrics,.reports-metrics){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;min-width:0}
@@ -1160,6 +1150,23 @@ body{overflow:hidden}
 .income-metric-part{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 6px;font-size:11px;line-height:1.4}
 .income-metric-part .income-metric-amount{font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:auto}
 .income-metric-label{color:var(--muted);line-height:1.5}
+
+/* Shared category composition chart for monthly summary and period analysis. */
+.category-chart{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:16px;align-items:center;margin:8px 0 12px}
+.category-chart-ring{display:block;width:100%;max-width:200px;justify-self:center;overflow:visible}
+.category-chart-label{font-size:10px;fill:var(--muted)}
+.category-chart-total{font-size:15px;font-weight:750;fill:var(--ink);font-variant-numeric:tabular-nums}
+.category-chart-legend{display:grid;gap:8px;min-width:0}
+.category-chart-row{display:grid;grid-template-columns:9px minmax(0,1fr) auto auto;align-items:center;gap:7px;font-size:12px}
+.category-chart-row button{text-align:left;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+.category-chart-row strong,.category-chart-row small{white-space:nowrap;font-variant-numeric:tabular-nums}
+.category-chart-row small{color:var(--muted);text-align:right;min-width:37px}
+.category-chart-dot{width:9px;height:9px;border-radius:50%;display:block}
+.category-chart-note{grid-column:1/-1;color:var(--muted);font-size:11px;line-height:1.6;margin:0}
+.category-chart:not(:has(.category-chart-ring)){grid-template-columns:minmax(0,1fr)}
+@media(max-width:760px){.category-chart{grid-template-columns:minmax(0,1fr);gap:10px}}
+/* In narrow summary cards the chart and legend stack even on desktop. */
+.monthly-insights .category-chart{grid-template-columns:minmax(0,1fr)}
 
 /* SOURCE: home-v170.css */
 /* Finance P0: compact, action-oriented home; shared theme tokens for both modes. */
@@ -2286,7 +2293,6 @@ details[open] > summary::after{
 .categories-dialog .rules-category-create > button{width:auto;min-width:120px;min-height:35px;grid-column:2;grid-row:1;
   white-space:nowrap}
 .categories-dialog .rules-category-create-color{grid-column:1/-1;grid-row:2}
-.categories-dialog .categories-dialog-list-label{font-size:11px;font-weight:750;color:var(--muted);margin:0 0 9px}
 @media(max-width:630px){
   .categories-dialog .rules-category-create{grid-template-columns:minmax(0,1fr) auto;gap:8px}
   .categories-dialog .rules-category-create > button{grid-column:1/-1;grid-row:3;width:100%;min-width:0}
@@ -2324,13 +2330,7 @@ details[open] > summary::after{
 .assets-account-layout .assets-latest .assets-balance-date{font-size:10px;line-height:1.55}
 .assets-account-layout .assets-balance-form{margin-top:auto}
 .assets-account-layout .assets-history{margin-top:10px}
-.assets-account-info-panel{margin:0;padding:14px 18px;border-top:1px solid var(--line)}
-.assets-account-info-panel h3{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--ink)}
-.assets-account-info{padding:0}
-.assets-info-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:11px}
-.assets-info-row:last-child{border:0}
-.assets-info-row>strong{font-size:11px}
-.assets-info-text p{margin:0 0 5px;line-height:1.5;color:var(--muted)}
+.assets-info-text p{font-size:11px;margin:0 0 5px;line-height:1.5;color:var(--muted)}
 .assets-card-debits{padding:0 18px;margin:14px 0 24px}
 .assets-card-debits>summary{font-size:13px;font-weight:750;padding:16px 0;cursor:pointer}
 .assets-card-debits form{border-top:1px solid var(--line);padding:16px 0}
@@ -2386,7 +2386,6 @@ details[open] > summary::after{
   .manage-editor .manage-merchant-main>input{grid-column:1/-1!important;flex:none!important;width:100%!important}
   .manage-editor .manage-merchant-secondary{flex-direction:column!important;gap:3px!important}
   .manage-editor #manage-rows td{padding:7px 11px!important}
-  .assets-info-row{grid-template-columns:1fr;gap:5px}
   .assets-card-debits-list{grid-template-columns:1fr}
 }
 @media(max-width:500px){
@@ -2854,8 +2853,6 @@ html.assets-once-page-locked,html.assets-once-page-locked body{overflow:hidden!i
 .rules-form-pair:has(.rule-mode-fieldset){grid-template-columns:minmax(0,1fr)}
 
 /* Account information: use spacing, not a row-by-row border. */
-.assets-account-info .assets-info-row{border:0!important;padding:7px 0;row-gap:4px}
-.assets-account-info .assets-info-row+.assets-info-row{border:0!important}
 
 /* Payroll button baseline, hit area and vertical centering. */
 .settings-view .assets-payroll-actions{display:flex;align-items:center!important;gap:9px;flex-wrap:wrap}
@@ -2954,7 +2951,7 @@ html.assets-once-page-locked,html.assets-once-page-locked body{overflow:hidden!i
   #manage-view .manage-editor .manage-fields{gap:9px!important}
   #manage-view .manage-editor .manage-toolbar{margin-top:12px!important;margin-bottom:8px!important}
   #manage-view .manage-editor .table-scroll{padding:0 12px!important}
-  #manage-view .manage-editor .manage-foot{margin-top:9px!important;padding-top:11px!important;row-gap:8px!important}
+  #manage-view .manage-editor .manage-foot{margin-top:9px!important;padding-top:0!important;row-gap:8px!important}
   #manage-view .manage-editor .manage-foot button{min-height:40px}
 }
 
@@ -3215,7 +3212,7 @@ html.assets-once-page-locked,html.assets-once-page-locked body{overflow:hidden!i
   }
   #manage-view #manage-content > .manage-foot {
     margin-top:12px;
-    padding-top:12px;
+    padding-top:0;
   }
   /* Only the transaction body moves. Keep column labels and sort controls visible. */
   #import-view .transaction-table thead th,
@@ -4252,22 +4249,29 @@ input::placeholder,textarea::placeholder{color:var(--finance-placeholder)!import
 #import-view .import-rakuten-choice label.card-setting-choice:has(input:disabled){cursor:not-allowed;opacity:.65}
 
 /* Billing month remains a fact; the statement payment date can be corrected. */
-#manage-view .manage-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+#manage-view .manage-fields{grid-template-columns:repeat(4,minmax(0,1fr))}
 #import-payment-date{width:100%;min-width:0}
 #manage-payment[hidden],#manage-no-payment[hidden],#import-payment-date[hidden],#detail-date[hidden]{display:none!important}
 #manage-view .manage-fields .manage-fixed-field{
   display:flex;flex-direction:column;gap:7px;min-width:0;
   color:var(--muted);font-size:11px;font-weight:700;
 }
-#manage-view .manage-fields .manage-fixed-field output,#manage-view .manage-fields .manage-fixed-field input{
+#manage-view .manage-fields .manage-fixed-field output,#manage-view .manage-fields .manage-fixed-field strong{
   display:flex;align-items:center;min-height:40px;width:100%;min-width:0;
   border:1px solid var(--line);border-radius:8px;
   padding:9px 12px;background:var(--bg);color:var(--ink);
   font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;
   user-select:text;
 }
-@media(max-width:1100px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:460px){#manage-view .manage-fields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1250px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#manage-view .manage-fields #manage-payment{display:block;box-sizing:border-box;min-height:40px;font-size:12px;font-weight:650;cursor:pointer;color-scheme:light}
+[data-theme="dark"] #manage-view .manage-fields #manage-payment{color-scheme:dark}
+#manage-view .manage-fields #manage-payment::-webkit-calendar-picker-indicator{margin:0;padding:0;cursor:pointer}
+#manage-view .manage-fields #manage-payment:disabled{cursor:default}
+#manage-view .manage-fields #manage-points strong{color:var(--accent)}
+#manage-view #manage-validation[hidden]{display:none!important}
+@media(max-width:460px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:340px){#manage-view .manage-fields{grid-template-columns:minmax(0,1fr)!important}}
 
 /* Desktop: the theme toggle has the same horizontal icon centre as navigation.
    Previously 10px padding in the theme container shifted it right by ~8px. */
@@ -4346,9 +4350,6 @@ input::placeholder,textarea::placeholder{color:var(--finance-placeholder)!import
 .points-benefits-card>small{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .points-benefits-row>strong{font-size:14px;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .points-benefits-empty{font-size:12px;color:var(--muted)}
-#manage-view .manage-statement-points{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 13px;margin:-6px 0 15px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
-#manage-view .manage-statement-points span{font-size:12px;color:var(--muted);font-weight:650}
-#manage-view .manage-statement-points strong{font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums}
 #manage-view .manage-editor .transaction-table{min-width:680px}
 #manage-view .manage-editor .transaction-table .col-date{width:132px}
 #manage-view .manage-editor .transaction-table .col-merchant{width:auto}
@@ -4952,7 +4953,7 @@ body #assets-once-add{width:auto!important;min-width:0!important;max-width:100%;
 body .cloud-client-id-inline #cloud-save-id{width:auto!important;min-width:0!important;white-space:nowrap;padding:0 12px!important}
 body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height);min-width:0;width:100%;box-sizing:border-box}
 @media(max-width:800px){
- #recent-merchants-dialog :is(.recent-merchants-note,.recent-merchants-count){display:none}
+ #recent-merchants-dialog .recent-merchants-count{display:none}
  .settings-view .card-setting-rate-edit{grid-template-columns:minmax(0,0.85fr) minmax(0,1.15fr);align-items:end;gap:8px}
  .settings-view .card-setting-rate-edit>.card-setting-field{min-width:0;margin:0}
  .settings-view .card-setting-rate-edit>.card-setting-field:nth-child(n+3){grid-column:1/-1}

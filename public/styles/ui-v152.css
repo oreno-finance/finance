@@ -34,7 +34,6 @@ details[open] > summary::after{
 .categories-dialog .rules-category-create > button{width:auto;min-width:120px;min-height:35px;grid-column:2;grid-row:1;
   white-space:nowrap}
 .categories-dialog .rules-category-create-color{grid-column:1/-1;grid-row:2}
-.categories-dialog .categories-dialog-list-label{font-size:11px;font-weight:750;color:var(--muted);margin:0 0 9px}
 @media(max-width:630px){
   .categories-dialog .rules-category-create{grid-template-columns:minmax(0,1fr) auto;gap:8px}
   .categories-dialog .rules-category-create > button{grid-column:1/-1;grid-row:3;width:100%;min-width:0}

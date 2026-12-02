@@ -31,7 +31,7 @@ test('matching mode radios drive legacy rule save selector and editing preselect
   assert.match(main,/\$<HTMLSelectElement>\('rule-mode'\)\.value=rule\.mode;\s*syncRuleModeRadios\(\)/);
 });
 test('details border is decluttered and payroll action buttons align to same baseline',()=>{
-  assert.match(css,/\.assets-account-info \.assets-info-row\{border:0!important/);
+  assert.doesNotMatch(css,/\.assets-account-info/);
   assert.match(css,/#assets-payroll-forget\{display:inline-flex;align-items:center;justify-content:center/);
 });
 test('summary-originated statement navigation has a dedicated return action',()=>{

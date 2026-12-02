@@ -56,22 +56,29 @@
 #import-view .import-rakuten-choice label.card-setting-choice:has(input:disabled){cursor:not-allowed;opacity:.65}
 
 /* Billing month remains a fact; the statement payment date can be corrected. */
-#manage-view .manage-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+#manage-view .manage-fields{grid-template-columns:repeat(4,minmax(0,1fr))}
 #import-payment-date{width:100%;min-width:0}
 #manage-payment[hidden],#manage-no-payment[hidden],#import-payment-date[hidden],#detail-date[hidden]{display:none!important}
 #manage-view .manage-fields .manage-fixed-field{
   display:flex;flex-direction:column;gap:7px;min-width:0;
   color:var(--muted);font-size:11px;font-weight:700;
 }
-#manage-view .manage-fields .manage-fixed-field output,#manage-view .manage-fields .manage-fixed-field input{
+#manage-view .manage-fields .manage-fixed-field output,#manage-view .manage-fields .manage-fixed-field strong{
   display:flex;align-items:center;min-height:40px;width:100%;min-width:0;
   border:1px solid var(--line);border-radius:8px;
   padding:9px 12px;background:var(--bg);color:var(--ink);
   font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;
   user-select:text;
 }
-@media(max-width:1100px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:460px){#manage-view .manage-fields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1250px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#manage-view .manage-fields #manage-payment{display:block;box-sizing:border-box;min-height:40px;font-size:12px;font-weight:650;cursor:pointer;color-scheme:light}
+[data-theme="dark"] #manage-view .manage-fields #manage-payment{color-scheme:dark}
+#manage-view .manage-fields #manage-payment::-webkit-calendar-picker-indicator{margin:0;padding:0;cursor:pointer}
+#manage-view .manage-fields #manage-payment:disabled{cursor:default}
+#manage-view .manage-fields #manage-points strong{color:var(--accent)}
+#manage-view #manage-validation[hidden]{display:none!important}
+@media(max-width:460px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:340px){#manage-view .manage-fields{grid-template-columns:minmax(0,1fr)!important}}
 
 /* Desktop: the theme toggle has the same horizontal icon centre as navigation.
    Previously 10px padding in the theme container shifted it right by ~8px. */

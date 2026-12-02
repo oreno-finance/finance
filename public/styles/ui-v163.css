@@ -173,7 +173,7 @@
   }
   #manage-view #manage-content > .manage-foot {
     margin-top:12px;
-    padding-top:12px;
+    padding-top:0;
   }
   /* Only the transaction body moves. Keep column labels and sort controls visible. */
   #import-view .transaction-table thead th,

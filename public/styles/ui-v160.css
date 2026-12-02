@@ -13,8 +13,6 @@
 .rules-form-pair:has(.rule-mode-fieldset){grid-template-columns:minmax(0,1fr)}
 
 /* Account information: use spacing, not a row-by-row border. */
-.assets-account-info .assets-info-row{border:0!important;padding:7px 0;row-gap:4px}
-.assets-account-info .assets-info-row+.assets-info-row{border:0!important}
 
 /* Payroll button baseline, hit area and vertical centering. */
 .settings-view .assets-payroll-actions{display:flex;align-items:center!important;gap:9px;flex-wrap:wrap}

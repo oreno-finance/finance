@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { OneDriveTestClient, GraphError } from '../dist/src/cloud/onedrive-api.js';
-import { selectMicrosoftAccount, classifyMicrosoftAuthError, coalesceSilentToken, retrySilentTimeout, withinMicrosoftAuthDeadline, restoreMicrosoftSession } from '../dist/src/cloud/msal-auth.js';
+import { selectMicrosoftAccount, classifyMicrosoftAuthError, MicrosoftTokenRequests, retrySilentTimeout, withinMicrosoftAuthDeadline, restoreMicrosoftSession } from '../dist/src/cloud/msal-auth.js';
 
 const one={homeAccountId:'user-one',username:'first@example.com'};
 const two={homeAccountId:'user-two',username:'second@example.com'};
@@ -23,35 +23,69 @@ test('silent errors distinguish user interaction from offline, timeout and servi
   assert.equal(classifyMicrosoftAuthError({errorCode:'network_error'}),'network');
   assert.equal(classifyMicrosoftAuthError(new Error('Failed to fetch')),'network');
   assert.equal(classifyMicrosoftAuthError({errorCode:'monitor_window_timeout'}),'timeout');
+  assert.equal(classifyMicrosoftAuthError({errorCode:'timed_out',subError:'redirect_bridge_timeout'}),'timeout');
   assert.equal(classifyMicrosoftAuthError({errorCode:'temporarily_unavailable'}),'server');
   assert.equal(classifyMicrosoftAuthError({errorCode:'unexpected'}),'unknown');
 });
 
-test('concurrent silent renewals share one pending request and release it afterward',async()=>{
-  const jobs=new Map();let count=0;let release;
+test('concurrent silent renewals share one pending request; expiry governs short memory reuse',async()=>{
+  let now=100000,count=0,release;
+  const jobs=new MicrosoftTokenRequests(()=>now);
   const pending=new Promise(resolve=>{release=resolve;});
-  const get=()=>coalesceSilentToken(jobs,'account:scope:cached',async()=>{count++;return pending;});
+  const get=()=>jobs.acquire('client:account',false,async()=>{count++;return count===1?pending:{accessToken:'renewed',expiresOn:new Date(now+65000)};},()=>{});
   const calls=Array.from({length:5},()=>get());
-  assert.equal(count,0,'async acquisition is queued as a microtask');
-  release('fresh-access-token');
-  assert.deepEqual(await Promise.all(calls),Array(5).fill('fresh-access-token'));
-  assert.equal(count,1);
-  assert.equal(jobs.size,0);
-  await get();
-  assert.equal(count,2);
+  assert.equal(count,0);
+  release({accessToken:'fresh',expiresOn:new Date(now+120000)});
+  assert.deepEqual((await Promise.all(calls)).map(r=>r.accessToken),Array(5).fill('fresh'));
+  now+=29999;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
+  now++;assert.equal((await get()).accessToken,'renewed');assert.equal(count,2);
+  now+=4999;await get();assert.equal(count,2);
+  now++;await get();assert.equal(count,3);
+  let uncached=0;
+  const short=()=>jobs.acquire('client:other',false,async()=>({accessToken:String(++uncached),expiresOn:new Date(now+60000)}),()=>{});
+  await short();await short();assert.equal(uncached,2);
 });
 
-test('failed concurrent token refresh clears the pending slot for the next attempt',async()=>{
-  const jobs=new Map();let count=0;
-  const refresh=()=>coalesceSilentToken(jobs,'account:scope:refresh',async()=>{
-    count++;
-    if(count===1)throw new Error('temporary');
-    return 'recovered';
-  });
-  await assert.rejects(Promise.all([refresh(),refresh(),refresh()]),/temporary/);
-  assert.equal(jobs.size,0);
-  assert.equal(await refresh(),'recovered');
-  assert.equal(count,2);
+test('failed concurrent token refresh clears the pending slot; forced refresh supersedes cached and in-flight tokens',async()=>{
+  let count=0,resolveNormal,resolveForce;
+  const jobs=new MicrosoftTokenRequests();
+  const get=(force,run)=>jobs.acquire('client:account',force,run,()=>{});
+  const fail=()=>get(true,async()=>{count++;throw new Error('temporary');});
+  await assert.rejects(Promise.all([fail(),fail(),fail()]),/temporary/);assert.equal(count,1);
+  await get(false,async force=>{assert.equal(force,true);return {accessToken:'renewed'};});
+  const normal=get(false,()=>new Promise(resolve=>{resolveNormal=resolve;}));
+  await Promise.resolve();
+  const forced=get(true,()=>new Promise(resolve=>{resolveForce=resolve;}));
+  const shared=get(false,()=>{throw new Error('must share refresh');});
+  const alsoForced=get(true,()=>{throw new Error('must share refresh');});
+  await Promise.resolve();
+  resolveForce({accessToken:'fresh',expiresOn:new Date(Date.now()+120000)});
+  assert.deepEqual((await Promise.all([forced,shared,alsoForced])).map(r=>r.accessToken),['fresh','fresh','fresh']);
+  // The original SDK request is deliberately still stalled when the forced
+  // refresh succeeds. Every waiting caller must resume with the fresh result.
+  assert.equal((await withinMicrosoftAuthDeadline(()=>normal,1000)).accessToken,'fresh');
+  resolveNormal({accessToken:'obsolete',expiresOn:new Date(Date.now()+120000)});
+  await Promise.resolve();
+  assert.equal((await get(false,()=>{throw new Error('fresh cache expected');})).accessToken,'fresh');
+  jobs.rejectToken('client:account');
+  await assert.rejects(get(false,async force=>{assert.equal(force,true);throw new Error('refresh rejected');}),/refresh rejected/);
+  assert.equal((await get(false,async force=>{assert.equal(force,true);return {accessToken:'after-401',expiresOn:new Date(Date.now()+120000)};})).accessToken,'after-401');
+});
+
+test('caller timeout keeps an SDK job shared; lock/account invalidation discards late results',async()=>{
+  const jobs=new MicrosoftTokenRequests(()=>Date.now(),10);
+  let count=0,release;
+  const run=()=>{count++;return new Promise(resolve=>{release=resolve;});};
+  const get=()=>jobs.acquire('client:account',false,run,()=>{});
+  await assert.rejects(get(),e=>e.errorCode==='auth_timeout');
+  await assert.rejects(get(),e=>e.errorCode==='auth_timeout');assert.equal(count,1);
+  const pending=get();jobs.invalidate();
+  release({accessToken:'obsolete',expiresOn:new Date(Date.now()+120000)});
+  await assert.rejects(pending,/認証状態が変更/);
+  const other=await jobs.acquire('client:other',false,async()=>({accessToken:'new',expiresOn:new Date(Date.now()+120000)}),()=>{});
+  assert.equal(other.accessToken,'new');
+  const old=await jobs.acquire('client:account',false,async()=>({accessToken:'old account fresh'}),()=>{});
+  assert.equal(old.accessToken,'old account fresh');
 });
 
 test('a long-lived Graph client asks MSAL for a token for each API request',async()=>{
@@ -148,7 +182,7 @@ test('signed content URL uses neither bearer token nor MSAL token callback',asyn
   assert.equal(requested,3,'only the three Graph metadata GETs require MSAL');
 });
 
-test('GitHub Pages ships an isolated MSAL v5 bridge, no login redirects on passive startup',()=>{
+test('GitHub Pages ships an isolated MSAL v5 bridge and guarded initial reconnection',()=>{
   const cloud=readFileSync('src/cloud/cloud-settings.ts','utf8');
   const html=readFileSync('public/index.html','utf8');
   const bridge=readFileSync('public/auth-bridge.html','utf8');
@@ -156,6 +190,9 @@ test('GitHub Pages ships an isolated MSAL v5 bridge, no login redirects on passi
   const entry=readFileSync('public/auth-bridge.js','utf8');
   const main=readFileSync('src/main.ts','utf8');
   assert.match(cloud,/cacheLocation:'localStorage'/);
+  assert.doesNotMatch(cloud,/iframeBridgeTimeout/);
+  assert.match(cloud,/'timed_out','redirect_bridge_timeout'/);
+  assert.match(main,/invalidateMicrosoftTokens\(\)/);
   assert.match(cloud,/redirectUri:redirectUri\(\)/);
   assert.match(cloud,/selectMicrosoftAccount\(all,redirect\?\.account/);
   assert.doesNotMatch(cloud,/getAllAccounts\(\)\[0\]/);
@@ -174,14 +211,15 @@ test('GitHub Pages ships an isolated MSAL v5 bridge, no login redirects on passi
   const startup=main.split('async function startCloud():Promise<void> {')[1]?.split('async function refreshCloud():Promise<void> {')[0]??'';
   assert.match(startup,/graphClientWithoutRedirect\(\)/);
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
+  assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
   assert.match(main,/readBrowserKey\(browserContext\)/);
 });
 
 test('silent timeout is retried once before any Graph write, shared acquisition still coalesces',async()=>{
-  let tokens=0,writes=0;const jobs=new Map();
-  const provider=()=>coalesceSilentToken(jobs,'account',()=>retrySilentTimeout(async()=>{
-    if([1,4].includes(++tokens))throw {errorCode:'iframe_bridge_timeout'};return 'fixture-token';
-  },()=>{}));
+  let tokens=0,writes=0;const jobs=new MicrosoftTokenRequests();
+  const provider=async()=> (await jobs.acquire('account',false,async()=>{
+    if([1,4].includes(++tokens))throw {errorCode:'iframe_bridge_timeout'};return {accessToken:'fixture-token'};
+  },()=>{})).accessToken;
   const api=new OneDriveTestClient(provider,async(url,init)=>{
     if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'folder'});
     if(init.method==='PUT'){writes++;return Response.json({id:'file',eTag:'e1'});}

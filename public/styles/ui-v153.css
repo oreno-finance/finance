@@ -12,13 +12,7 @@
 .assets-account-layout .assets-latest .assets-balance-date{font-size:10px;line-height:1.55}
 .assets-account-layout .assets-balance-form{margin-top:auto}
 .assets-account-layout .assets-history{margin-top:10px}
-.assets-account-info-panel{margin:0;padding:14px 18px;border-top:1px solid var(--line)}
-.assets-account-info-panel h3{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--ink)}
-.assets-account-info{padding:0}
-.assets-info-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:11px}
-.assets-info-row:last-child{border:0}
-.assets-info-row>strong{font-size:11px}
-.assets-info-text p{margin:0 0 5px;line-height:1.5;color:var(--muted)}
+.assets-info-text p{font-size:11px;margin:0 0 5px;line-height:1.5;color:var(--muted)}
 .assets-card-debits{padding:0 18px;margin:14px 0 24px}
 .assets-card-debits>summary{font-size:13px;font-weight:750;padding:16px 0;cursor:pointer}
 .assets-card-debits form{border-top:1px solid var(--line);padding:16px 0}
@@ -74,7 +68,6 @@
   .manage-editor .manage-merchant-main>input{grid-column:1/-1!important;flex:none!important;width:100%!important}
   .manage-editor .manage-merchant-secondary{flex-direction:column!important;gap:3px!important}
   .manage-editor #manage-rows td{padding:7px 11px!important}
-  .assets-info-row{grid-template-columns:1fr;gap:5px}
   .assets-card-debits-list{grid-template-columns:1fr}
 }
 @media(max-width:500px){

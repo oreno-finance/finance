@@ -72,6 +72,7 @@ export interface DrilldownOneTime {id:string;name:string;date:string;amount:numb
 export interface AnalysisDrilldownBreakdown {
   /** Card statement rows that belong to the same source-month calculation. */
   cardAmount: number;
+  cardCount: number;
   /** Scheduled bank expenses, not verified bank debits. */
   recurringAmount: number;
   /** Executed one-off expenses, never draft planned expenses. */
@@ -88,10 +89,10 @@ export function analysisDrilldownBreakdown(source: MonthlySource, request: Analy
   reports?:ReadonlyMap<string,MonthlyReport>): AnalysisDrilldownBreakdown {
   validateAnalysisDrilldown(request);
   // Direct callers also get one shared prepared index and one report per month.
-  const byPeriod=reports??(()=>{
-    const prepared=prepareMonthlyReports(source.records);
-    return new Map(request.periods.map(period=>[period,monthlyReport(period,source,prepared)]));
-  })();
+  // Annual comparison can request months outside the current report context.
+  // Complete only those missing reports; never attribute a card to an unrelated month.
+  const prepared=request.periods.some(period=>!reports?.has(period))?prepareMonthlyReports(source.records):undefined;
+  const byPeriod=new Map(request.periods.map(period=>[period,reports?.get(period)??monthlyReport(period,source,prepared)]));
   const matches=analysisDrilldownMatches(source,request,byPeriod);
   const safeAdd=(a:number,b:number):number=>{
     const n=a+b;
@@ -148,7 +149,7 @@ export function analysisDrilldownBreakdown(source: MonthlySource, request: Analy
   }
   recurring.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
   oneTime.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
-  return {cardAmount,recurringAmount,oneTimeAmount,
+  return {cardAmount,cardCount:[...matches.values()].reduce((sum,rows)=>sum+rows.size,0),recurringAmount,oneTimeAmount,
     total:safeAdd(safeAdd(cardAmount,recurringAmount),oneTimeAmount),recurring,oneTime,
     byYear:[...byYear.values()].sort((a,b)=>a.year.localeCompare(b.year))};
 }

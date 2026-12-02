@@ -67,7 +67,8 @@ test('year coverage spans actual usage/debit dates and is authenticated inside t
 });
 
 test('Home scope includes recurring evidence and old balance baselines',()=>{
- assert.equal(homeYearSelection({snapshots:[]},'2026-12-01').periods[0].first,'2023-10');
+ assert.equal(homeYearSelection({snapshots:[]},'2026-12-01').periods[0].first,'2025-01');
+ assert.equal(homeYearSelection({snapshots:[]},'2026-12-01',true).periods[0].first,'2023-10');
  assert.equal(homeYearSelection({snapshots:[{accountId:'rakuten-bank',observedAt:'2019-05-15T12:00:00Z'},{accountId:'rakuten-bank',observedAt:'2027-01-15T12:00:00Z'}]},'2026-12-01').periods[0].first,'2019-04');
 });
 

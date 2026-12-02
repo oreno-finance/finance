@@ -5,7 +5,6 @@ import { changePeriod, monthlyReport, monthlyCashflow, type MonthlyReport, type 
 import { prepareBankForecast, forecastBankBalances } from '../cloud/salary-projection.js';
 import { forecastAccounts, type AccountForecasts } from './account-events.js';
 import { homeActions, type HomeAction } from './action-items.js';
-import {pendingCardSubscriptions} from '../subscriptions/detect.js';
 export type HomeCoverage='missing'|'partial'|'needs-review'|'provisional'|'registered';
 export interface HomeAccount {
   id:AssetAccountId; name:string; snapshot:BalanceSnapshot|null;
@@ -61,8 +60,5 @@ export function homeOverview(source:MonthlySource,today:string):HomeOverview {
   const monthEnd={date:monthEndDate,rakuten,mizuho,total:sum!==null&&Number.isSafeInteger(sum)?sum:null};
   const cardNames=Object.fromEntries(Object.entries(source.assets.cardPreferences??{}).filter(([,preference])=>!!preference.name).map(([id,preference])=>[id,preference.name!]));
   const actions=homeActions(source,report,forecast,today);
-  const candidates=pendingCardSubscriptions(source,today.slice(0,7));
-  if(candidates.length)actions.push({id:'card-subscription-candidates',kind:'subscription',severity:'low',
-    title:`定期支出の候補が${candidates.length}件あります`,target:'subscription-candidates'});
   return {today,period:report.period,report,coverage,outflow,balanceDelta,cardNames,accounts,forecast,actions,monthEnd,priorFundingReport};
 }

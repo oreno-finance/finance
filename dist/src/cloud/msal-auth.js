@@ -24,49 +24,118 @@ export function classifyMicrosoftAuthError(error) {
         return 'server';
     return 'unknown';
 }
-/** Share a pending MSAL refresh without retaining tokens after completion. */
-export function coalesceSilentToken(jobs, id, run) {
-    const existing = jobs.get(id);
-    if (existing)
-        return existing;
-    const task = Promise.resolve().then(run).finally(() => {
-        if (jobs.get(id) === task)
-            jobs.delete(id);
-    });
-    jobs.set(id, task);
-    return task;
+/** Retry only a settled SDK timeout, never an app deadline or a Graph operation. */
+async function retrySettledSilentTimeout(run, guard) {
+    guard();
+    try {
+        const result = await run();
+        guard();
+        return result;
+    }
+    catch (error) {
+        guard();
+        if (classifyMicrosoftAuthError(error) !== 'timeout' || error?.errorCode === 'auth_timeout')
+            throw error;
+    }
+    const result = await run();
+    guard();
+    return result;
 }
-/** Retry token acquisition only, never the Graph operation. A changed account
- * must abort both attempts, and interaction/network failures are not replayed. */
+/** Explicit recovery/SSO waits are bounded; an expired wait must not start another attempt. */
 export async function retrySilentTimeout(run, guard) {
     let active = true;
     const check = () => { if (!active)
         throw { errorCode: 'auth_timeout' }; guard(); };
     try {
-        return await withinMicrosoftAuthDeadline(async () => {
-            check();
-            try {
-                const result = await run();
-                check();
-                return result;
-            }
-            catch (error) {
-                check();
-                if (classifyMicrosoftAuthError(error) !== 'timeout')
-                    throw error;
-            }
-            const result = await run();
-            check();
-            return result;
-        }, 25000);
+        return await withinMicrosoftAuthDeadline(() => retrySettledSilentTimeout(run, check));
     }
     finally {
         active = false;
     }
 }
+/** A single account's pending SDK acquisition and a 30-second memory-only cache.
+ * A caller deadline does not release a still-running SDK job. Forced renewal
+ * supersedes normal acquisition; old results cannot refill the cache. */
+export class MicrosoftTokenRequests {
+    now;
+    deadline;
+    context = '';
+    epoch = 0;
+    refreshRequired = false;
+    pending = null;
+    cached = null;
+    constructor(now = () => Date.now(), deadline = 30000) {
+        this.now = now;
+        this.deadline = deadline;
+    }
+    invalidate() { this.epoch++; this.context = ''; this.pending = null; this.cached = null; this.refreshRequired = false; }
+    rejectToken(context) { this.invalidate(); this.context = context; this.refreshRequired = true; }
+    generation() { return this.epoch; }
+    async acquire(context, force, run, guard) {
+        guard();
+        if (this.context !== context) {
+            this.invalidate();
+            this.context = context;
+        }
+        const epoch = this.epoch;
+        const check = () => { if (epoch !== this.epoch)
+            throw new Error('Microsoftの認証状態が変更されました。再試行してください。'); guard(); };
+        force = force || this.refreshRequired;
+        if (force) {
+            this.cached = null;
+            this.refreshRequired = true;
+        }
+        let job = this.pending;
+        if (!job || force && !job.forced) {
+            if (!force && this.cached && this.cached.until > this.now()) {
+                check();
+                return this.cached.result;
+            }
+            const previous = job;
+            const next = { forced: force, promise: Promise.resolve().then(async () => {
+                    let result;
+                    try {
+                        result = await retrySettledSilentTimeout(() => next.replacement ?? run(force), check);
+                    }
+                    catch (error) {
+                        check();
+                        if (next.replacement)
+                            return next.replacement;
+                        throw error;
+                    }
+                    check();
+                    if (next.replacement)
+                        return next.replacement;
+                    const now = this.now(), expires = result.expiresOn?.getTime();
+                    if (this.pending === next) {
+                        if (next.forced)
+                            this.refreshRequired = false;
+                        this.cached = typeof expires === 'number' && Number.isFinite(expires) && expires - now > 60000
+                            ? { result, until: Math.min(expires - 60000, now + 30000) } : null;
+                    }
+                    return result;
+                }).finally(() => { if (this.pending === next)
+                    this.pending = null; }) };
+            // Wake callers of a stalled normal acquisition as soon as the forced
+            // replacement settles. Its obsolete SDK request may finish later.
+            if (!force) {
+                const replaced = new Promise(resolve => { next.replace = resolve; });
+                next.promise = Promise.race([next.promise, replaced]);
+            }
+            if (previous) {
+                previous.replacement = next.promise;
+                previous.replace?.(next.promise);
+            }
+            this.pending = job = next;
+        }
+        const result = await withinMicrosoftAuthDeadline(() => job.promise, this.deadline);
+        check();
+        return result;
+    }
+}
 /** Bound app-side waits even when a browser iframe or SDK operation stalls.
  * MSAL also bounds its iframe lifetime. Late results cannot select an account. */
-export async function withinMicrosoftAuthDeadline(run, ms = 15000) {
+export async function withinMicrosoftAuthDeadline(run, ms = 30000) {
     let timer;
     try {
         return await Promise.race([run(), new Promise((_, reject) => { timer = setTimeout(() => reject({ errorCode: 'auth_timeout' }), ms); })]);
@@ -81,7 +150,7 @@ export async function restoreMicrosoftSession(expected, run, guard) {
     if (!expected)
         return null;
     guard();
-    const result = await withinMicrosoftAuthDeadline(run);
+    const result = await retrySilentTimeout(run, guard);
     guard();
     return result.account?.homeAccountId === expected && result.accessToken ? result.account : null;
 }

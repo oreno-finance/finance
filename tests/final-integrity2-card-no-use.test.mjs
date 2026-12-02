@@ -137,7 +137,10 @@ test('Phase B: display-only edit saves even if asset settings are offline',async
  ga.readAssetSettings=async(force)=>{if(force)fresh++;else ordinary++;throw new Error('offline');};
  const before=ga.writes.length;const r=a.records()[0];
  await a.saveBatch([{id:r.id,statement:{...r.statement,rows:r.statement.rows.map(row=>({...row,merchantOverride:'DISPLAY',description:'NOTE'}))}}]);
- assert.equal(fresh,1,'only final sync may attempt a fresh settings read');assert.equal(ordinary,0);assert.deepEqual(ga.writes.slice(before),['year:2024']);
+ assert.equal(fresh,1,'only final sync may attempt a fresh settings read');assert.equal(ordinary,0);
+ // An old-year edit also refreshes its optional coverage in the same lease.
+ const older=2024<Number(new Intl.DateTimeFormat('en',{year:'numeric',timeZone:'Asia/Tokyo'}).format(new Date()))-1;
+ assert.deepEqual(ga.writes.slice(before),older?['year:2024','index']:['year:2024']);
  ga.readAssetSettings=read;const b=await reopen(state);assert.equal(b.records()[0].statement.rows[0].merchantOverride,'DISPLAY');
 });
 test('Phase B: adding another card for an existing payment month still requires current assets',async()=>{

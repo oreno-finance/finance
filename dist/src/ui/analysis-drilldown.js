@@ -61,10 +61,10 @@ export function drilldownPeriodLabel(periods) {
 export function analysisDrilldownBreakdown(source, request, reports) {
     validateAnalysisDrilldown(request);
     // Direct callers also get one shared prepared index and one report per month.
-    const byPeriod = reports ?? (() => {
-        const prepared = prepareMonthlyReports(source.records);
-        return new Map(request.periods.map(period => [period, monthlyReport(period, source, prepared)]));
-    })();
+    // Annual comparison can request months outside the current report context.
+    // Complete only those missing reports; never attribute a card to an unrelated month.
+    const prepared = request.periods.some(period => !reports?.has(period)) ? prepareMonthlyReports(source.records) : undefined;
+    const byPeriod = new Map(request.periods.map(period => [period, reports?.get(period) ?? monthlyReport(period, source, prepared)]));
     const matches = analysisDrilldownMatches(source, request, byPeriod);
     const safeAdd = (a, b) => {
         const n = a + b;
@@ -136,7 +136,7 @@ export function analysisDrilldownBreakdown(source, request, reports) {
     }
     recurring.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
     oneTime.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
-    return { cardAmount, recurringAmount, oneTimeAmount,
+    return { cardAmount, cardCount: [...matches.values()].reduce((sum, rows) => sum + rows.size, 0), recurringAmount, oneTimeAmount,
         total: safeAdd(safeAdd(cardAmount, recurringAmount), oneTimeAmount), recurring, oneTime,
         byYear: [...byYear.values()].sort((a, b) => a.year.localeCompare(b.year)) };
 }

@@ -2,7 +2,7 @@ import { traceFinanceOperation } from '../cloud/performance-diagnostics.js';
 import { fixedCostCalculationAssets } from '../fixed-costs/rule-fixed-costs.js';
 import { bindModalDismiss, requestConfirmation, confirmationPending, cancelConfirmation } from './modal.js';
 import { DATA_STATUS, formatYen as sharedYen, formatDate, formatDateTime } from './formatters.js';
-import { ASSET_ACCOUNTS, validateRecurring, validateSnapshot, validateNisaCardRule, validateOneTime } from '../cloud/assets.js';
+import { ASSET_ACCOUNTS, latestBalance, validateRecurring, validateSnapshot, validateNisaCardRule, validateOneTime } from '../cloud/assets.js';
 import { CloudWriteUncertainError } from '../cloud/live-vault.js';
 import { CARDS } from '../models/types.js';
 import { localDay } from '../cloud/asset-projection.js';
@@ -761,18 +761,22 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             return;
         const scoped = vault.hasCompleteRecords === false ? scopedSource?.() : undefined;
         if (vault.hasCompleteRecords === false && !scoped?.source) {
+            const data = vault.assetSettings();
             for (const account of ASSET_ACCOUNTS) {
-                const label = latestTexts.get(account.id);
-                label.replaceChildren(make('small', 'assets-balance-date', scoped?.status ?? '年度明細を取得中…'));
-                if (scoped?.retry && scoped.status !== '年度明細を取得中…')
-                    label.append(addButton('再試行', scoped.retry));
+                const label = latestTexts.get(account.id), latest = latestBalance(data, account.id, new Date().toISOString());
+                label.replaceChildren(make('small', 'assets-balance-caption', '現在の推定残高'), make('strong', 'assets-balance data-status-muted', DATA_STATUS.missing));
+                label.append(make('small', 'assets-balance-date', latest ? `最終確認：${yen(latest.balance)}（${formatDateTime(latest.observedAt, true)}）` : 'まず残高を登録してください。'));
                 reconciliationViews.get(account.id).replaceChildren();
                 accountDetails.get(account.id).replaceChildren();
-                histories.get(account.id).replaceChildren();
-                $(`assets-history-count-${account.id}`).textContent = '';
+                renderBalanceHistory(account.id, data);
             }
+            const notice = $('assets-scope-status');
+            notice.replaceChildren();
+            if (scoped?.retry && scoped.status !== '年度明細を取得中…')
+                notice.append(make('span', '', scoped.status), addButton('再試行', scoped.retry));
             return;
         }
+        $('assets-scope-status').replaceChildren();
         observeLocalPayroll(vault);
         const records = scoped?.source?.records ?? vault.readonlyRecords(), today = new Date();
         const data = fixedCostCalculationAssets({ records, assets: vault.assetSettings(), rules: vault.merchantRules(), categories: [], fixedCostMigrations: vault.fixedCostMigrations(), payroll: { ready: false, syncedAt: null, entries: [] } }, localDay(today));
@@ -813,7 +817,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 const expected = currentReport.estimatedByAccount[account.id] ?? 0;
                 if (expected)
                     parts.push(`給与 +${yen(expected)}（見込み）`);
-                // Shared calculation details in the warning settings.
+                // Calculation details belong to this account.
                 if (parts.length)
                     details.append(make('p', '', parts.join(' / ')));
                 if (current.warning)
@@ -941,23 +945,26 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 block.append(body);
                 reconciliation.append(block);
             }
-            const history = histories.get(account.id);
-            history.replaceChildren();
-            const items = data.snapshots.filter(x => x.accountId === account.id).sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.id.localeCompare(a.id));
-            for (const item of items.slice(0, 12)) {
-                const row = make('div', 'assets-history-row');
-                const copy = make('span', '', `${formatDateTime(item.observedAt, true)}　${yen(item.balance)}`);
-                row.append(copy, mutationButton('削除', () => { void deleteSnapshot(item); }, true));
-                history.append(row);
-            }
-            if (!items.length)
-                history.append(make('p', 'assets-help', 'まだ残高履歴はありません。'));
-            if (items.length > 12)
-                history.append(make('p', 'assets-help', `直近12件を表示（全${items.length}件）`));
-            const count = document.getElementById(`assets-history-count-${account.id}`);
-            if (count)
-                count.textContent = `（${items.length}件）`;
+            renderBalanceHistory(account.id, data);
         }
+    }
+    function renderBalanceHistory(accountId, data) {
+        const history = histories.get(accountId);
+        history.replaceChildren();
+        const items = data.snapshots.filter(x => x.accountId === accountId).sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.id.localeCompare(a.id));
+        for (const item of items.slice(0, 12)) {
+            const row = make('div', 'assets-history-row');
+            const copy = make('span', '', `${formatDateTime(item.observedAt, true)}　${yen(item.balance)}`);
+            row.append(copy, mutationButton('削除', () => { void deleteSnapshot(item); }, true));
+            history.append(row);
+        }
+        if (!items.length)
+            history.append(make('p', 'assets-help', 'まだ残高履歴はありません。'));
+        if (items.length > 12)
+            history.append(make('p', 'assets-help', `直近12件を表示（全${items.length}件）`));
+        const count = document.getElementById(`assets-history-count-${accountId}`);
+        if (count)
+            count.textContent = `（${items.length}件）`;
     }
     function renderBalanceWarnings() {
         const vault = getVault();
@@ -1557,15 +1564,14 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         histories.set(account.id, history);
         const reconciliation = make('div', 'assets-reconciliation');
         reconciliationViews.set(account.id, reconciliation);
-        article.append(header, balance, reconciliation, fields, historyDetails);
-        $(account.id === 'rakuten-bank' || account.id === 'mizuho-bank' ? 'assets-account-main' : 'assets-account-savings').append(article);
-        const info = $('assets-account-info');
-        const detailRow = make('div', 'assets-info-row');
-        const heading = make('strong', '', account.name);
-        const detail = make('div', 'assets-info-text');
+        const calculation = document.createElement('details');
+        calculation.className = 'assets-history assets-account-calculation';
+        calculation.append(make('summary', 'assets-history-summary', '残高の計算内訳・注意事項'));
+        const detail = make('div', 'assets-info-text assets-history-content');
         accountDetails.set(account.id, detail);
-        detailRow.append(heading, detail);
-        info.append(detailRow);
+        calculation.append(detail);
+        article.append(header, balance, reconciliation, fields, historyDetails, calculation);
+        $(account.id === 'rakuten-bank' || account.id === 'mizuho-bank' ? 'assets-account-main' : 'assets-account-savings').append(article);
     }
     choices($('assets-once-from'), ASSET_ACCOUNTS.map(x => ({ value: x.id, label: x.name })));
     choices($('assets-once-to'), [{ value: '', label: '選択してください' }, ...ASSET_ACCOUNTS.map(x => ({ value: x.id, label: x.name }))]);
@@ -1699,6 +1705,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             for (const id of BALANCE_WARNING_ACCOUNTS)
                 $(`balance-warning-${id}`).value = '';
             status($('balance-warning-status'), '');
+            $('assets-scope-status').replaceChildren();
             payrollEpoch++;
             payrollBusy = false;
             clearPayroll();

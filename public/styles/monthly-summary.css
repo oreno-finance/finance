@@ -22,11 +22,6 @@
 .monthly-line>span,.monthly-line>button{min-width:0;overflow-wrap:anywhere;max-width:70%}
 .monthly-line>strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 .monthly-link{background:none;border:0;padding:0;color:var(--accent);text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:3px;line-height:1.5}
-.monthly-bar-line{margin:13px 0 18px}
-.monthly-bar-head{display:flex;justify-content:space-between;gap:8px;line-height:1.6;font-size:12px;margin:0 0 7px}
-.monthly-bar-head strong{white-space:nowrap;font-variant-numeric:tabular-nums}
-.monthly-bar-track{height:8px;border-radius:8px;background:var(--bg);overflow:hidden}
-.monthly-bar-fill{height:100%;border-radius:8px;background:var(--accent);min-width:0}
 .monthly-subheading{font-size:13px;margin:18px 0 9px}
 .monthly-issue{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-top:1px solid var(--line)}
 .monthly-issue button{align-self:flex-start}
@@ -34,9 +29,6 @@
 @media(max-width:670px){.monthly-heading h1{font-size:24px}.monthly-paired{grid-template-columns:minmax(0,1fr)}.monthly-panel{padding:15px}.monthly-line{font-size:12px}}
 
 /* Accessible monthly-summary drilldown controls use the existing link treatment. */
-.monthly-bar-head .monthly-ranking-link{min-width:0;max-width:72%;overflow-wrap:anywhere;white-space:normal;font:inherit;font-weight:650}
-.monthly-bar-head .monthly-ranking-link:hover,.monthly-line .monthly-link:hover{text-decoration-thickness:2px}
-.monthly-bar-head .monthly-ranking-link:focus-visible,.monthly-line .monthly-link:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
 
 /* Shared financial KPI cards: layout depends on available width, not the page. */
 :is(.home-metrics,.monthly-metrics,.reports-metrics){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;min-width:0}
@@ -52,3 +44,20 @@
 .income-metric-part{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 6px;font-size:11px;line-height:1.4}
 .income-metric-part .income-metric-amount{font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:auto}
 .income-metric-label{color:var(--muted);line-height:1.5}
+
+/* Shared category composition chart for monthly summary and period analysis. */
+.category-chart{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:16px;align-items:center;margin:8px 0 12px}
+.category-chart-ring{display:block;width:100%;max-width:200px;justify-self:center;overflow:visible}
+.category-chart-label{font-size:10px;fill:var(--muted)}
+.category-chart-total{font-size:15px;font-weight:750;fill:var(--ink);font-variant-numeric:tabular-nums}
+.category-chart-legend{display:grid;gap:8px;min-width:0}
+.category-chart-row{display:grid;grid-template-columns:9px minmax(0,1fr) auto auto;align-items:center;gap:7px;font-size:12px}
+.category-chart-row button{text-align:left;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+.category-chart-row strong,.category-chart-row small{white-space:nowrap;font-variant-numeric:tabular-nums}
+.category-chart-row small{color:var(--muted);text-align:right;min-width:37px}
+.category-chart-dot{width:9px;height:9px;border-radius:50%;display:block}
+.category-chart-note{grid-column:1/-1;color:var(--muted);font-size:11px;line-height:1.6;margin:0}
+.category-chart:not(:has(.category-chart-ring)){grid-template-columns:minmax(0,1fr)}
+@media(max-width:760px){.category-chart{grid-template-columns:minmax(0,1fr);gap:10px}}
+/* In narrow summary cards the chart and legend stack even on desktop. */
+.monthly-insights .category-chart{grid-template-columns:minmax(0,1fr)}

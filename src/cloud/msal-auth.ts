@@ -1,4 +1,4 @@
-/** Pure MSAL account-selection and error classification helpers. No credentials are stored here. */
+/** MSAL account selection, bounded acquisition and short-lived in-memory reuse. */
 export interface AccountIdentity { homeAccountId:string; username?:string }
 export type MicrosoftAuthFailure = 'interaction'|'network'|'timeout'|'server'|'unknown';
 
@@ -24,33 +24,79 @@ export function classifyMicrosoftAuthError(error:unknown):MicrosoftAuthFailure {
   return 'unknown';
 }
 
-/** Share a pending MSAL refresh without retaining tokens after completion. */
-export function coalesceSilentToken<T>(jobs:Map<string,Promise<T>>,id:string,run:()=>Promise<T>):Promise<T> {
-  const existing=jobs.get(id);if(existing)return existing;
-  const task=Promise.resolve().then(run).finally(()=>{
-    if(jobs.get(id)===task)jobs.delete(id);
-  });
-  jobs.set(id,task);
-  return task;
+/** Retry only a settled SDK timeout, never an app deadline or a Graph operation. */
+async function retrySettledSilentTimeout<T>(run:()=>Promise<T>,guard:()=>void):Promise<T> {
+  guard();
+  try{const result=await run();guard();return result;}
+  catch(error){guard();if(classifyMicrosoftAuthError(error)!=='timeout'||(error as {errorCode?:unknown}|null)?.errorCode==='auth_timeout')throw error;}
+  const result=await run();guard();return result;
 }
 
-/** Retry token acquisition only, never the Graph operation. A changed account
- * must abort both attempts, and interaction/network failures are not replayed. */
+/** Explicit recovery/SSO waits are bounded; an expired wait must not start another attempt. */
 export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void):Promise<T> {
   let active=true;
   const check=()=>{if(!active)throw {errorCode:'auth_timeout'};guard();};
-  try{return await withinMicrosoftAuthDeadline(async()=>{
-    check();
-    try{const result=await run();check();return result;}
-    catch(error){check();if(classifyMicrosoftAuthError(error)!=='timeout')throw error;}
-    const result=await run();check();return result;
-  },25000);}
+  try{return await withinMicrosoftAuthDeadline(()=>retrySettledSilentTimeout(run,check));}
   finally{active=false;}
+}
+
+interface TokenResult {accessToken:string;expiresOn?:Date|null}
+interface TokenJob<T> {forced:boolean;promise:Promise<T>;replacement?:Promise<T>;replace?:(promise:Promise<T>)=>void}
+
+/** A single account's pending SDK acquisition and a 30-second memory-only cache.
+ * A caller deadline does not release a still-running SDK job. Forced renewal
+ * supersedes normal acquisition; old results cannot refill the cache. */
+export class MicrosoftTokenRequests<T extends TokenResult> {
+  private context='';
+  private epoch=0;
+  private refreshRequired=false;
+  private pending:TokenJob<T>|null=null;
+  private cached:{result:T;until:number}|null=null;
+  constructor(private readonly now=()=>Date.now(),private readonly deadline=30000){}
+  invalidate():void {this.epoch++;this.context='';this.pending=null;this.cached=null;this.refreshRequired=false;}
+  rejectToken(context:string):void {this.invalidate();this.context=context;this.refreshRequired=true;}
+  generation():number{return this.epoch;}
+  async acquire(context:string,force:boolean,run:(forceRefresh:boolean)=>Promise<T>,guard:()=>void):Promise<T> {
+    guard();
+    if(this.context!==context){this.invalidate();this.context=context;}
+    const epoch=this.epoch;
+    const check=()=>{if(epoch!==this.epoch)throw new Error('Microsoftの認証状態が変更されました。再試行してください。');guard();};
+    force=force||this.refreshRequired;
+    if(force){this.cached=null;this.refreshRequired=true;}
+    let job=this.pending;
+    if(!job||force&&!job.forced){
+      if(!force&&this.cached&&this.cached.until>this.now()){check();return this.cached.result;}
+      const previous=job;
+      const next:TokenJob<T>={forced:force,promise:Promise.resolve().then(async()=>{
+        let result:T;
+        try{result=await retrySettledSilentTimeout(()=>next.replacement??run(force),check);}
+        catch(error){check();if(next.replacement)return next.replacement;throw error;}
+        check();
+        if(next.replacement)return next.replacement;
+        const now=this.now(),expires=result.expiresOn?.getTime();
+        if(this.pending===next){
+          if(next.forced)this.refreshRequired=false;
+          this.cached=typeof expires==='number'&&Number.isFinite(expires)&&expires-now>60000
+            ?{result,until:Math.min(expires-60000,now+30000)}:null;
+        }
+        return result;
+      }).finally(()=>{if(this.pending===next)this.pending=null;})};
+      // Wake callers of a stalled normal acquisition as soon as the forced
+      // replacement settles. Its obsolete SDK request may finish later.
+      if(!force){
+        const replaced=new Promise<T>(resolve=>{next.replace=resolve;});
+        next.promise=Promise.race([next.promise,replaced]);
+      }
+      if(previous){previous.replacement=next.promise;previous.replace?.(next.promise);}
+      this.pending=job=next;
+    }
+    const result=await withinMicrosoftAuthDeadline(()=>job!.promise,this.deadline);check();return result;
+  }
 }
 
 /** Bound app-side waits even when a browser iframe or SDK operation stalls.
  * MSAL also bounds its iframe lifetime. Late results cannot select an account. */
-export async function withinMicrosoftAuthDeadline<T>(run:()=>Promise<T>,ms=15000):Promise<T> {
+export async function withinMicrosoftAuthDeadline<T>(run:()=>Promise<T>,ms=30000):Promise<T> {
   let timer:ReturnType<typeof setTimeout>|undefined;
   try{return await Promise.race([run(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject({errorCode:'auth_timeout'}),ms);})]);}
   finally{if(timer!==undefined)clearTimeout(timer);}
@@ -61,6 +107,6 @@ export async function restoreMicrosoftSession<T extends AccountIdentity>(
 ):Promise<T|null> {
   if(!expected)return null;
   guard();
-  const result=await withinMicrosoftAuthDeadline(run);guard();
+  const result=await retrySilentTimeout(run,guard);guard();
   return result.account?.homeAccountId===expected&&result.accessToken?result.account:null;
 }

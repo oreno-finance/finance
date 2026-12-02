@@ -59,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.6.1</button></span><time id="app-updated-at" datetime="2026-12-01">ビルド 2026/12/01 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.7.0</button></span><time id="app-updated-at" datetime="2026-12-02">ビルド 2026/12/02 JST</time></div>
       </div>
       </div>
     </aside>
@@ -227,16 +227,15 @@
             <section class="panel manage-editor detail-panel">
               <div id="manage-empty" class="preview-empty"><h3>編集する明細を選択してください</h3></div>
               <div id="manage-content" class="hidden">
-                <div class="panel-heading"><div><h2>選択中の明細</h2></div><span id="manage-status" class="pill neutral">未保存</span></div>
                 <div class="manage-fields">
                   <label>カード<select id="manage-card" class="card-select"></select></label>
                   <div class="manage-fixed-field"><span>請求月</span><output id="manage-month" aria-label="請求月（取り込み後は変更不可）">—</output></div>
                   <div class="manage-fixed-field"><label for="manage-payment">支払日</label><input id="manage-payment" type="date" aria-label="支払日"><output id="manage-no-payment" hidden>引落なし</output></div>
+                  <div id="manage-points" class="manage-fixed-field"><span>推定ポイント</span><strong>—</strong></div>
                 </div>
-                <div id="manage-points" class="manage-statement-points"><span>推定ポイント</span><strong>—</strong></div>
                 <div class="manage-toolbar"><h3>取引明細</h3><div class="manage-toolbar-actions"><button type="button" id="manage-clear-changes" class="secondary-action" disabled>変更をクリア</button><button type="button" id="manage-add-row" class="secondary-action">＋ 行を追加</button></div></div>
                 <div class="table-scroll"><table class="transaction-table"><colgroup><col class="col-date"><col class="col-merchant"><col class="col-amount"><col class="col-note"><col class="col-operation"></colgroup><thead><tr><th aria-sort="none"><button type="button" id="manage-sort-date" class="sort-button" aria-label="利用日を昇順に並べ替え"><span>利用日</span><span class="sort-arrow" aria-hidden="true">↕</span></button></th><th>利用先</th><th class="amount-column" aria-sort="none"><button type="button" id="manage-sort-amount" class="sort-button sort-button-amount" aria-label="当月請求額を昇順に並べ替え"><span>当月請求額</span><span class="sort-arrow" aria-hidden="true">↕</span></button></th><th>補足</th><th>操作</th></tr></thead><tbody id="manage-rows"></tbody></table></div>
-                <div class="manage-foot"><p id="manage-validation"></p><button type="button" id="manage-delete" class="danger-action">削除</button><button type="button" id="manage-original-download" class="secondary-action hidden" disabled>原本PDFをダウンロード</button><button type="button" id="manage-confirm-statement" class="secondary-action hidden">確定に更新</button><button type="button" id="manage-resolve-year" class="secondary-action hidden">この明細を保持</button><button type="button" id="manage-save" class="save-action">保存</button></div>
+                <div class="manage-foot"><p id="manage-validation" role="status" hidden></p><button type="button" id="manage-delete" class="danger-action">削除</button><button type="button" id="manage-original-download" class="secondary-action hidden" disabled>原本PDFをダウンロード</button><button type="button" id="manage-confirm-statement" class="secondary-action hidden">確定に更新</button><button type="button" id="manage-resolve-year" class="secondary-action hidden">この明細を保持</button><button type="button" id="manage-save" class="save-action">保存</button></div>
               </div>
             </section>
           </div>
@@ -340,7 +339,6 @@
               </div>
               <button type="button" id="rules-category-add" class="secondary-action">＋ 一覧に追加</button>
             </div>
-            <div class="categories-dialog-list-label">カテゴリー一覧</div>
             <div id="rules-category-list" class="rules-category-list"></div>
           </div>
           <div class="categories-dialog-foot">
@@ -351,7 +349,7 @@
 
         <dialog id="recent-merchants-dialog" class="recent-merchants-dialog finance-modal" aria-labelledby="recent-merchants-title">
           <div class="finance-modal-head"><h2 id="recent-merchants-title">利用履歴から選択</h2><button type="button" id="recent-merchants-close" class="finance-modal-x" aria-label="閉じる">×</button></div>
-          <p class="finance-modal-note recent-merchants-note">未登録の利用先を表示します。</p>
+          <p class="finance-modal-note recent-merchants-note">登録済みの利用先を除外して表示します（カード条件ごと）。</p>
           <div class="recent-merchants-tools"><label>対象カード<select id="recent-merchants-card"><option value="">すべてのカード</option></select></label><label>利用先を検索<input id="recent-merchants-search" type="search" placeholder="店名などで検索"></label></div>
           <div id="recent-merchants-period-controls" class="finance-period-nav" role="group" aria-label="利用年月">
             <button type="button" id="recent-merchants-prev-month" aria-label="前月">‹</button>
@@ -361,9 +359,7 @@
             <button type="button" id="recent-merchants-show-all" aria-label="全期間を表示">すべて</button>
           </div>
           <div id="recent-merchants-count" class="recent-merchants-count"></div>
-          <div id="recent-merchants-list" class="recent-merchants-list">
-            <button type="button" id="recent-merchants-more" class="secondary-action" hidden>さらに表示</button>
-          </div>
+          <div id="recent-merchants-list" class="recent-merchants-list"></div>
         </dialog>
 
         <div id="assets-page" class="hidden accounts-page">
@@ -378,6 +374,7 @@
           <div id="assets-workspace" class="hidden">
             <div class="assets-section-head"><div><h2>口座残高</h2><p>最後に確認した残高から、入出金後の残高を予測します。</p></div></div>
             <div id="assets-balances-form">
+              <div id="assets-scope-status" class="assets-operation-status" role="status" aria-live="polite"></div>
               <div class="assets-account-layout">
               <section class="assets-account-group" aria-labelledby="assets-main-heading">
                 <div class="assets-group-heading">
@@ -404,7 +401,6 @@
                 </div>
                 <div class="mizuho-plan-actions"><button type="submit" class="save-action">保存</button><span id="balance-warning-status" class="assets-operation-status" role="status"></span></div>
               </form>
-              <div class="assets-account-info-panel"><h3>残高の計算内訳・注意事項</h3><div id="assets-account-info" class="assets-account-info"></div></div>
             </details>
             <section class="panel assets-one-time-panel" aria-labelledby="assets-once-title">
               <div class="assets-once-heading">

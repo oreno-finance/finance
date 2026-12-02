@@ -3,11 +3,12 @@ import { CARDS, getCard, statementPeriod, type Provider } from '../models/types.
 import {BALANCE_WARNING_ACCOUNTS,type BalanceWarningAccountId,type CardPreference} from '../cloud/assets.js';
 import { changePeriod, type MonthlyReport, type MonthlySource } from '../summary/monthly-summary.js';
 import type { AccountForecasts } from './account-events.js';
+import { paymentTimingForMonth } from '../importers/payment-date.js';
 import { shiftedDay } from './account-events.js';
 
-export type HomeDestination='import'|'manage'|'summary'|'assets'|'settings'|'subscriptions'|'subscription-candidates';
+export type HomeDestination='import'|'manage'|'summary'|'assets'|'settings'|'subscriptions';
 export interface HomeAction {
-  id:string; kind:'shortage'|'overdue-movement'|'card-account'|'invalid-statement'|'unknown-confirmation'|'provisional'|'missing-statements'|'stale-balance'|'payroll'|'subscription';
+  id:string; kind:'shortage'|'overdue-movement'|'card-account'|'invalid-statement'|'unknown-confirmation'|'provisional'|'missing-statements'|'stale-balance'|'payroll';
   severity:'high'|'medium'|'low'; title:string; detail?:string;
   target:HomeDestination; recordId?:string;
 }
@@ -129,7 +130,7 @@ export function homeActions(source:MonthlySource,report:MonthlyReport,forecast:A
   for(const card of CARDS){
     const preference=source.assets.cardPreferences?.[card.id];
     if(preference?.review===null)continue;
-    if(!observed.has(card.id)&&!source.assets.cardDebitAccounts?.[card.id]&&!preference?.review&&!preference?.payment)continue;
+    const usedOrMapped=observed.has(card.id)||!!source.assets.cardDebitAccounts?.[card.id]||!!preference?.review;
     for(const period of periods){
       if(registered.has(`${card.id}|${period}`))continue;
       // A month explicitly confirmed as having no card charges needs no reminders.
@@ -138,10 +139,16 @@ export function homeActions(source:MonthlySource,report:MonthlyReport,forecast:A
       // contractual day, otherwise use the observed day, or the later standard
       // review threshold (26-day payment) when neither is available.
       const latest=observed.get(card.id);
-      const day=preference?.payment?.day??(latest?Number(latest.slice(8)):26);
+      // History is keyed by billing month, while reminders use payment month.
+      // Test both legal offsets; a dated change must not be applied to the wrong bill.
+      const timings=[period,changePeriod(period,-1)].flatMap((billing,offset)=>{
+        const timing=paymentTimingForMonth(preference,billing);return timing?.monthOffset===offset?[timing]:[];
+      });
+      if(!usedOrMapped&&!timings.length)continue;
+      const days=timings.length?timings.map(timing=>timing.day):[latest?Number(latest.slice(8)):26];
       const last=new Date(Date.UTC(Number(period.slice(0,4)),Number(period.slice(5)),0)).getUTCDate();
-      const nominal=`${period}-${String(Math.min(day,last)).padStart(2,'0')}`;
-      const threshold=statementReviewDate(card.id,nominal,preference);
+      const threshold=days.map(day=>statementReviewDate(card.id,`${period}-${String(Math.min(day,last)).padStart(2,'0')}`,preference))
+        .filter((date):date is string=>!!date).sort()[0];
       if(!threshold||today<threshold)continue;
       add({id:`missing-statements:${card.id}|${period}`,kind:'missing-statements',severity:'medium',
         title:`${preference?.name??card.name} ${Number(period.slice(5))}月支払分の確定明細を登録`,

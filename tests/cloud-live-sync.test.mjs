@@ -972,15 +972,17 @@ test('scoped year reader: cold legacy discovery, selective reads, stale hints an
  const legacy=await cold.readYearSnapshot(key,salt,undefined,()=>{},selection);
  assert.equal(legacy.documents.size,10);assert.equal(legacy.index.coverage.length,10);
  assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,10);
- // The display reader persists verified hints itself, without changing any year.
+ // Viewing a legacy index reconstructs authenticated hints in memory without any write.
  await cold.unlock(secret);mock.calls=[];
  const same=cold.readDisplayYears(selection),parallel=cold.readDisplayYears(selection);
  assert.equal(same,parallel);
- const view=await same;assert.equal(view.availableYears.length,10);assert.equal(view.loadedYears.length,10);
+ const view=await same;assert.equal(view.availableYears.length,10);assert.equal(view.loadedYears.length,2);
  assert.equal(cold.records().length,10);assert.ok(Object.isFrozen(view.records[0].statement));
- assert.deepEqual(mock.calls,['index:finance']);
+ assert.deepEqual(mock.calls,[]);
  const persisted=await decryptIndex(parseIndexEnvelope((await mock.readFinanceIndex()).text),key);
- assert.equal(persisted.coverage.length,10);
+ assert.equal(persisted.coverage,undefined);
+ // Seed authenticated hints to exercise cold selective reads independently.
+ await mock.writeFinanceIndex(await encryptIndex(legacy.index,key,salt),await mock.readFinanceIndex());
  mock.calls=[];const cached=await cold.readDisplayYears(selection);
  assert.deepEqual(cached.loadedYears,['2025','2026']);assert.equal(cached.records.length,2);
  assert.deepEqual(mock.calls,[]);assert.equal(cold.records().length,10);
@@ -1028,29 +1030,47 @@ test('scoped year reader retains cross-year duplicate peers, undated and orphan 
 });
 
 
-test('scoped index publication checks every year under the existing write lock, and never changes the edit baseline',async()=>{
+test('scoped reads never publish optional index hints or acquire a mutation lease',async()=>{
  const [a,,mock]=drivers();await a.create(secret);
  await a.saveBatch([{id:'recent',statement:statement('2026-11')}]);
  const key=a.verifiedBrowserKey().key,salt=a.verifiedBrowserKey().salt;
  const initial=await mock.readFinanceIndex();
- assert.equal((await decryptIndex(parseIndexEnvelope(initial.text),key)).coverage.length,1,'new year registration includes the verified hint without an extra write');
- // Emulate an old writer removing optional hints.
+ assert.equal((await decryptIndex(parseIndexEnvelope(initial.text),key)).coverage.length,1);
  await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:['2026']},key,salt,null,true),initial);
  const before=await mock.readFinanceIndex();mock.failIndex=true;
- await assert.rejects(a.readDisplayYears({years:['2026']}),/index outage/);
+ let leases=0;a.withMutation=async()=>{leases++;throw Error('unexpected write lock');};
+ mock.calls=[];const result=await a.readDisplayYears({years:['2026']});assert.equal(result.records.length,1);
+ assert.equal(leases,0);assert.ok(!mock.calls.some(x=>x.startsWith('index:')));
  assert.deepEqual(await mock.readFinanceIndex(),before);assert.equal(a.records()[0].id,'recent');
  assert.equal(a.activeMutation,null);mock.failIndex=false;
- const result=await a.readDisplayYears({years:['2026']});assert.equal(result.records.length,1);
- const valid=await mock.readFinanceIndex();assert.notEqual(valid.etag,before.etag);
- // An intervening index write between discovery and persistence must not be overwritten.
- await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:['2026']},key,salt,null,true),valid);
- const write=mock.writeFinanceIndex.bind(mock);const persist=a.persistYearCoverage.bind(a);
- a.persistYearCoverage=async(...args)=>{const current=await mock.readFinanceIndex();await write(current.text,current);return persist(...args);};
- await assert.rejects(a.readDisplayYears({years:['2026']}),/索引が更新/);
- assert.equal(a.records()[0].id,'recent');assert.equal(a.activeMutation,null);
- a.persistYearCoverage=persist;const retry=await a.readDisplayYears({years:['2026']});assert.equal(retry.records.length,1);
  a.lock();await assert.rejects(a.readDisplayYears({years:['2026']}),/解除/);
  assert.equal(a.displayShards.size,0);
+});
+
+test('ordinary save repairs optional coverage without disguising a confirmed or uncertain bill write',async()=>{
+ const [vault,,mock]=drivers();await vault.create(secret);
+ await vault.saveBatch([{id:'old',statement:{...statement('2018-07'),paymentDate:'2018-07-27',rows:[{id:'old-row',usedOn:'2018-07-01',merchant:'old fixture',amount:100}]}},{id:'recent',statement:statement('2026-11')}]);
+ const {key,salt}=vault.verifiedBrowserKey();
+ const original=await mock.readFinanceIndex();
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:['2018','2026']},key,salt,null,true),original);
+ await vault.refresh();
+ const edit=merchant=>({id:'recent',statement:statement('2026-11',merchant)});
+ const write=mock.writeFinanceIndex.bind(mock);
+ mock.writeFinanceIndex=async()=>{throw new GraphError(412,'fixture conflict');};
+ await vault.saveBatch([edit('confirmed fixture')]);
+ assert.match(vault.takeMutationWarning(),/明細本体は保存済み/);
+ assert.equal(vault.hasPendingYearBatch,false);
+ mock.writeFinanceIndex=async(...args)=>{await write(...args);throw new Error('fixture lost index reply');};
+ mock.calls=[];
+ await assert.rejects(vault.saveBatch([edit('uncertain fixture')]),e=>e.name==='CloudWriteUncertainError'&&/明細本体の保存は確認済み/.test(e.message));
+ assert.equal(vault.hasPendingYearBatch,true);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2026']);
+ mock.writeFinanceIndex=write;
+ assert.equal((await vault.inspectPendingYearBatch())[0].status,'saved');
+ await vault.resumePendingYearBatch();
+ assert.equal(vault.hasPendingYearBatch,false);
+ assert.equal(vault.records().find(r=>r.id==='recent').statement.rows[0].merchant,'uncertain fixture');
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2026']);
 });
 
 // The production Home opening APIs must keep the partial records out of the
@@ -1060,14 +1080,21 @@ test('Home opening: legacy index migration, cold selective unlock, parity and fu
  const years=Array.from({length:10},(_,i)=>String(2017+i));
  const docFor=year=>({...emptyDocument(),records:[{id:`bill-${year}`,statement:{...statement(`${year}-07`),paymentDate:`${year}-07-27`,rows:[{id:'r',usedOn:`${year}-06-15`,merchant:'fixture',amount:100}]}}]});
  for(const year of years)await mock.writeYearVault(year,await encryptDocument(docFor(year),key,salt),null);
- await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years},key,salt),null);
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years},key,salt,null,true),null);
  const first=new LiveVault(mock);mock.calls=[];await first.openHomeWithPassphrase(secret,today);
  assert.equal(first.hasCompleteRecords,true);assert.equal(first.records().length,10);
  assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,10);
+ assert.ok(!mock.calls.some(x=>x.startsWith('index:')));
+ // The ordinary save must repair missing old-year coverage under its own lease.
+ const edited=first.records().find(r=>r.id==='bill-2026');
+ mock.calls=[];await first.saveBatch([{id:edited.id,statement:{...edited.statement,sourceName:'edited fixture'}}]);
+ assert.equal(mock.calls.filter(x=>x==='index:finance').length,1);
+ const savedIndex=await decryptIndex(parseIndexEnvelope((await mock.readFinanceIndex()).text),key);
+ assert.equal(savedIndex.coverage.length,10);
  const cold=new LiveVault(mock);mock.calls=[];await cold.openHomeWithBrowserKey(first.verifiedBrowserKey(),today);
  assert.equal(cold.unlocked,true);assert.equal(cold.hasCompleteRecords,false);
- assert.deepEqual(cold.scopedOpening.loadedYears,['2024','2025','2026']);
- assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2024','read:2025','read:2026']);
+ assert.deepEqual(cold.scopedOpening.loadedYears,['2025','2026']);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2025','read:2026']);
  const overview=(vault,records)=>homeOverview({records,rules:vault.merchantRules(),categories:vault.merchantCategories(),assets:vault.assetSettings(),payroll:{ready:false,syncedAt:null,entries:[]}},today);
  assert.deepEqual(overview(cold,cold.scopedOpening.records),overview(first,first.readonlyRecords()));
  assert.throws(()=>cold.records(),/全年度/);assert.throws(()=>cold.readonlyRecords(),/全年度/);
@@ -1114,7 +1141,7 @@ test('Home opening: legacy index migration, cold selective unlock, parity and fu
  assert.equal(cold.hasSettingsWriteRecovery,true);assert.equal(cold.merchantRules()[0].displayName,'');
  mock.writeMerchantRules=write;
  mock.calls=[];await cold.completeScopedOpening();assert.equal(cold.hasCompleteRecords,true);assert.equal(cold.records().length,10);
- assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,5);
+ assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,6);
  assert.equal(cold.merchantRules()[0].displayName,'');assert.equal(cold.hasSettingsWriteRecovery,true);
  await cold.refreshSettingsDraft(()=>true);
  assert.equal(cold.hasSettingsWriteRecovery,false);assert.equal(cold.merchantRules()[0].displayName,'updated fixture');

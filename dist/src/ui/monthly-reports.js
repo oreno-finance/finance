@@ -191,7 +191,7 @@ export function initMonthlyReports(deps) {
                     result = await vault.saveArchivedReportNote(selected, draft, archive.current.id);
                 }
                 else {
-                    const source = deps.source();
+                    const source = deps.source(selected).source;
                     if (!source)
                         throw new Error('現在の集計データを確認できません。');
                     // Check again at the write boundary, even if an older button was enabled.
@@ -251,16 +251,21 @@ export function initMonthlyReports(deps) {
         comparison = 'checking';
         syncSourceNotice();
         try {
-            const source = deps.source();
-            if (!source)
-                throw new Error('集計データ未取得');
+            const result = deps.source(period), source = result.source;
+            if (!source) {
+                if (valid()) {
+                    comparison = result.status && !result.retry ? 'checking' : 'unavailable';
+                    syncSourceNotice();
+                }
+                return;
+            }
             const snapshot = reportSnapshot(period, source);
             const hash = await snapshotHash(snapshot);
             if (!valid())
                 return;
             // Source updates normally start a new comparison through render(). Also
             // reject a changed snapshot when a source update has not rendered yet.
-            const latest = deps.source();
+            const latest = deps.source(period).source;
             if (!latest || JSON.stringify(reportSnapshot(period, latest)) !== JSON.stringify(snapshot)) {
                 comparison = 'unavailable';
                 syncSourceNotice();
@@ -311,10 +316,10 @@ export function initMonthlyReports(deps) {
     function liveSource() {
         // A failed source read must not hide a stored report or its memo.
         try {
-            return deps.source();
+            return deps.source(selected);
         }
         catch {
-            return null;
+            return { source: null };
         }
     }
     function livePreview(source) {
@@ -325,9 +330,10 @@ export function initMonthlyReports(deps) {
             return { snapshot: null, error: true };
         }
     }
-    function updateLiveControls(submit, status, error, source, preview) {
+    function updateLiveControls(submit, status, error, result, preview) {
+        const source = result.source;
         const loading = source?.payroll.loading === true;
-        status.textContent = !source ? '集計データを取得できません。' : [source.payroll.ready && source.payroll.stale ? PAYROLL_STALE_NOTICE : '', source.settingsUnconfirmed ? '設定の保存結果未確認：確認前の設定を使用しています。' : loading ? '給与を読み込み中…' : !source.payroll.ready ? 'Payroll未同期' : !source.payroll.entries.some(entry => entry.paidOn.slice(0, 7) === selected) ? '給与実績なし' : ''].filter(Boolean).join(' · ');
+        status.textContent = !source ? (result.status ?? '集計データを取得できません。') : [source.payroll.ready && source.payroll.stale ? PAYROLL_STALE_NOTICE : '', source.settingsUnconfirmed ? '設定の保存結果未確認：確認前の設定を使用しています。' : loading ? '給与を読み込み中…' : !source.payroll.ready ? 'Payroll未同期' : !source.payroll.entries.some(entry => entry.paidOn.slice(0, 7) === selected) ? '給与実績なし' : ''].filter(Boolean).join(' · ');
         status.hidden = !status.textContent;
         error.textContent = preview.error ? 'プレビューを算出できません。集計データを確認してください。' : '';
         error.hidden = !preview.error;
@@ -384,8 +390,8 @@ export function initMonthlyReports(deps) {
             render();
             return;
         }
-        const source = liveSource(), preview = livePreview(source);
-        updateLiveControls(submit, status, error, source, preview);
+        const result = liveSource(), preview = livePreview(result.source);
+        updateLiveControls(submit, status, error, result, preview);
         if (!archive) {
             const wasOpen = container.querySelector('details.reports-live-preview')?.open ?? false;
             const parts = reportParts(preview.snapshot, null);
@@ -410,8 +416,11 @@ export function initMonthlyReports(deps) {
         const choosePeriod = (period) => { if (selectPeriod(period))
             void fetch(); };
         const nav = monthNavigator(selected, choosePeriod, { label: 'レポート対象年月', min: '1900-02', max: '2199-12', today: today() });
-        const refresh = button(busy && !saving && loadedPeriod !== selected ? '取得中…' : '最新を取得', () => { if (refresh.isConnected)
-            void fetch(); });
+        const refresh = button(busy && !saving && loadedPeriod !== selected ? '取得中…' : '最新を取得', () => { if (!refresh.isConnected || busy)
+            return; const result = loadedPeriod === selected && !loadFailed ? liveSource() : null; if (result?.retry) {
+            result.retry();
+            return;
+        } void fetch(); });
         refresh.disabled = busy;
         if (saving)
             for (const control of nav.querySelectorAll('button,input'))
@@ -536,16 +545,16 @@ export function initMonthlyReports(deps) {
                 noteOnly.disabled = busy || loadFailed || draftConflict || draft === archive?.current.note;
         });
         control.body.append(memo);
-        const source = liveSource();
+        const result = liveSource();
         const revision = chosenRevision ? archive?.history.find(item => item.id === chosenRevision) ?? state : state;
-        const preview = livePreview(source);
+        const preview = livePreview(result.source);
         const submit = button(state ? 'レポートを更新' : 'レポートを作成', () => { void save(); }, 'save-action');
         control.body.append(submit);
         const status = el('p', 'reports-muted reports-payroll-status');
         control.body.append(status);
         const previewError = el('p', 'reports-preview-error');
         control.body.append(previewError);
-        updateLiveControls(submit, status, previewError, source, preview);
+        updateLiveControls(submit, status, previewError, result, preview);
         if (state) {
             const noteOnly = button('メモのみ保存', () => { void save(true); }, 'secondary-action reports-note-only');
             noteOnly.disabled = busy || loadFailed || draftConflict || draft === state.note;

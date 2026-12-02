@@ -93,13 +93,15 @@ test('v2.0.3 recovery UI leaves every draft intact on cancellation',async()=>{
   assert.deepEqual(h.ctx.statements,[h.conflict,h.remaining,h.unrelated,h.later]);
 });
 test('recovery authentication refreshes silently first, falls back only when necessary, and preserves the same-account plan',async()=>{
-  const {retrySilentTimeout,classifyMicrosoftAuthError}=await import('../dist/src/cloud/msal-auth.js');
+  const {MicrosoftTokenRequests,classifyMicrosoftAuthError}=await import('../dist/src/cloud/msal-auth.js');
   const start=compiledAuth.indexOf('async function recoverAuthentication('),end=compiledAuth.indexOf('async function confirmAction(',start);
   assert.ok(start>=0&&end>start);
   let popupCalls=0,silentCalls=0,pending=true,valid=true,resultAccount='account-a',failure=null,reject=false;
   const account={homeAccountId:'account-a'};
-  const ctx={Error,retrySilentTimeout,classifyMicrosoftAuthError,rememberFailure(){},authErrorMessage:kind=>kind,handlers:{recoveryPending:()=>pending,confirmationContext:()=>()=>valid,runRecoveryAuthentication:async fn=>fn()},authContext:()=>()=>true,SCOPES:['synthetic-scope'],reauthenticationRequired:true,lastAuthIssue:{},authState:'reauth',updateUi(){},status(){}};
-  vm.createContext(ctx);vm.runInContext(compiledAuth.slice(start,end)+'\nthis.recover=recoverAuthentication;',ctx);
+  const tokenRequests=new MicrosoftTokenRequests();
+  const ctx={Error,tokenRequests,activeId:'fixture-client',invalidateMicrosoftTokens:()=>tokenRequests.invalidate(),classifyMicrosoftAuthError,rememberFailure(){},authErrorMessage:kind=>kind,handlers:{hasUnsavedChanges:()=>false,recoveryPending:()=>pending,confirmationContext:()=>()=>valid,runRecoveryAuthentication:async fn=>fn()},authContext:()=>()=>true,SCOPES:['synthetic-scope'],reauthenticationRequired:true,lastAuthIssue:{},authState:'reauth',updateUi(){},status(){}};
+  vm.createContext(ctx);const acquireStart=compiledAuth.indexOf('class MicrosoftAccountMismatchError'),acquireEnd=compiledAuth.indexOf('async function silentToken(',acquireStart);
+  vm.runInContext(compiledAuth.slice(acquireStart,acquireEnd)+compiledAuth.slice(start,end)+'\nthis.recover=recoverAuthentication;',ctx);
   const response=()=>({account:{homeAccountId:resultAccount},accessToken:'synthetic'});
   const instance={async acquireTokenSilent(request){silentCalls++;assert.equal(request.account,account);assert.equal(request.forceRefresh,true);if(failure)throw {errorCode:failure};return response();},async acquireTokenPopup(request){popupCalls++;assert.equal(request.account,account);assert.equal('prompt' in request,false);if(reject)throw new Error('synthetic failure');return response();}};
   assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');assert.equal(popupCalls,0);assert.equal(pending,true);
@@ -112,6 +114,9 @@ test('recovery authentication refreshes silently first, falls back only when nec
   resultAccount='account-a';valid=false;await assert.rejects(ctx.recover(instance,account),/同じMicrosoftアカウント/);valid=true;assert.equal(popupCalls,3);
   reject=true;await assert.rejects(ctx.recover(instance,account),/ポップアップ/);assert.equal(pending,true);assert.equal(popupCalls,4);
   pending=false;reject=false;failure=null;assert.equal(await ctx.recover(instance,account),true);assert.equal(ctx.authState,'connected');assert.equal(popupCalls,4);
-  assert.equal(await ctx.recover(instance,null),false);pending=true;await assert.rejects(ctx.recover(instance,null),/同じアカウント/);
+  ctx.lastAuthIssue={stage:'silent-token',kind:'timeout'};
+  const beforeRedirect=silentCalls;assert.equal(await ctx.recover(instance,account),false);assert.equal(silentCalls,beforeRedirect);
+  pending=true;assert.equal(await ctx.recover(instance,account),true);assert.equal(popupCalls,5);assert.equal(silentCalls,beforeRedirect);
+  pending=false;assert.equal(await ctx.recover(instance,null),false);pending=true;await assert.rejects(ctx.recover(instance,null),/同じアカウント/);
   assert.match(ts,/hasPendingYearBatch\)unsaved\.push/);assert.doesNotMatch(ts,/hasPendingYearBatch\)busy\.push/);
 });
