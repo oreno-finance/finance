@@ -265,7 +265,7 @@ body #assets-once-add{width:auto!important;min-width:0!important;max-width:100%;
 body .cloud-client-id-inline #cloud-save-id{width:auto!important;min-width:0!important;white-space:nowrap;padding:0 12px!important}
 body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height);min-width:0;width:100%;box-sizing:border-box}
 @media(max-width:800px){
- #recent-merchants-dialog :is(.recent-merchants-note,.recent-merchants-count){display:none}
+ #recent-merchants-dialog .recent-merchants-count{display:none}
  .settings-view .card-setting-rate-edit{grid-template-columns:minmax(0,0.85fr) minmax(0,1.15fr);align-items:end;gap:8px}
  .settings-view .card-setting-rate-edit>.card-setting-field{min-width:0;margin:0}
  .settings-view .card-setting-rate-edit>.card-setting-field:nth-child(n+3){grid-column:1/-1}

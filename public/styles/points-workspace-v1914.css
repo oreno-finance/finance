@@ -10,9 +10,6 @@
 .points-benefits-card>small{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .points-benefits-row>strong{font-size:14px;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .points-benefits-empty{font-size:12px;color:var(--muted)}
-#manage-view .manage-statement-points{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 13px;margin:-6px 0 15px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
-#manage-view .manage-statement-points span{font-size:12px;color:var(--muted);font-weight:650}
-#manage-view .manage-statement-points strong{font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums}
 #manage-view .manage-editor .transaction-table{min-width:680px}
 #manage-view .manage-editor .transaction-table .col-date{width:132px}
 #manage-view .manage-editor .transaction-table .col-merchant{width:auto}

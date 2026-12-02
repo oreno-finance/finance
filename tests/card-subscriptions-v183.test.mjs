@@ -149,10 +149,10 @@ test('encrypted decisions survive fresh vault unlock and passphrase rotation wit
   assert.equal(after.assetSettings().cardRecurringDecisions[key].state,'registered');
 });
 
-test('home candidate notice targets the candidate tab and main selects it before rendering',async()=>{
+test('home no longer detects unregistered subscriptions; fixed-cost management owns candidates',async()=>{
  const {homeOverview}=await import('../dist/src/home/overview.js');
  const home=homeOverview(source(records()),'2026-11-26');
- assert.equal(home.actions.find(action=>action.kind==='subscription')?.target,'subscription-candidates');
+ assert.ok(!home.actions.some(action=>action.kind==='subscription'));
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
- assert.match(main,/if\(destination==='subscription-candidates'\)\{subscriptionsUi\?\.selectCandidates\(\);homeNavigationPending=true;showView\('subscriptions'\);return;\}/);
+ assert.doesNotMatch(main,/destination==='subscription-candidates'/);
 });

@@ -86,6 +86,11 @@ test('recent merchant picker groups issuer names across cards, preserves latest 
   const partial=recentMerchants(history,{period:'2026-11',rules:[rule]})[0];assert.equal(partial.partiallyRegistered,true);
   const crossYear=[fake('amazon','2026-11',[{merchant:'AMAZON',usedOn:'2024-10-03',amount:90}]),fake('recruit-jcb','2026-11',[{merchant:'AMAZON',usedOn:'2026-11-01',amount:100}])];
   assert.equal(recentMerchants(crossYear,{period:'2026-11',rules:[rule]})[0].partiallyRegistered,true);
+  // Only the current year's unregistered card is loaded. The stored rule
+  // itself, not a historical statement, must protect the other card's scope.
+  assert.equal(recentMerchants(crossYear.slice(1),{period:'2026-11',rules:[rule]})[0].partiallyRegistered,true);
+  assert.equal(recentMerchants(crossYear.slice(1),{period:'2026-11',rules:[{...rule,pattern:'other',patterns:['Amazon'],mode:'exact'}]})[0].partiallyRegistered,true);
+  assert.equal(recentMerchants(crossYear.slice(1),{period:'2026-11',rules:[{...rule,pattern:'different'}]})[0].partiallyRegistered,false);
 
 });
 test('recent merchant picker excludes registered scopes regardless of category or enabled state',()=>{

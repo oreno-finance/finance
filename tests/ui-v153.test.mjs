@@ -9,8 +9,9 @@ const future=read('src/ui/future-projection.ts');
 const bankData=read('src/ui/bank-chart-data.ts');
 const css=read('public/styles/ui-v153.css');
 const main=read('src/main.ts');
-test('three account cards share one details panel, not per-card footnotes',()=>{
-  assert.match(html,/id="assets-account-info"/);
+test('account cards each contain their own calculation details, outside warning settings',()=>{
+  assert.doesNotMatch(html,/id="assets-account-info"/);
+  assert.match(assets,/article\.append\([^)]*historyDetails,calculation\)/);
   assert.match(assets,/accountDetails\.set\(account\.id,detail\)/);
   assert.match(css,/assets-account-grid\{align-items:stretch!important\}/);
   assert.doesNotMatch(assets,/label\.append\(make\('small','assets-balance-hint'/);

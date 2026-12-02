@@ -60,6 +60,6 @@
   #manage-view .manage-editor .manage-fields{gap:9px!important}
   #manage-view .manage-editor .manage-toolbar{margin-top:12px!important;margin-bottom:8px!important}
   #manage-view .manage-editor .table-scroll{padding:0 12px!important}
-  #manage-view .manage-editor .manage-foot{margin-top:9px!important;padding-top:11px!important;row-gap:8px!important}
+  #manage-view .manage-editor .manage-foot{margin-top:9px!important;padding-top:0!important;row-gap:8px!important}
   #manage-view .manage-editor .manage-foot button{min-height:40px}
 }

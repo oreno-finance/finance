@@ -12,7 +12,7 @@ import { GraphError, UploadChunkTimeoutError, UploadSessionTimeoutError, VaultMu
 import { decryptDocument, decryptIndex, decryptOriginal, originalDigest, verifyOriginalDigest, deriveCloudKey, encryptDocument, encryptIndex, encryptOriginal, encryptRules, decryptRules, freshSalt, parseEnvelope, parseIndexEnvelope } from './cloud-crypto.js';
 import { statementMonthKey, statementMonthsConflict } from '../importers/import-policy.js';
 import { emptyDocument, mergeDocuments, detectDocumentEditCollisions, duplicateStatementMonths } from './merge.js';
-import { emptyIndex, statementBucket, originalParts, validateIndex, describeYear, indexWithCoverage, selectYearBuckets, unverifiedYearBuckets, homeYearSelection, latestEvidenceYears } from './layout.js';
+import { emptyIndex, statementBucket, originalParts, validateIndex, describeYear, indexWithCoverage, selectYearBuckets, unverifiedYearBuckets, homeYearSelection, archivedReportYearSelection, latestEvidenceYears } from './layout.js';
 import { assertAccountRouteContinuity, updateCardDebitRoutes, updatePayrollDepositRoute, cardDebitAccountOnDay, emptyAssets, validateAssets, mergeAssets, cardRecurringKey, detectAssetsEditCollisions, describeAssetsEditCollisions, validateSnapshot, validateRecurring, validateOneTime, withUpdatedNisaCardRule, validatePayrollAutoPassphrase, validateBirthMonth, validateCardDebitAccounts, validateCardPreferences, validateCardRecurringDecisions } from './assets.js';
 import { encryptAssets, decryptAssets, encryptMonthlyReport, decryptMonthlyReport } from './cloud-crypto.js';
 import { reportRevision, revisedDocument, snapshotHash } from '../reports/monthly-report.js';
@@ -161,7 +161,6 @@ export class LiveVault {
     openingView = null;
     displayViewCache = null;
     openingRead = null;
-    establishingScope = false;
     displayReads = new Map();
     displayQueue = Promise.resolve();
     /** UI-only immutable snapshot, rebuilt when a decrypted year document changes. */
@@ -235,7 +234,7 @@ export class LiveVault {
     }
     async withMutation(guard, run, inherited, checkGeneration = true, scopeAccess = false) {
         guard();
-        if ((this.openingView && !scopeAccess) || (this.establishingScope && scopeAccess !== 'coverage'))
+        if ((this.openingView && !scopeAccess))
             throw new CloudEditCancelledError('明細の全年度取得後に保存してください。');
         if ((scopeAccess === 'settings' || scopeAccess === 'statement') && this.openingRead)
             throw new CloudEditCancelledError('年度明細の取得完了後に設定を保存してください。');
@@ -466,8 +465,8 @@ export class LiveVault {
             throw new CloudEditCancelledError('照合対象の保存がありません。');
         return this.refresh(undefined, false, undefined, undefined, stillSafe, decide, onOutcome, keepStatementBaseline);
     }
-    get unlocked() { return this.key !== null && !this.establishingScope; }
-    get hasCompleteRecords() { return this.openingView === null && !this.establishingScope; }
+    get unlocked() { return this.key !== null; }
+    get hasCompleteRecords() { return this.openingView === null; }
     get scopedOpening() { return this.openingView; }
     get recoveryOnly() { return this.recoveryReadOnly; }
     get isRotating() { return this.rotating; }
@@ -725,7 +724,7 @@ export class LiveVault {
     lock() { try {
         this.settingsDraftRecovery?.draft?.settled?.();
     }
-    catch { /* UI feedback only */ } this.lockRevision++; this.recoveryReadOnly = false; this.cleanupPlan = null; this.mutationWarning = null; this.dataSetId = null; this.client.setVaultDataSet?.(null); this.key = null; this.salt = ''; this.shards.clear(); this.openingView = null; this.openingRead = null; this.establishingScope = false; this.displayShards.clear(); this.displayCatalog = null; this.displayViewCache = null; this.displayReads.clear(); this.displayQueue = Promise.resolve(); this.recordsViewCache = null; this.index = emptyIndex(); this.rulesDocument = emptyRules(); this.rulesRef = null; this.assetsDocument = emptyAssets(); this.assetsRef = null; this.rulesNeedRefresh = false; this.assetsNeedRefresh = false; this.settingsDraftRecovery = null; this.pendingYearBatch = null; this.draftIds = new WeakMap(); this.pdfDrafts = new WeakMap(); this.reportsNeedRefresh.clear(); }
+    catch { /* UI feedback only */ } this.lockRevision++; this.recoveryReadOnly = false; this.cleanupPlan = null; this.mutationWarning = null; this.dataSetId = null; this.client.setVaultDataSet?.(null); this.key = null; this.salt = ''; this.shards.clear(); this.openingView = null; this.openingRead = null; this.displayShards.clear(); this.displayCatalog = null; this.displayViewCache = null; this.displayReads.clear(); this.displayQueue = Promise.resolve(); this.recordsViewCache = null; this.index = emptyIndex(); this.rulesDocument = emptyRules(); this.rulesRef = null; this.assetsDocument = emptyAssets(); this.assetsRef = null; this.rulesNeedRefresh = false; this.assetsNeedRefresh = false; this.settingsDraftRecovery = null; this.pendingYearBatch = null; this.draftIds = new WeakMap(); this.pdfDrafts = new WeakMap(); this.reportsNeedRefresh.clear(); }
     /** Report storage is isolated by month; loading does not change any bank/statement data. */
     async listArchivedMonths() {
         return traceFinanceOperation('report-read', async () => {
@@ -789,6 +788,9 @@ export class LiveVault {
             const guard = this.approvalGuard(), key = this.key, salt = this.salt;
             // Capture the exact inputs represented by the freshly generated snapshot.
             const sourceShards = new Map(this.shards), sourceRules = this.rulesRef, sourceAssets = this.assetsRef;
+            const scoped = this.openingView, sourceCatalog = this.displayCatalog;
+            if (snapshot && scoped && (!sourceCatalog || !this.cachedDisplayYears(archivedReportYearSelection(period))))
+                throw new CloudEditCancelledError('集計に必要な年度明細を取得してください。');
             const sourceSettingsRevision = this.settingsRevision, sourceMutationRevision = this.mutationRevision;
             this.reportsSaving = true;
             try {
@@ -816,7 +818,14 @@ export class LiveVault {
                                 this.settingsRevision !== sourceSettingsRevision || this.mutationRevision !== sourceMutationRevision + 1)
                                 throw new CloudEditCancelledError('集計元の保存状態が未確認または変更されています。最新データを取得してください。');
                             try {
-                                await this.verifyCurrentRead({ index: this.index, shards: sourceShards, indexRef: index }, sourceRules, sourceAssets, guard);
+                                if (scoped && sourceCatalog) {
+                                    const refs = await this.readClosingYearMetadata(index, sourceCatalog.files, guard);
+                                    guard();
+                                    if (!sameRef(refs.rules, sourceRules) || !sameRef(refs.assets, sourceAssets))
+                                        throw new Error('集計元が変更されました。');
+                                }
+                                else
+                                    await this.verifyCurrentRead({ index: this.index, shards: sourceShards, indexRef: index }, sourceRules, sourceAssets, guard);
                                 guard();
                             }
                             catch (error) {
@@ -845,7 +854,7 @@ export class LiveVault {
                                 throw new Error('保存結果が一致しません。');
                         }
                         return updated;
-                    });
+                    }, undefined, true, 'settings');
                 }
                 catch (error) {
                     try {
@@ -926,7 +935,7 @@ export class LiveVault {
         const result = await this.readYearSnapshot(key, salt, prefetched, guard);
         if (result.documents.size !== result.files.size)
             throw new Error('全年度の明細が必要です。');
-        return { index: result.index, shards: result.documents, indexRef: result.indexRef };
+        return { index: result.index, shards: result.documents, indexRef: result.indexRef, indexFile: result.indexFile };
     }
     /** Selection reader. No publication to the vault's editable baseline.
      * Callers must fence the entire listing before using this result.
@@ -960,7 +969,15 @@ export class LiveVault {
         for (const year of years)
             if (!known.has(year))
                 throw new Error(`OneDriveの${year}年の明細ファイルがありません。復旧してください。`);
-        let observedIndex = validateIndex({ format: 'finance-cloud-index-v1', years, coverage: index.coverage });
+        // Reuse only authenticated, revision-bound hints from the current unlocked generation.
+        // Missing hints are reconstructed in memory; a display read never writes the index.
+        const prior = this.key === key && this.salt === salt ? (this.displayCatalog?.index ?? this.index) : null;
+        const remembered = new Map((prior?.coverage ?? []).map(h => [h.year, h]));
+        for (const hint of index.coverage ?? [])
+            if (sameRef(known.get(hint.year) ?? null, hint))
+                remembered.set(hint.year, hint);
+        let observedIndex = validateIndex({ format: 'finance-cloud-index-v1', years, coverage: [...remembered.values()] });
+        observedIndex = indexWithCoverage(observedIndex, files, new Map());
         const documents = new Map();
         const requestedSelection = await selection;
         guard();
@@ -1003,45 +1020,20 @@ export class LiveVault {
             if (requestedSelection.latestCardEvidence) {
                 // Home's observed-card reminders and fallback payment-day estimates
                 // have no lower date limit. Load any shard that can still change them.
-                const extra = this.additionalCardEvidence(observedIndex, documents);
+                const extra = this.additionalCardEvidence(observedIndex, documents, requestedSelection);
                 if (extra.length)
                     await load(selectYearBuckets(observedIndex, files, { ...requestedSelection, years: [...(requestedSelection.years ?? []), ...extra] }));
             }
         }
-        else
+        else {
             await load(years);
+            observedIndex = indexWithCoverage(observedIndex, files, documents);
+        }
         if (this.key === key && this.salt === salt)
             this.assertKnownOriginalDigests([...documents.values()].map(x => x.document));
         // Preserve ordinary read order; selection reads may have loaded unknown
         // years first. Keep all file references separately from loaded documents.
-        return { index: observedIndex, documents: new Map(years.flatMap(year => documents.has(year) ? [[year, documents.get(year)]] : [])), indexRef: { id: indexFile.id, etag: indexFile.etag }, files: new Map(files.map(f => [f.year, { id: f.id, etag: f.etag }])), coverageChanged: JSON.stringify(index) !== JSON.stringify(observedIndex) };
-    }
-    /** Refresh optional discovery hints, without changing the generation, the
-     * financial documents, or the editable baseline. Only verified references
-     * from a fenced read may be published, using the existing mutation right. */
-    async persistYearCoverage(snapshot, key, guard) {
-        if (!snapshot.coverageChanged)
-            return snapshot.indexRef;
-        return this.withMutation(guard, async (_lease, checked) => {
-            const file = checked ?? await this.client.readFinanceIndex(true);
-            guard();
-            if (!file || !sameRef(file, snapshot.indexRef))
-                throw new CloudEditCancelledError('年度索引が更新されました。最新データを取得してください。');
-            await this.readClosingYearMetadata(snapshot.indexRef, snapshot.files, guard);
-            guard();
-            const env = parseIndexEnvelope(file.text);
-            const text = await encryptIndex(snapshot.index, key, env.salt, env.dataSetId ?? null, env.format === 'finance-cloud-index-envelope-v4' ? 'v4' : env.format === 'finance-cloud-index-envelope-v3');
-            guard();
-            const receipt = await this.client.writeFinanceIndex(text, file);
-            guard();
-            if (receipt && receipt.id === file.id && receipt.etag && receipt.etag !== file.etag)
-                return receipt;
-            const saved = await this.client.readFinanceIndex(true);
-            guard();
-            if (!saved || saved.id !== file.id || !saved.etag || saved.etag === file.etag || saved.text !== text)
-                throw new CloudWriteUncertainError('年度索引の更新結果を確認できません。最新データを取得してください。', null);
-            return { id: saved.id, etag: saved.etag };
-        }, undefined, true, 'coverage');
+        return { index: observedIndex, documents: new Map(years.flatMap(year => documents.has(year) ? [[year, documents.get(year)]] : [])), indexRef: { id: indexFile.id, etag: indexFile.etag }, indexFile, files: new Map(files.map(f => [f.year, { id: f.id, etag: f.etag }])) };
     }
     /** Common display-only reader. Identical pending requests share one result;
      * different requests are serialized so overlapping years can use the same
@@ -1050,7 +1042,7 @@ export class LiveVault {
         if (!this.key || !this.unlocked || this.recoveryReadOnly || this.rotating || this.openingRead)
             return Promise.reject(new CloudEditCancelledError('保管庫を解除してから年度を取得してください。'));
         const key = this.key, salt = this.salt, guard = this.approvalGuard();
-        const normalized = { years: [...new Set(selection.years ?? [])].sort(), periods: [...(selection.periods ?? [])].map(p => ({ ...p })).sort((a, b) => a.first.localeCompare(b.first) || a.last.localeCompare(b.last)), latestCardEvidence: !!selection.latestCardEvidence };
+        const normalized = { years: [...new Set(selection.years ?? [])].sort(), periods: [...(selection.periods ?? [])].map(p => ({ ...p })).sort((a, b) => a.first.localeCompare(b.first) || a.last.localeCompare(b.last)), latestCardEvidence: !!selection.latestCardEvidence, timingCards: [...new Set(selection.timingCards ?? [])].sort(), configuredTimingCards: [...new Set(selection.configuredTimingCards ?? [])].sort() };
         const identity = JSON.stringify(normalized), pending = this.displayReads.get(identity);
         if (pending)
             return pending;
@@ -1078,27 +1070,7 @@ export class LiveVault {
                 stable();
                 return result;
             }, stable);
-            // Index hints are optional but a failed publication must not be mistaken
-            // for a confirmed update. Never retry an uncertain write blindly.
             stable();
-            const ref = await this.persistYearCoverage(snapshot, key, guard);
-            guard();
-            const completedRevision = this.mutationRevision;
-            const settled = () => { guard(); if (this.activeMutation || this.mutationRevision !== completedRevision || this.settingsRevision !== settings)
-                throw new CloudEditCancelledError('取得中に保存状態が変更されました。最新データを取得してください。'); };
-            // The closing fence covers unselected years as well as the new index.
-            if (snapshot.coverageChanged) {
-                await inspect();
-                settled();
-                const refs = await this.readClosingYearMetadata(ref, snapshot.files, settled);
-                settled();
-                if (this.openingView && (!sameRef(refs.rules, this.rulesRef) || !sameRef(refs.assets, this.assetsRef)))
-                    throw new CloudEditCancelledError('設定が更新されました。最新データを取得してください。');
-                await inspect();
-                settled();
-            }
-            else
-                stable();
             for (const [year, shard] of this.displayShards)
                 if (!sameRef(snapshot.files.get(year) ?? null, shard.ref))
                     this.displayShards.delete(year);
@@ -1118,7 +1090,7 @@ export class LiveVault {
     }
     /** Latest observed payment/timing evidence has no lower date limit. Use exactly
      * the same closure for network reads and synchronous cache lookups. */
-    additionalCardEvidence(index, documents) {
+    additionalCardEvidence(index, documents, selection) {
         const records = this.recordViews(documents), raw = new Map(), verified = new Map();
         const collect = (items, target, requiresBill) => {
             for (const { statement: s } of items) {
@@ -1131,7 +1103,7 @@ export class LiveVault {
         };
         collect(records, raw, false);
         collect(confirmedRecords(records), verified, true);
-        return latestEvidenceYears(index, new Set(documents.keys()), raw, verified);
+        return latestEvidenceYears(index, new Set(documents.keys()), raw, verified, selection.timingCards, selection.configuredTimingCards);
     }
     /** Cache is valid only for the last fenced catalog, and only for loaded matching revisions.
      * Explicit refresh replaces the catalog; no persistent cache or editable baseline. */
@@ -1155,7 +1127,7 @@ export class LiveVault {
         if (!load(selectYearBuckets(catalog.index, files, selection)))
             return null;
         if (selection.latestCardEvidence) {
-            const extra = this.additionalCardEvidence(catalog.index, documents);
+            const extra = this.additionalCardEvidence(catalog.index, documents, selection);
             if (extra.length && !load(selectYearBuckets(catalog.index, files, { ...selection, years: [...(selection.years ?? []), ...extra] })))
                 return null;
         }
@@ -1278,7 +1250,7 @@ export class LiveVault {
             this.client.setVaultDataSet?.(env.dataSetId ?? null);
             const rules = measureFinancePhase('vault.rules', () => this.readMerchantRules(key, salt, true, this.settingsDraftRecovery?.domain === 'rules' && this.settingsDraftRecovery.beforeRef === null));
             const assets = measureFinancePhase('vault.assets', () => this.readAssets(key, salt, true));
-            const selectedRead = homeDay ? measureFinancePhase('vault.years', () => this.readYearSnapshot(key, salt, file, guard, assets.then(a => homeYearSelection(a.document, homeDay)))) : Promise.resolve(null);
+            const selectedRead = homeDay ? measureFinancePhase('vault.years', () => this.readYearSnapshot(key, salt, file, guard, Promise.all([assets, rules]).then(([a, r]) => homeYearSelection(a.document, homeDay, r.document.rules.some(rule => !!rule.fixedCost))))) : Promise.resolve(null);
             const fullRead = homeDay ? Promise.resolve(null) : measureFinancePhase('vault.years', () => this.readCurrent(key, salt, file, guard));
             const [current, selected, ruleState, assetState] = await measureFinancePhase(homeDay ? 'vault.load-scoped' : 'vault.load-all', () => Promise.all([fullRead, selectedRead, rules, assets]));
             await checkRemoteLock();
@@ -1297,9 +1269,6 @@ export class LiveVault {
             return { env, current, selected, ruleState, assetState, recoveryOnly };
         }, guard);
         guard();
-        const wasUnlocked = !!this.key;
-        if (selected && !wasUnlocked)
-            this.establishingScope = true;
         this.key = key;
         this.salt = salt;
         this.dataSetId = env.dataSetId ?? null;
@@ -1308,30 +1277,6 @@ export class LiveVault {
         // for read-only recovery, not the intermediate financial snapshot.
         if (!recoveryOnly) {
             if (selected) {
-                try {
-                    if (selected.coverageChanged) {
-                        const ref = await this.persistYearCoverage(selected, key, guard);
-                        guard();
-                        const inspect = async () => { if (typeof this.client.inspectVaultMutationLock === 'function' && (await this.client.inspectVaultMutationLock()).state === 'present')
-                            throw new RemoteReadLockError(); guard(); };
-                        await inspect();
-                        const refs = await this.readClosingYearMetadata(ref, selected.files, guard);
-                        guard();
-                        if (!sameRef(refs.rules, ruleState.ref) || !sameRef(refs.assets, assetState.ref))
-                            throw new CloudEditCancelledError('取得中に設定が更新されました。');
-                        await inspect();
-                    }
-                }
-                catch (error) {
-                    if (!wasUnlocked && this.establishingScope && this.key === key) {
-                        try {
-                            guard();
-                            this.lock();
-                        }
-                        catch { /* a newer lock epoch owns the vault */ }
-                    }
-                    throw error;
-                }
                 for (const [year, shard] of this.displayShards)
                     if (!sameRef(selected.files.get(year) ?? null, shard.ref))
                         this.displayShards.delete(year);
@@ -1379,7 +1324,6 @@ export class LiveVault {
             this.displayViewCache = null;
             this.recordsViewCache = null;
         }
-        this.establishingScope = false;
         this.hasRemote = true;
         this.hasLegacy = false;
     }
@@ -3408,6 +3352,11 @@ export class LiveVault {
                     committedYears++;
                     progress("年度データ保存・原本検証", committedYears, changes.size + moves.size);
                 }
+                if (reuseScope && writerV4Before === this.activeWriterV4) {
+                    for (const year of changes.keys())
+                        reuseScope.shards.set(year, this.shards.get(year));
+                    await this.repairFullCoverage(reuseScope, key, guard);
+                }
             }
             catch (error) {
                 if (committedYears === 0 && (error instanceof CloudEditCancelledError || isDefiniteWriteRejection(error)))
@@ -3681,7 +3630,7 @@ export class LiveVault {
             throw new CloudEditCancelledError('年度移動・原本差し替え・不正な明細はこの保存経路では操作できません。');
         const periods = [wanted?.billingMonth, wanted && (statementPeriod(wanted) ?? wanted.billingMonth)].filter((p) => !!p).map(p => ({ first: p, last: p }));
         this.mutationWarning = null;
-        let writeStarted = false;
+        let writeStarted = false, mainConfirmed = false, reuseHome = false;
         try {
             await this.withMutation(guard, async (lease, index) => {
                 if (this.openingView !== opening || this.openingRead || this.displayReads.size || this.hasUnconfirmedSettings)
@@ -3717,10 +3666,53 @@ export class LiveVault {
                     if (!changed.deleted.includes(id))
                         changed.deleted.push(id);
                 }
-                await this.readClosingYearMetadata(fresh.indexRef, fresh.files, guard);
+                const settings = await this.readClosingYearMetadata(fresh.indexRef, fresh.files, guard);
                 guard();
+                reuseHome = sameRef(settings.rules, this.rulesRef) && sameRef(settings.assets, this.assetsRef);
+                const writerV4 = this.activeWriterV4;
                 writeStarted = true;
                 await this.commitYear(year, changed, wanted ? new Set([id]) : new Set(), lease, importing && baseline ? new Set([id]) : undefined, uploadedOriginals, true, undefined, false, shard, shard ?? null);
+                mainConfirmed = true;
+                const saved = this.displayShards.get(year);
+                const files = new Map(fresh.files);
+                files.set(year, saved.ref);
+                const indexWithYear = validateIndex({ ...fresh.index, years: [...files.keys()] });
+                const documents = new Map(fresh.documents);
+                documents.set(year, saved);
+                const refs = [...files].map(([year, ref]) => ({ year, ...ref }));
+                const catalog = indexWithCoverage(indexWithYear, refs, documents);
+                // Only repair optional metadata during an actual financial save, with
+                // the same lease. Skip it when only current/previous-year hints are stale:
+                // Home already needs those bodies. New-year registration owns its write.
+                if (shard && index && sameRef(index, fresh.indexRef) && writerV4 === this.activeWriterV4) {
+                    const envelope = parseIndexEnvelope(index.text), remote = await decryptIndex(envelope, key);
+                    guard();
+                    const oldYears = new Set([today.slice(0, 4), String(Number(today.slice(0, 4)) - 1)]);
+                    const repair = unverifiedYearBuckets(remote, refs).some(y => !oldYears.has(y) && remote.years.includes(y) && catalog.coverage?.some(h => h.year === y));
+                    if (repair) {
+                        const next = validateIndex({ ...remote, coverage: catalog.coverage?.filter(h => remote.years.includes(h.year)) });
+                        const text = await encryptIndex(next, key, salt, this.dataSetId, envelope.format === 'finance-cloud-index-envelope-v4' ? 'v4' : true);
+                        guard();
+                        try {
+                            await this.client.writeFinanceIndex(text, index);
+                            guard();
+                        }
+                        catch (error) {
+                            guard();
+                            if (!isDefiniteWriteRejection(error))
+                                throw new CloudWriteUncertainError('明細本体の保存は確認済みですが、年度確認情報の保存結果は未確認です。最新データを取得してください。', error);
+                            reuseHome = false;
+                            this.mutationWarning = [this.mutationWarning, '明細本体は保存済みです。年度確認情報の更新はできませんでした。'].filter(Boolean).join(' ');
+                        }
+                    }
+                }
+                for (const [y, cached] of this.displayShards)
+                    if (!sameRef(files.get(y) ?? null, cached.ref))
+                        this.displayShards.delete(y);
+                for (const [y, loaded] of documents)
+                    this.displayShards.set(y, loaded);
+                this.index = catalog;
+                this.displayCatalog = { index: catalog, files };
             }, undefined, true, 'statement');
         }
         catch (error) {
@@ -3729,15 +3721,23 @@ export class LiveVault {
                 this.displayCatalog = null;
                 this.displayShards.delete(year);
             }
+            if (error instanceof CloudWriteUncertainError)
+                throw error;
+            if (mainConfirmed)
+                throw new CloudWriteUncertainError('明細本体の保存は確認済みですが、後続処理を完了できませんでした。最新データを取得してください。', error);
             if (writeStarted && !(error instanceof CloudEditCancelledError) && !isDefiniteWriteRejection(error))
                 throw new CloudWriteUncertainError('明細の保存結果を確認できません。再操作せず最新データを取得してください。', error);
             throw error;
         }
-        // Recompute Home's evidence scope (deleting its newest evidence can reveal
-        // older evidence). Refresh also rebuilds the affected index hint.
+        // The receipt and pre-write metadata fence establish the local snapshot.
+        // Fetch again only if settings changed or Home now needs an unloaded shard.
         try {
             guard();
-            await this.refreshScopedOpening(today);
+            const view = reuseHome ? this.cachedDisplayYears(homeYearSelection(this.assetsDocument, today, this.rulesDocument.rules.some(rule => !!rule.fixedCost))) : null;
+            if (view)
+                this.openingView = view;
+            else
+                await this.refreshScopedOpening(today);
             guard();
         }
         catch (error) {
@@ -3789,6 +3789,45 @@ export class LiveVault {
             });
         });
     }
+    /** Repair old-year hints only during a real save, using the same verified
+     * snapshot and lease. Current/previous year bodies are needed by Home anyway. */
+    async repairFullCoverage(scope, key, guard) {
+        const file = scope.indexFile;
+        if (!file)
+            return;
+        const envelope = parseIndexEnvelope(file.text);
+        const remote = await decryptIndex(envelope, key);
+        guard();
+        const refs = [...scope.shards].map(([year, shard]) => ({ year, ...shard.ref }));
+        if (remote.years.length !== refs.length || refs.some(ref => !remote.years.includes(ref.year)))
+            return;
+        const currentYear = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Tokyo' }).format(new Date()));
+        const next = indexWithCoverage(remote, refs, scope.shards);
+        const missing = unverifiedYearBuckets(remote, refs).some(year => (year === 'undated' || Number(year) < currentYear - 1 || Number(year) > currentYear) && next.coverage?.some(h => h.year === year));
+        if (!missing)
+            return;
+        let attempted = false;
+        try {
+            const text = await encryptIndex(next, key, this.salt, this.dataSetId, envelope.format === 'finance-cloud-index-envelope-v4' ? 'v4' : envelope.format === 'finance-cloud-index-envelope-v3');
+            guard();
+            attempted = true;
+            const receipt = await this.client.writeFinanceIndex(text, file);
+            guard();
+            const saved = receipt ?? await this.client.readFinanceIndex(true);
+            guard();
+            if (!saved || saved.id !== file.id || !saved.etag || saved.etag === file.etag || (!receipt && ('text' in saved) && saved.text !== text))
+                throw new Error('年度確認情報の保存結果を照合できません。');
+            scope.index = next;
+            scope.indexRef = { id: saved.id, etag: saved.etag };
+            scope.indexFile = { ...scope.indexRef, text };
+        }
+        catch (error) {
+            guard();
+            if (attempted && !isDefiniteWriteRejection(error))
+                throw new CloudWriteUncertainError('明細本体の保存は確認済みですが、年度確認情報の保存結果は未確認です。最新データを取得してください。', error);
+            this.mutationWarning = [this.mutationWarning, '明細本体は保存済みです。年度確認情報の更新はできませんでした。'].filter(Boolean).join(' ');
+        }
+    }
     async registerYear(year, lease, scoped = false) {
         if (!this.key)
             throw new Error('ロックされています。');
@@ -3812,7 +3851,13 @@ export class LiveVault {
                     return;
                 }
                 const shard = (scoped ? this.displayShards : this.shards).get(year);
-                const changed = validateIndex({ ...index, years: [...index.years, year].sort(), coverage: [...(index.coverage ?? []), ...(shard ? [describeYear({ year, ...shard.ref }, shard.document)] : [])] });
+                const hints = new Map((this.displayCatalog?.index.coverage ?? this.index.coverage ?? []).map(h => [h.year, h]));
+                for (const hint of index.coverage ?? [])
+                    hints.set(hint.year, hint);
+                if (shard)
+                    hints.set(year, describeYear({ year, ...shard.ref }, shard.document));
+                const nextYears = [...index.years, year].sort();
+                const changed = validateIndex({ ...index, years: nextYears, coverage: [...hints.values()].filter(h => nextYears.includes(h.year)) });
                 try {
                     const encrypted = await encryptIndex(changed, key, this.salt, this.dataSetId, env.format === 'finance-cloud-index-envelope-v4' ? 'v4' : env.format === 'finance-cloud-index-envelope-v3');
                     guard();
@@ -3987,6 +4032,7 @@ export class LiveVault {
                                     throw new CloudWriteUncertainError('年別明細の保存結果が他の編集と異なります。最新データを確認してください。', null);
                                 remember({ document: verifiedDocument, ref: { id: saved.id, etag: saved.etag } });
                             }
+                            const registered = this.index.years.includes(year);
                             try {
                                 if (!scoped || scopedBase === null)
                                     await this.registerYear(year, activeLease, scoped);
@@ -3996,6 +4042,10 @@ export class LiveVault {
                                 if (scoped || error instanceof CloudEditCancelledError || error instanceof UploadChunkTimeoutError)
                                     throw new CloudWriteUncertainError('明細保存後に索引の更新を完了できませんでした。最新データを確認してください。', error);
                                 throw error;
+                            }
+                            if (!scoped && registered && scope && writerV4Before === this.activeWriterV4) {
+                                scope.shards.set(year, this.shards.get(year));
+                                await this.repairFullCoverage(scope, key, guard);
                             }
                         }
                         finally {
@@ -4254,12 +4304,18 @@ export class LiveVault {
                 if (this.openingView !== scoped)
                     throw new CloudEditCancelledError('取得中に保管庫が変更されました。');
                 const copies = this.yearCopies(id, this.displayShards);
-                if (copies.length !== 1 || statementBucket(copies[0].record.statement.billingMonth) !== copies[0].year)
+                const peers = this.displayCatalog?.index.coverage?.filter(h => h.keys.includes('id:' + id)) ?? [];
+                if (copies.length > 1 || peers.length > 1 || copies.length === 1 && statementBucket(copies[0].record.statement.billingMonth) !== copies[0].year)
                     throw new CloudEditCancelledError('年度間の明細競合を確認してください。');
-                const view = await this.readDisplayYears({ years: [copies[0].year] });
+                if (copies.length === 1)
+                    return copies[0].record;
+                if (!peers.length)
+                    return undefined;
+                const view = await this.readDisplayYears({ years: peers.map(h => h.year) });
+                guard();
                 const matching = view.records.filter(r => r.id === id);
-                if (matching.length !== 1 || matching[0].storageYear || !sameContract(matching[0], copies[0].record))
-                    throw new CloudEditCancelledError('明細が更新されました。最新データを取得してください。');
+                if (matching.length > 1 || matching[0]?.storageYear)
+                    throw new CloudEditCancelledError('年度間の明細競合を確認してください。');
                 return matching[0];
             };
             const record = await resolve();
@@ -4275,6 +4331,8 @@ export class LiveVault {
             guard();
             await verifyOriginalDigest(bytes, record.originalSha256);
             guard();
+            if (scoped && (this.yearCopies(id, this.displayShards).length !== 1 || (this.displayCatalog?.index.coverage?.filter(h => h.keys.includes('id:' + id)).length ?? 0) > 1))
+                throw new CloudEditCancelledError('取得中に明細参照が変更されました。');
             const current = await resolve();
             guard();
             if (!current || current.originalId !== originalId || (current.originalMonth ?? current.statement.billingMonth) !== originalMonth || current.originalSha256 !== record.originalSha256)

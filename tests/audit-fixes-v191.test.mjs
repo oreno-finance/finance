@@ -26,6 +26,8 @@ test('multi-month and unclassified category reconcile to annual group totals',()
  const food=analysisDrilldownBreakdown(data,request(periods,'category','food'));
  assert.deepEqual([food.cardAmount,food.recurringAmount,food.total],[700,2400,3100]);
  assert.equal(analyzePeriods(data,periods,'2026-11').groups.category.find(g=>g.id==='food').total,3100);
+ assert.deepEqual(analysisDrilldownBreakdown(data,request(periods,'category','food'),new Map([['2026-11',monthlyReport('2026-11',data)]])),food);
+ assert.equal(food.cardCount,2);
  assert.equal(analysisDrilldownBreakdown(data,request(periods,'category','__unclassified')).total,700);
  assert.equal(analysisDrilldownBreakdown(data,request(periods,'merchant','スーパー')).total,700);
  assert.equal(analysisDrilldownBreakdown(data,request(periods,'card','smbc-nl')).total,800);

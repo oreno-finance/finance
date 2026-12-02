@@ -124,6 +124,15 @@ test('next payment month reminders use previous-month schedule, including year r
  assert.equal(has('2026-12-26','recruit-jcb','2027-01'),false);
 });
 
+test('dated payment timing drives reminders without loading historic card statements',()=>{
+ const s=source({'smbc-nl':{paymentHistory:[{effectiveMonth:'2026-01',timing:{monthOffset:1,day:10}},{effectiveMonth:'2026-12',timing:{monthOffset:1,day:26}}]}});
+ s.records=[];
+ const has=(day,period)=>homeOverview(s,day).actions.some(a=>a.id===`missing-statements:smbc-nl|${period}`);
+ assert.equal(has('2026-12-02','2026-12'),true);
+ assert.equal(has('2026-12-27','2027-01'),false);
+ assert.equal(has('2027-01-11','2027-01'),true);
+});
+
 test('missing reminders require use or configuration, respect no-use, and avoid phantom missing cards',()=>{
  const s=source();s.records=[];
  const missing=()=>homeOverview(s,'2026-11-18').actions.filter(a=>a.kind==='missing-statements'&&a.id.endsWith('|2026-11'));

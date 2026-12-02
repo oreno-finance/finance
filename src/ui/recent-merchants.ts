@@ -5,7 +5,7 @@ const historyDate=(value:string):string=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Numb
 /** Raw issuer names, grouped across cards after filtering each card scope and usage date. */
 export function recentMerchants(statements:readonly ParsedStatement[],options:{cardId?:string;rules?:readonly MerchantRule[];merchant?:string;period?:string}={}):RecentMerchant[] {
   const names=new Map<string,RecentMerchant>();
-  const covered=new Map<string,boolean>(),coveredNames=new Set<string>();
+  const covered=new Map<string,boolean>();
   // Disabled rules are also registered; they can be edited in the existing list.
   const rules=sortedRules((options.rules??[]).map(rule=>rule.enabled?rule:{...rule,enabled:true}));
   for(const statement of statements){
@@ -18,7 +18,7 @@ export function recentMerchants(statements:readonly ParsedStatement[],options:{c
         const matched=matchingSortedRule(merchant,statement.cardId,rules);
         covered.set(scope,!!matched);
       }
-      if(covered.get(scope)){coveredNames.add(key);continue;}
+      if(covered.get(scope))continue;
       const date=historyDate(row.usedOn);
       if(options.period&&date.slice(0,7)!==options.period)continue;
       const amount=Number.isSafeInteger(row.amount)?row.amount:null;
@@ -30,6 +30,10 @@ export function recentMerchants(statements:readonly ParsedStatement[],options:{c
       }else names.set(key,{merchant,cardId:statement.cardId??'unknown',lastDate:date,count:1,amount,partiallyRegistered:false});
     }
   }
-  for(const [key,item] of names)item.partiallyRegistered=coveredNames.has(key);
+  // Rules are fully loaded even when historical statements are not. A rule on
+  // another card is evidence of a registered scope, regardless of loaded years.
+  const otherCardRules=rules.filter(rule=>rule.cardId!==null);
+  for(const item of names.values())item.partiallyRegistered=otherCardRules.some(rule=>
+    rule.cardId!==item.cardId&&!!matchingSortedRule(item.merchant,rule.cardId,[rule]));
   return [...names.values()].sort((a,b)=>b.lastDate.localeCompare(a.lastDate)||b.count-a.count||a.merchant.localeCompare(b.merchant,'ja'));
 }

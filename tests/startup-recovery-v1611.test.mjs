@@ -8,7 +8,7 @@ const auth = readFileSync('src/cloud/cloud-settings.ts','utf8');
 const api = readFileSync('src/cloud/onedrive-api.ts','utf8');
 const recovery = readFileSync('dist/scripts/startup-recovery.js','utf8');
 
-test('navigation is connected before complex setup and automatic auth never redirects',()=>{
+test('navigation is connected before complex setup and only initial guarded recovery may redirect',()=>{
   const init=source.split('function init(): void {')[1];
   assert.ok(init.indexOf("$('nav-settings').addEventListener") < init.indexOf('initAssetsSettings('));
   assert.ok(init.indexOf("$('nav-settings').addEventListener") < init.indexOf('initCloudSettings('));
@@ -16,8 +16,11 @@ test('navigation is connected before complex setup and automatic auth never redi
   const startup=source.split('async function startCloud()')[1]?.split('async function refreshCloud()')[0]??'';
   assert.match(startup,/const client=await (?:graphClientWithoutRedirect\(\)|measureFinancePhase\('startup\.auth',\(\)=>graphClientWithoutRedirect\(\)\))/);
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
+  assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
   assert.doesNotMatch(startup,/await graphClient\(\)/);
   assert.match(startup,/setTimeout\(/);
+  assert.match(startup,/vault\.lock\(\);vaultDiscoveryCompleted=false;throw error;/);
+  assert.match(startup,/readBrowserKey\(browserContext\)/);
   assert.match(auth,/export async function graphClientWithoutRedirect\(/);
   assert.match(auth,/if\(id&&validId\(id\)\)void ensureMsal\(\)\.then\(/);
   assert.doesNotMatch(auth,/if\(id&&validId\(id\)\)void action\(/);

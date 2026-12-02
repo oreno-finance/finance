@@ -7,9 +7,9 @@ import {requestConfirmation,confirmationPending,cancelConfirmation} from './moda
 import {DATA_STATUS,financialStatusClass,formatYen as sharedYen,formatSignedYen,formatMonth,formatDate,formatShortDate,formatDateTime} from './formatters.js';
 import {bindMonthNavigator,localMonth,monthInRange} from './period-navigator.js';
 /** Monthly summary view. DOM updates only; all financial figures are computed from vault snapshots. */
-import { PAYROLL_STALE_NOTICE, monthlyReport, monthlyCashflow, prepareMonthlyReports, changePeriod, type MonthlyReport, type PreparedMonthlyReports, type MonthlySource, type SummaryCard } from '../summary/monthly-summary.js';
+import { PAYROLL_STALE_NOTICE, monthlyReport, monthlyCashflow, expenseComparable, prepareMonthlyReports, changePeriod, type MonthlyReport, type PreparedMonthlyReports, type MonthlySource, type SummaryCard } from '../summary/monthly-summary.js';
 import { payrollRoleLabel } from '../cloud/payroll-income.js';
-import { PALETTE } from '../cloud/merchant-rules.js';
+import {categoryChart,showCategoryDetails} from './category-chart.js';
 import { pointBenefitsFromMonthlyReport } from '../summary/point-benefits.js';
 import { pointBenefitsSection,pointCoverage } from './point-benefits.js';
 import { bankTimeline, type BankEvent } from '../summary/bank-timeline.js';
@@ -426,19 +426,17 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     };
     const category=insightSection('カテゴリー別支出');
     if(!report.categories.length)empty(category.body,'分類できる支出はありません。');
-    const largest=Math.max(1,...report.categories.map(item=>Math.max(0,item.amount)));
-    for(const item of report.categories){
-      const wrapper=element('div','monthly-bar-line');
-      const head=element('div','monthly-bar-head');
-      const categoryLink=element('button','monthly-link monthly-ranking-link',`${item.name}（${item.count}件）`) as HTMLButtonElement;
-      categoryLink.type='button';categoryLink.title=`${item.name}の明細と定期支出内訳を見る`;
-      categoryLink.addEventListener('click',()=>deps.openDrilldown({dimension:'category',value:item.id,label:item.name,periods:[period]}));
-      head.append(categoryLink,element('strong','',yen(item.amount)));
-      const track=element('div','monthly-bar-track'),fill=element('div','monthly-bar-fill');
-      fill.style.width=`${Math.max(0,item.amount)/largest*100}%`;
-      const color=item.id==='__nisa'?'#43A778':PALETTE.find(p=>p.id===item.color)?.hex;
-      if(color)fill.style.backgroundColor=color;
-      track.append(fill);wrapper.append(head,track);category.body.append(wrapper);
+    else {
+      const details=element('div','category-details');
+      const context={source,reports:new Map([[period,report]])};
+      const show=(item:{id:string;name:string},preview=false)=>{
+        const request:AnalysisDrilldown={dimension:'category',value:item.id,label:item.name,periods:[period]};
+        showCategoryDetails(details,request,context,()=>deps.openDrilldown(request),{preview,openRecurring:deps.openRecurring,openFixedCost:deps.openFixedCost});
+      };
+      category.body.append(categoryChart(report.categories,item=>show(item),!expenseComparable(report),true),details);
+      // Keep unclassified non-card expenses visible without another click.
+      const unclassified=report.categories.find(item=>item.id==='__unclassified');
+      if(unclassified)show(unclassified,true);
     }
     const merchants=insightSection(report.merchants.length>10?'カード利用先ランキング（上位10件）':'カード利用先ランキング');
     if(!report.merchants.length)empty(merchants.body,'対象となる利用先はありません。');

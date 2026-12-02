@@ -10,11 +10,12 @@ import { decodeCardCsv, identifyCardCsv, parseCardCsv } from './importers/card-c
 import { cardPaymentDate, paymentTimingForMonth } from './importers/payment-date.js';
 import { prepareStatementRevision, isConfirmationOnlyRevision } from './importers/revision-review.js';
 import { planStatementImport, statementSignature, statementMonthsConflict } from './importers/import-policy.js';
-import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, cloudConnectionNotice, cloudConnectionPending, recordCloudConnectionFailure } from './cloud/cloud-settings.js';
+import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, cloudConnectionNotice, cloudConnectionPending, recordCloudConnectionFailure, invalidateMicrosoftTokens, tryStartupMicrosoftReconnect, completeStartupMicrosoftReconnect } from './cloud/cloud-settings.js';
 import { syncFinanceCloudGates } from './ui/cloud-gate.js';
 import { LiveVault, CloudWriteUncertainError, CloudEditCancelledError, BrowserKeyGenerationChangedError } from './cloud/live-vault.js';
 import { GraphError } from './cloud/onedrive-api.js';
-import { analysisYearSelection, monthlyYearSelection, homeYearSelection, accountYearSelection, reportYearSelection } from './cloud/layout.js';
+import { classifyMicrosoftAuthError } from './cloud/msal-auth.js';
+import { analysisYearSelection, monthlyYearSelection, archivedReportYearSelection, homeYearSelection, accountYearSelection, reportYearSelection } from './cloud/layout.js';
 import { readBrowserKey, rememberBrowserKey, forgetBrowserKey, applyBrowserRetentionChoice, isBrowserRemembered, InvalidRememberedBrowserKeyError, isManuallyLocked, setManualLock, notifyOtherFinanceTabs, beginBrowserRetention, browserLockEpoch, CROSS_TAB_LOCK_KEY } from './cloud/remembered-browser.js';
 import { displayMerchant, listCategories, matchingSortedRule, sortedRules, normalizeMerchant, fixedRuleEligible, fixedRuleKey, fixedRulesOverlap, PALETTE } from './cloud/merchant-rules.js';
 import { importErrors, importDisplayErrors, cardSelectionPending, duplicateMonths, redundantImportDrafts } from './importers/batch-policy.js';
@@ -82,6 +83,7 @@ let subscriptionsUi = null;
 let cardSettingsUi = null;
 let currentModal = null;
 let cloudStartupRunning = false;
+let initialCloudStartup = true;
 let lockSequence = 0;
 let cleanupBusy = false;
 let vaultDiscoveryCompleted = false;
@@ -123,8 +125,8 @@ let lastCloudCheckAt = 0;
 let openingCompletion = null;
 let navigationRequest = 0;
 const homeVisible = () => !$('home-view').classList.contains('hidden');
-const scopedPage = (view) => view === 'home' || view === 'summary' || view === 'analysis' || view === 'rules' || view === 'settings' || view === 'manage' || view === 'import' || view === 'assets' || view === 'future' || view === 'subscriptions';
-const scopedViewVisible = () => homeVisible() || ['summary-view', 'analysis-view', 'rules-view', 'settings-view', 'manage-view', 'import-view', 'assets-page', 'future-view', 'subscriptions-view'].some(id => !$(id).classList.contains('hidden'));
+const scopedPage = (view) => view === 'home' || view === 'summary' || view === 'analysis' || view === 'rules' || view === 'settings' || view === 'manage' || view === 'import' || view === 'assets' || view === 'future' || view === 'subscriptions' || view === 'reports';
+const scopedViewVisible = () => homeVisible() || ['summary-view', 'analysis-view', 'rules-view', 'settings-view', 'manage-view', 'import-view', 'assets-page', 'future-view', 'subscriptions-view', 'reports-view'].some(id => !$(id).classList.contains('hidden'));
 const pageReads = new Map();
 /** A view never receives a partial or stale result for a different period.
  * Loaded shards are reused synchronously by the vault; only missing scopes start transport. */
@@ -134,7 +136,7 @@ function scopedReportSource(view, source, selection) {
         return { source };
     const opening = vault.scopedOpening, scope = selection(vault), key = JSON.stringify(scope), years = vault.displayAvailableYears();
     const prior = pageReads.get(view), visible = () => view === 'recent' ? $('recent-merchants-dialog').open : view === 'rule-evidence' ? !$('rules-view').classList.contains('hidden') && $('rule-fixed-cost').checked : !$(view === 'assets' ? 'assets-page' : view === 'future-history' ? 'future-view' : `${view}-view`).classList.contains('hidden');
-    const redraw = () => view === 'recent' ? renderRecentMerchants() : view === 'rule-evidence' ? updateFixedRulePreview() : render();
+    const redraw = () => view === 'recent' ? renderRecentMerchants() : view === 'rule-evidence' ? updateFixedRulePreview() : view === 'reports' ? reportsUi?.refreshSource() : render();
     const current = () => liveVault === vault && vault.unlocked && vault.scopedOpening === opening;
     const matching = prior?.vault === vault && prior.opening === opening && prior.key === key;
     const retry = () => { pageReads.delete(view); if (!visible())
@@ -512,6 +514,7 @@ function clearUnlockedFinanceViews() {
     navigationRequest++;
     openingCompletion = null;
     pageReads.clear();
+    invalidateMicrosoftTokens();
     $('manage-clear-changes').disabled = true;
     importAbort?.abort();
     clearActivity();
@@ -542,9 +545,9 @@ function clearUnlockedFinanceViews() {
     const recentDialog = $('recent-merchants-dialog');
     if (recentDialog.open)
         recentDialog.close();
-    $('recent-merchants-list').replaceChildren($('recent-merchants-more'));
+    $('recent-merchants-list').replaceChildren();
     $('recent-merchants-count').textContent = '';
-    $('recent-merchants-more').hidden = true;
+    recentTotal = 0;
     recentPeriod = '';
     recentLimit = RECENT_PAGE_SIZE;
     syncRecentMerchantPeriod?.();
@@ -575,7 +578,7 @@ function clearUnlockedFinanceViews() {
     // Hidden views and the import render deferral must not retain financial DOM.
     for (const id of ['statement-list', 'transaction-rows', 'notice-list', 'manage-list', 'manage-rows', 'manage-drilldown-title', 'manage-drilldown-description', 'manage-validation'])
         $(id).replaceChildren();
-    for (const id of ['card-display', 'detail-month', 'detail-date', 'detail-count', 'amount-stated', 'amount-calculated', 'amount-diff', 'manage-month', 'manage-status'])
+    for (const id of ['card-display', 'detail-month', 'detail-date', 'detail-count', 'amount-stated', 'amount-calculated', 'amount-diff', 'manage-month'])
         $(id).textContent = '—';
     $('manage-payment').value = '';
     $('import-payment-date').value = '';
@@ -1607,11 +1610,13 @@ async function startCloud() {
         if (cloudStartupRunning || liveVault?.unlocked)
             return;
         cloudStartupRunning = true;
+        const allowStartupReconnect = initialCloudStartup;
+        initialCloudStartup = false;
         $('cloud-live-status').textContent = '接続中';
         syncCloudGate();
         const startedWithLockSequence = lockSequence;
         vaultDiscoveryCompleted = false;
-        // Connecting is a background task. It must not block navigation or silently redirect.
+        // Connecting is a background task. Only the initial, safe recovery may redirect.
         showActivity('OneDriveに接続中…', 'working');
         const slowNotice = setTimeout(() => {
             if (!cloudStartupRunning)
@@ -1688,6 +1693,16 @@ async function startCloud() {
                         // Only proven generation changes or corrupt local records invalidate a
                         // remembered key. Network/auth failures must leave it intact.
                         // Do not delete a key that a different tab may have replaced during this read.
+                        if (liveVault !== vault || lockSequence !== startedWithLockSequence)
+                            return;
+                        const kind = classifyMicrosoftAuthError(error instanceof Error && error.cause ? error.cause : error);
+                        if (error instanceof GraphError || ['network', 'timeout', 'server', 'interaction'].includes(kind) || ['network', 'reauth', 'unknown'].includes(cloudConnectionNotice().kind)) {
+                            // Discovery and automatic unlock are retried together. A transient
+                            // authentication/Graph failure is not a reason to ask for the passphrase.
+                            vault.lock();
+                            vaultDiscoveryCompleted = false;
+                            throw error;
+                        }
                         if (error instanceof BrowserKeyGenerationChangedError || error instanceof InvalidRememberedBrowserKeyError)
                             operationResult('ブラウザの保存鍵を利用できません。パスフレーズで解除してください。', 'warn');
                         else
@@ -1704,10 +1719,15 @@ async function startCloud() {
                 updateCloudStatus();
                 operationResult('現在のMicrosoftアカウントのアプリ領域にFinance保管庫が見つかりません。既存データを探している場合は、MicrosoftアカウントとClient IDを確認してください。', 'bad');
             }
+            completeStartupMicrosoftReconnect();
         }
         catch (error) {
             finishActivity('OneDrive');
             recordCloudConnectionFailure(error);
+            if (allowStartupReconnect && await tryStartupMicrosoftReconnect(() => !liveVault?.unlocked && lockSequence === startedWithLockSequence && currentModal === null &&
+                !document.querySelector('dialog[open]') && !hasInterruptionRisk(interruptionState()))) {
+                return;
+            }
             const issue = error instanceof GraphError
                 ? error.status === 401 ? 'Microsoftアカウントの再認証が必要です。' : error.status === 403 ? 'OneDriveへのアクセス権限がありません。' :
                     [429, 500, 502, 503, 504].includes(error.status) ? 'OneDriveに一時的に接続できません。時間をおいて再試行してください。' : error.message
@@ -2206,12 +2226,13 @@ function openRecurringForReview(entryId) {
 }
 /** Update editing feedback without replacing inputs, rows or action buttons. */
 function updateManagerEditState(s) {
-    $('manage-status').textContent = hasUnsavedChanges(s) ? '未保存の変更' : '保存済み';
     $('manage-clear-changes').disabled = batchBusy || filesBusy || cloudRefreshing || !savedIds.has(s) || importStaged.has(s) || !hasUnsavedChanges(s) || !liveVault?.unlocked;
     $('manage-points').querySelector('strong').textContent = s.cardId && !displayIssues(s).length ? formatPoints(statementPoints(s, liveVault?.unlocked ? liveVault.assetSettings().cardPreferences : undefined)) : '—';
     $('manage-save').disabled = batchBusy || filesBusy || !hasUnsavedChanges(s);
     const errors = displayIssues(s);
-    $('manage-validation').textContent = errors.length ? `要修正：${errors.join(' / ')}` : cardSelectionPending(s) ? 'カード選択待ち' : hasUnsavedChanges(s) ? '変更は保存ボタンを押すまで反映されません。' : isZeroUsage(s) ? (s.sourceKind === 'manual' ? '請求0円・取引なし（手動登録）' : '請求0円・取引なし（PDF確認済み）') : s.confirmation === 'unknown' ? '金額照合OK・確定状態不明。カード会社で請求確定を確認してください。' : s.confirmation === 'provisional' ? '金額照合OK・暫定明細。カード会社で請求確定を確認してください。' : '確定明細・照合OK。';
+    const validation = $('manage-validation');
+    validation.textContent = errors.length ? `要修正：${errors.join(' / ')}` : cardSelectionPending(s) ? 'カード選択待ち' : isZeroUsage(s) ? '' : s.confirmation === 'unknown' ? '金額照合OK・確定状態不明。カード会社で請求確定を確認してください。' : s.confirmation === 'provisional' ? '金額照合OK・暫定明細。カード会社で請求確定を確認してください。' : '';
+    validation.hidden = !validation.textContent;
     const confirm = $('manage-confirm-statement');
     confirm.classList.toggle('hidden', !canConfirmManagedStatement(s));
     confirm.disabled = batchBusy || filesBusy || cloudRefreshing || revisionBusy;
@@ -2451,7 +2472,7 @@ function renderManager() {
     if (editBusy)
         saveButton.disabled = true;
     if (yearConflict) {
-        $('manage-status').textContent = '年度間競合・未確認';
+        $('manage-validation').hidden = false;
         $('manage-validation').textContent = 'この明細は集計対象外です。保存年度ごとの明細を確認し、保持する明細を選択してください。';
         $('manage-save').disabled = true;
         $('manage-clear-changes').disabled = true;
@@ -2668,17 +2689,14 @@ let fixedDraftMode = 'exact';
 let fixedRouteSignature = '';
 let splitRuleId = null;
 let pickedMerchant = null;
-let lastRulePatternInput = null;
-let historyPatternTarget = null;
-function isRulePatternInput(input) {
-    return input instanceof HTMLInputElement && (input === $('rule-pattern') || rulePatternInputs().includes(input));
-}
+function allRulePatternInputs() { return [$('rule-pattern'), ...rulePatternInputs()]; }
+function historyHasRoom() { return allRulePatternInputs().some(input => !input.value.trim()) || rulePatternInputs().length < 19; }
 const ruleToday = () => { const d = new Date(); return `${localMonth()}-${String(d.getDate()).padStart(2, '0')}`; };
 function ruleSource() {
     const source = analysisSourceProvider?.() ?? null, vault = liveVault;
     if (!source || vault?.hasCompleteRecords !== false)
         return source;
-    const cached = vault.cachedDisplayYears(homeYearSelection(vault.assetSettings(), ruleToday()));
+    const cached = vault.cachedDisplayYears(homeYearSelection(vault.assetSettings(), ruleToday(), true));
     return cached ? { ...source, records: cached.records } : null;
 }
 function applyFixedRuleFields(fixed, key, mode = 'exact') {
@@ -2725,12 +2743,12 @@ function updateFixedRulePreview() {
     if (pickedMerchant && ![$('rule-pattern'), ...rulePatternInputs()].some(input => normalizeMerchant(input.value) === name))
         pickedMerchant = null;
     const picked = pickedMerchant;
-    const item = picked ? (scope === picked.scope ? picked.item : recentMerchants(historyStatements(), { cardId: scope, merchant: name })[0]) : undefined;
+    const item = picked ? (scope === picked.scope ? picked.item : recentMerchants(historyStatements(), { cardId: scope, merchant: name, period: recentPeriod })[0]) : undefined;
     history.hidden = !on && !picked;
     history.textContent = !picked ? '' : !item ? '履歴の利用実績：未取得' : `履歴の直近利用：${formatYen(item.amount, 0, '金額不明')}（${formatDate(item.lastDate, '利用日不明')}）`;
     if (!on)
         return;
-    const evidence = scopedReportSource('rule-evidence', analysisSourceProvider?.() ?? null, vault => homeYearSelection(vault.assetSettings(), ruleToday()));
+    const evidence = scopedReportSource('rule-evidence', analysisSourceProvider?.() ?? null, vault => homeYearSelection(vault.assetSettings(), ruleToday(), true));
     if (evidence.status) {
         history.textContent = evidence.status;
         if (evidence.retry && evidence.status !== '年度明細を取得中…') {
@@ -2779,8 +2797,6 @@ function resetRuleEditor(keepReturn = false) {
     ruleRecoveryBase = undefined;
     editingRuleId = null;
     pickedMerchant = null;
-    lastRulePatternInput = null;
-    historyPatternTarget = null;
     splitRuleId = null;
     fixedRouteSignature = '';
     $('rules-editor-title').textContent = '新しいルール';
@@ -2830,8 +2846,6 @@ function populateRuleEditor(rule, fixed, sourceKey, isNew = false, fromFixedCost
     ruleRecoveryBase = isNew ? undefined : liveVault?.captureRuleEditBase();
     editingRuleId = isNew ? null : rule.id;
     pickedMerchant = null;
-    lastRulePatternInput = null;
-    historyPatternTarget = null;
     splitRuleId = null;
     fixedRouteSignature = '';
     document.querySelector('#rules-form .rules-advanced').open = false;
@@ -3030,7 +3044,7 @@ function openCategoryDialog() {
         return;
     categoryRecoveryBase = liveVault.captureRuleEditBase();
     categoryBaseline = categories().map(item => ({ ...item }));
-    categoryDraft = categoryBaseline.map(item => ({ ...item }));
+    categoryDraft = [...categoryBaseline.filter(item => item.id.startsWith('cat-')).reverse(), ...categoryBaseline.filter(item => !item.id.startsWith('cat-'))].map(item => ({ ...item }));
     $('rules-category-name').value = '';
     $('rules-category-color').value = 'blue';
     renderCategoryDraft();
@@ -3043,7 +3057,7 @@ function pendingCategory() {
 function categoryPlan(pending = pendingCategory()) {
     if (!categoryDraft)
         return { upserts: [], removeIds: [] };
-    return planCategoryBatch(categoryBaseline, pending ? [...categoryDraft, pending] : categoryDraft);
+    return planCategoryBatch(categoryBaseline, (pending ? [pending, ...categoryDraft] : categoryDraft).slice().reverse());
 }
 function updateCategoryDraftStatus() {
     const status = $('rules-category-status');
@@ -3120,7 +3134,7 @@ function renderCategoryDraft() {
         box.append(row);
     }
     if (!categoryDraft.length)
-        box.append(div('empty-list', 'カテゴリーはありません。下から追加してください。'));
+        box.append(div('empty-list', 'カテゴリーはありません。上から追加してください。'));
     $('rules-category-add').disabled = categorySaving;
     $('categories-dialog-cancel').disabled = categorySaving;
     $('categories-dialog-close').disabled = categorySaving;
@@ -3139,7 +3153,7 @@ function addDraftCategory() {
         $('rules-category-status').textContent = '追加するカテゴリー名を入力してください。';
         return;
     }
-    categoryDraft.push(pendingCategory());
+    categoryDraft.unshift(pendingCategory());
     input.value = '';
     renderCategoryDraft();
     input.focus();
@@ -3189,7 +3203,7 @@ async function saveCategoryDialog() {
     // Materialize the pending entry once, only after validating the entire batch.
     // On failure it stays in the draft with the same ID for retry/reconciliation.
     if (pending) {
-        categoryDraft.push(pending);
+        categoryDraft.unshift(pending);
         $('rules-category-name').value = '';
     }
     const vault = liveVault, originalBaseline = categoryBaseline, valid = confirmationContext();
@@ -3249,42 +3263,43 @@ async function saveCategoryDialog() {
     }
 }
 const RECENT_PAGE_SIZE = 60;
-let recentPeriod = '', recentLimit = RECENT_PAGE_SIZE;
+let recentPeriod = '', recentLimit = RECENT_PAGE_SIZE, recentTotal = 0;
 let syncRecentMerchantPeriod;
+function recentSelection(vault) { return recentPeriod ? { periods: [{ first: recentPeriod, last: recentPeriod }] } : { years: vault.displayAvailableYears() }; }
 function historyStatements() {
     const vault = liveVault;
     if (vault?.hasCompleteRecords === false)
-        return (vault.cachedDisplayYears({ years: vault.displayAvailableYears() })?.records ?? []).map(r => r.statement);
+        return (vault.cachedDisplayYears(recentSelection(vault))?.records ?? []).map(r => r.statement);
     return statements.filter(s => savedIds.has(s) && !importStaged.has(s));
 }
 function resetRecentMerchantResults() { recentLimit = RECENT_PAGE_SIZE; renderRecentMerchants(); $('recent-merchants-list').scrollTop = 0; }
 function changeRecentMerchantPeriod(value) { recentPeriod = value; resetRecentMerchantResults(); }
 /** Picker is read-only: it fills the predicate and selected card scope without saving. */
-function renderRecentMerchants() {
+function renderRecentMerchants(append = false) {
     if (!liveVault?.unlocked) {
-        $('recent-merchants-list').replaceChildren($('recent-merchants-more'));
+        $('recent-merchants-list').replaceChildren();
         $('recent-merchants-count').textContent = '';
-        $('recent-merchants-more').hidden = true;
+        recentTotal = 0;
         return;
     }
     const card = $('recent-merchants-card').value;
     let history = historyStatements();
     const vault = liveVault;
     if (vault.hasCompleteRecords === false) {
-        const scoped = scopedReportSource('recent', analysisSourceProvider?.() ?? null, v => recentPeriod ? { periods: [{ first: recentPeriod, last: recentPeriod }] } : { years: v.displayAvailableYears() });
+        const scoped = scopedReportSource('recent', analysisSourceProvider?.() ?? null, recentSelection);
         if (!scoped.source) {
-            const list = $('recent-merchants-list'), more = $('recent-merchants-more');
-            list.replaceChildren(more);
-            more.hidden = true;
+            const list = $('recent-merchants-list');
+            list.replaceChildren();
+            recentTotal = 0;
             $('recent-merchants-count').textContent = '';
-            list.insertBefore(div('empty-list', scoped.status ?? '年度明細を取得中…'), more);
+            list.append(div('empty-list', scoped.status ?? '年度明細を取得中…'));
             if (scoped.retry && scoped.status !== '年度明細を取得中…') {
                 const retry = document.createElement('button');
                 retry.type = 'button';
                 retry.className = 'secondary-action';
                 retry.textContent = '再試行';
                 retry.addEventListener('click', scoped.retry);
-                list.insertBefore(retry, more);
+                list.append(retry);
             }
             return;
         }
@@ -3292,12 +3307,15 @@ function renderRecentMerchants() {
     }
     const candidates = recentMerchants(history, { cardId: card, rules: rules(), period: recentPeriod });
     const search = normalizeMerchant($('recent-merchants-search').value);
-    const filtered = candidates.filter(item => !search || normalizeMerchant(item.merchant).includes(search));
-    const list = $('recent-merchants-list'), more = $('recent-merchants-more');
-    list.replaceChildren(more);
+    const draftNames = new Set(allRulePatternInputs().map(input => normalizeMerchant(input.value)).filter(Boolean));
+    const filtered = candidates.filter(item => { const key = normalizeMerchant(item.merchant); return !draftNames.has(key) && (!search || key.includes(search)); });
+    const list = $('recent-merchants-list');
+    const start = append ? list.querySelectorAll('.recent-merchant-item').length : 0;
+    if (!append)
+        list.replaceChildren();
+    recentTotal = filtered.length;
     $('recent-merchants-count').textContent = filtered.length > recentLimit ? `${filtered.length}件（${recentLimit}件表示）` : filtered.length ? `${filtered.length}件` : '';
-    $('recent-merchants-more').hidden = filtered.length <= recentLimit;
-    for (const item of filtered.slice(0, recentLimit)) {
+    for (const item of filtered.slice(start, recentLimit)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'recent-merchant-item';
@@ -3306,48 +3324,23 @@ function renderRecentMerchants() {
         const detail = document.createElement('small');
         detail.textContent = `${cardDisplayName(item.cardId) ?? 'カード不明'} · ${formatDate(item.lastDate, '利用日不明')} · ${formatYen(item.amount, 0, '金額不明')}${item.count > 1 ? ` 他${item.count - 1}件` : ''}`;
         button.append(name, detail);
-        button.addEventListener('click', async () => {
-            if (!liveVault?.unlocked || rulesBusy || !$('recent-merchants-dialog').open || !isRulePatternInput(historyPatternTarget))
+        button.addEventListener('click', () => {
+            if (!liveVault?.unlocked || rulesBusy || !$('recent-merchants-dialog').open)
                 return;
-            let target = historyPatternTarget;
-            let chosen = item;
-            if (vault.hasCompleteRecords === false) {
-                const period = recentPeriod, epoch = lockSequence, fingerprint = ruleFormFingerprint(), searchValue = $('recent-merchants-search').value;
-                // The former picker intentionally used all-time evidence when adopting a rule/card scope.
-                // Keep that contract even if the visible list was restricted to a month.
-                const allScope = { years: vault.displayAvailableYears() };
-                try {
-                    let complete = vault.cachedDisplayYears(allScope);
-                    if (!complete) {
-                        showActivity('利用履歴を取得中…', 'working');
-                        try {
-                            complete = await vault.readDisplayYears(allScope);
-                        }
-                        finally {
-                            finishActivity('利用履歴を取得中');
-                        }
-                    }
-                    if (epoch !== lockSequence || liveVault !== vault || !vault.unlocked || !$('recent-merchants-dialog').open || historyPatternTarget !== target || period !== recentPeriod || card !== $('recent-merchants-card').value || fingerprint !== ruleFormFingerprint() || searchValue !== $('recent-merchants-search').value)
-                        return;
-                    const exact = recentMerchants(complete.records.map(r => r.statement), { cardId: card, rules: rules(), period, merchant: normalizeMerchant(item.merchant) })[0];
-                    if (!exact)
-                        return;
-                    chosen = exact;
-                }
-                catch (error) {
-                    operationResult(error instanceof Error ? error.message : '利用履歴を取得できませんでした。', 'bad');
-                    return;
-                }
-            }
             const primary = $('rule-pattern');
-            // Preserve the existing new-route behavior for a saved fixed-cost contract.
-            // Selecting an alternative must never replace the rule or its other predicates.
-            if (target === primary && editingRuleId !== null && rules().some(rule => rule.id === editingRuleId && rule.fixedCost && normalizeMerchant(rule.pattern) !== normalizeMerchant(item.merchant))) {
-                if (!await allowRuleReplacement() || !$('recent-merchants-dialog').open || historyPatternTarget !== target)
+            const inputs = allRulePatternInputs();
+            if (inputs.some(input => normalizeMerchant(input.value) === normalizeMerchant(item.merchant)))
+                return;
+            let target = inputs.find(input => !input.value.trim());
+            if (!target) {
+                if (!historyHasRoom())
                     return;
-                resetRuleEditor(true);
-                target = primary;
+                addRulePatternAlternative();
+                target = rulePatternInputs().at(-1);
             }
+            if (!target)
+                return;
+            const chosen = item;
             const select = $('rule-card');
             // Only an initial, single-predicate new rule adopts the history card scope.
             // An existing or multi-predicate rule has a shared scope of its own.
@@ -3356,7 +3349,7 @@ function renderRecentMerchants() {
             }
             target.value = item.merchant;
             const scope = select.value;
-            const selected = recentMerchants(historyStatements(), { cardId: scope, merchant: normalizeMerchant(item.merchant) })[0];
+            const selected = recentMerchants(historyStatements(), { cardId: scope, merchant: normalizeMerchant(item.merchant), period: recentPeriod })[0];
             pickedMerchant = { item: chosen, scope: card };
             if (selected)
                 pickedMerchant = { item: selected, scope };
@@ -3364,19 +3357,22 @@ function renderRecentMerchants() {
             $('recent-merchants-dialog').close();
             target.focus();
         });
-        list.insertBefore(button, more);
+        list.append(button);
     }
     if (!filtered.length)
-        list.insertBefore(div('empty-list', '該当する利用先がありません。'), more);
+        list.append(div('empty-list', '該当する利用先がありません。'));
 }
 function openRecentMerchants() {
     if (!liveVault?.unlocked || rulesBusy || confirmationPending())
         return;
-    historyPatternTarget = isRulePatternInput(document.activeElement) ? document.activeElement : isRulePatternInput(lastRulePatternInput) ? lastRulePatternInput : $('rule-pattern');
+    if (!historyHasRoom()) {
+        toast('利用先は20件まで登録できます。');
+        return;
+    }
     const picker = $('recent-merchants-card');
     picker.value = $('rule-card').value;
     $('recent-merchants-search').value = '';
-    recentPeriod = '';
+    recentPeriod = localMonth();
     syncRecentMerchantPeriod?.();
     $('recent-merchants-dialog').showModal();
     resetRecentMerchantResults();
@@ -4577,8 +4573,6 @@ function bindMerchantRuleControls() {
     $('rules-category-add').addEventListener('click', addDraftCategory);
     $('rules-category-name').addEventListener('input', updateCategoryDraftStatus);
     $('rules-category-color').addEventListener('change', updateCategoryDraftStatus);
-    $('rules-form').addEventListener('focusin', event => { if (isRulePatternInput(event.target))
-        lastRulePatternInput = event.target; });
     $('rules-pick-merchant').addEventListener('click', openRecentMerchants);
     $('rules-category-jump').addEventListener('click', openCategoryDialog);
     $('categories-dialog-close').addEventListener('click', closeCategoryDialog);
@@ -4589,11 +4583,40 @@ function bindMerchantRuleControls() {
     bindModalDismiss($('recent-merchants-dialog'), () => $('recent-merchants-dialog').close());
     $('recent-merchants-card').addEventListener('change', resetRecentMerchantResults);
     $('recent-merchants-search').addEventListener('input', resetRecentMerchantResults);
+    $('recent-merchants-dialog').addEventListener('keydown', event => {
+        if (!(event instanceof KeyboardEvent) || event.isComposing || !['ArrowDown', 'ArrowUp'].includes(event.key))
+            return;
+        const list = $('recent-merchants-list');
+        const items = Array.from(list.querySelectorAll('.recent-merchant-item'));
+        const index = items.indexOf(document.activeElement);
+        if (event.target !== $('recent-merchants-search') && index < 0)
+            return;
+        if (!items.length)
+            return;
+        event.preventDefault();
+        const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1) : index + (event.key === 'ArrowDown' ? 1 : -1);
+        if (next < 0) {
+            $('recent-merchants-search').focus();
+            return;
+        }
+        if (next >= items.length && recentLimit < recentTotal) {
+            recentLimit += RECENT_PAGE_SIZE;
+            renderRecentMerchants(true);
+        }
+        list.querySelectorAll('.recent-merchant-item')[next]?.focus();
+    });
     syncRecentMerchantPeriod = bindMonthNavigator($('recent-merchants-period-controls'), {
         previous: $('recent-merchants-prev-month'), picker: $('recent-merchants-period'), next: $('recent-merchants-next-month'), current: $('recent-merchants-current-month'), all: $('recent-merchants-show-all')
     }, () => recentPeriod, changeRecentMerchantPeriod, () => ({ label: '利用年月', today: localMonth(), all: () => changeRecentMerchantPeriod('') }));
-    $('recent-merchants-more').addEventListener('click', () => { if (!liveVault?.unlocked)
-        return; const list = $('recent-merchants-list'), top = list.scrollTop; recentLimit += RECENT_PAGE_SIZE; renderRecentMerchants(); list.scrollTop = top; });
+    $('recent-merchants-list').addEventListener('scroll', () => {
+        if (!liveVault?.unlocked || !$('recent-merchants-dialog').open || recentLimit >= recentTotal)
+            return;
+        const list = $('recent-merchants-list');
+        if (list.scrollHeight - list.scrollTop - list.clientHeight > 2)
+            return;
+        recentLimit += RECENT_PAGE_SIZE;
+        renderRecentMerchants(true);
+    }, { passive: true });
     $('rule-category').addEventListener('change', updateRuleCategoryVisual);
     $('rule-reset').addEventListener('click', () => { if (liveVault?.unlocked && !rulesBusy && !confirmationPending())
         resetRuleEditor(true); });
@@ -4849,7 +4872,7 @@ function init() {
     });
     futureUi = initFutureProjection(() => null, () => {
         const base = analysisSourceProvider?.() ?? null, vault = liveVault;
-        let result = scopedReportSource('future', base, v => homeYearSelection(v.assetSettings(), openingDay()));
+        let result = scopedReportSource('future', base, v => homeYearSelection(v.assetSettings(), openingDay(), v.merchantRules().some(rule => !!rule.fixedCost)));
         if (result.source && vault?.hasCompleteRecords === false && vault.assetSettings().birthMonth && vault.assetSettings().nisaCardRule?.enabled && suggestedNisaMonthly(vault.assetSettings(), result.source.records, openingDay()).amount === 0) {
             // Preserve the distinction between an old sample and no sample. Only the
             // missing-evidence case needs the historic fallback, never an active sample.
@@ -4869,7 +4892,7 @@ function init() {
         if (payrollOnly && !$('reports-view').classList.contains('hidden'))
             reportsUi?.refreshSource();
     }, id => { showView('subscriptions'); if (id)
-        subscriptionsUi?.openFixedCost(id); }, () => scopedReportSource('assets', analysisSourceProvider?.() ?? null, vault => accountYearSelection(vault.assetSettings(), openingDay())));
+        subscriptionsUi?.openFixedCost(id); }, () => scopedReportSource('assets', analysisSourceProvider?.() ?? null, vault => accountYearSelection(vault.assetSettings(), openingDay(), vault.merchantRules().some(rule => !!rule.fixedCost))));
     const homeSource = () => {
         if (!liveVault?.unlocked || liveVault.recoveryOnly)
             return null;
@@ -4882,7 +4905,7 @@ function init() {
         panel.open = true;
         panel.scrollIntoView({ block: 'start' });
     } };
-    homeUi = initHome({ source: homeSource, scopedSource: () => scopedReportSource('home', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay())), openCardSettings,
+    homeUi = initHome({ source: homeSource, scopedSource: () => scopedReportSource('home', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay(), vault.merchantRules().some(rule => !!rule.fixedCost))), openCardSettings,
         openPayrollSettings: () => { homeNavigationPending = true; showView('settings'); const panel = document.getElementById('settings-payroll-disclosure'); if (panel) {
             panel.open = true;
             panel.scrollIntoView({ block: 'start' });
@@ -4896,25 +4919,19 @@ function init() {
                 analysisDrilldownSeed = null;
                 drilldownRows.clear();
                 if (destination === 'manage' && recordId) {
-                    const record = scopedReportSource('home', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay())).source?.records.find(item => item.id === recordId);
+                    const record = scopedReportSource('home', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay(), vault.merchantRules().some(rule => !!rule.fixedCost))).source?.records.find(item => item.id === recordId);
                     if (!record) {
                         toast('明細が見つかりません。OneDriveを更新してください。');
                         return;
                     }
                     targetManagedRecord(recordId, record.statement.billingMonth);
                 }
-                if (destination === 'subscription-candidates') {
-                    subscriptionsUi?.selectCandidates();
-                    homeNavigationPending = true;
-                    showView('subscriptions');
-                    return;
-                }
                 if (destination === 'summary' && period)
                     summaryUi?.setPeriod(period);
                 homeNavigationPending = true;
                 showView(destination);
             };
-            if (destination === 'subscription-candidates' || scopedPage(destination))
+            if (scopedPage(destination))
                 navigate();
             else
                 afterCompleteOpening(navigate);
@@ -4941,7 +4958,7 @@ function init() {
             activeIndex = -1;
             showView('manage');
         }, openSettings: () => showView('settings') });
-    subscriptionsUi = initSubscriptions({ source: homeSource, scopedSource: () => scopedReportSource('subscriptions', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay())), vault: () => liveVault,
+    subscriptionsUi = initSubscriptions({ source: homeSource, scopedSource: () => scopedReportSource('subscriptions', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay(), true)), vault: () => liveVault,
         onSaved: () => {
             if (!$('home-view').classList.contains('hidden'))
                 homeUi?.render();
@@ -4952,7 +4969,7 @@ function init() {
             if (!$('assets-page').classList.contains('hidden'))
                 assetsUi?.render();
         }, openAccountSettings: () => showView('assets'), openCardRule: target => { void openCardFixedRule(target); } });
-    reportsUi = initMonthlyReports({ source: homeSource, vault: () => liveVault });
+    reportsUi = initMonthlyReports({ source: period => scopedReportSource('reports', homeSource(), () => archivedReportYearSelection(period)), vault: () => liveVault });
     summaryUi = initMonthlySummary({
         source: homeSource, scopedSource: period => scopedReportSource('summary', homeSource(), vault => monthlyYearSelection(period, openingDay(), vault.assetSettings(), vault.merchantRules().some(rule => !!rule.fixedCost))),
         openCardSettings,
@@ -4960,7 +4977,7 @@ function init() {
         saveCardNoUseMonth: async (period, confirmed) => { const vault = liveVault; if (!vault?.unlocked)
             throw new Error('保管庫を解除してください。'); const epoch = lockSequence; await vault.setCardNoUseMonth(period, confirmed); if (vault !== liveVault || epoch !== lockSequence || !vault.unlocked)
             throw new Error('保管庫が変更されました。'); homeUi?.render(); },
-        openReport: (period) => afterCompleteOpening(() => { reportsUi?.openPeriod(period); showView('reports'); }),
+        openReport: (period) => { reportsUi?.openPeriod(period); showView('reports'); },
         openRecurring: id => openRecurringForReview(id),
         openFixedCost: id => { showView('subscriptions'); subscriptionsUi?.openFixedCost(id); },
         openDrilldown: (request) => {

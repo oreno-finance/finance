@@ -1,3 +1,4 @@
+import { categoryChart, showCategoryDetails } from './category-chart.js';
 import { statementPeriod } from '../models/types.js';
 import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatSignedYen, formatMonth } from './formatters.js';
 /** Finance P1-A: in-browser multi-month / annual analysis, no additional persistence. */
@@ -82,7 +83,16 @@ export function initAnalysis(deps) {
     let dimension = 'category';
     const go = (period) => deps.openMonth(period);
     let reportContext = null;
-    const drill = (dimension, id, label, periods) => deps.openDrilldown({ dimension, value: id, label, periods }, reportContext);
+    let categoryDetails = null;
+    const drill = (dimension, id, label, periods) => {
+        const request = { dimension, value: id, label, periods };
+        const context = reportContext;
+        const open = () => deps.openDrilldown(request, context);
+        if (dimension === 'category' && context && categoryDetails)
+            showCategoryDetails(categoryDetails, request, context, open);
+        else
+            open();
+    };
     function controls(today, source, available = []) {
         const area = el('div', 'analysis-controls');
         const modes = el('div', 'analysis-switch');
@@ -299,7 +309,7 @@ export function initAnalysis(deps) {
         }
         return block.root;
     }
-    function ranking(data) {
+    function ranking(data, source) {
         const block = panel('カード・カテゴリー・利用先');
         const switcher = el('div', 'analysis-switch analysis-group-switch');
         for (const [value, label] of [['card', 'カード'], ['category', 'カテゴリー'], ['merchant', '利用先']]) {
@@ -308,6 +318,12 @@ export function initAnalysis(deps) {
             switcher.append(button);
         }
         block.body.append(switcher);
+        categoryDetails = el('div', 'category-details');
+        if (dimension === 'category' && data.groups.category.length) {
+            const categories = data.groups.category.map(group => ({ id: group.id, name: group.label, amount: group.total, color: source.categories.find(c => c.id === group.id)?.color ?? null }));
+            block.body.append(categoryChart(categories, item => drill('category', item.id, item.name, data.months.map(m => m.period)), data.totals.comparableExpenseMonths !== data.months.length));
+        }
+        block.body.append(categoryDetails);
         const groups = data.groups[dimension].slice(0, 12);
         if (data.groups[dimension].length > 12)
             block.body.append(note(`上位12件 / 全${data.groups[dimension].length}件`));
@@ -402,6 +418,7 @@ export function initAnalysis(deps) {
                 end = today;
             if (year > Number(today.slice(0, 4)))
                 year = Number(today.slice(0, 4));
+            categoryDetails = null;
             const scoped = deps.scopedSource?.(mode, end, count, year, today);
             const source = scoped ? scoped.source : deps.source();
             reportContext = null;
@@ -432,7 +449,7 @@ export function initAnalysis(deps) {
                 root.append(measureFinanceSync('ui.analysis.chart', () => chart(data)), cumulativeChart(data), monthTable(data));
                 if (mode === 'year')
                     root.append(annualCompare(data, priorYearAnalytics(source, year, today)));
-                root.append(ranking(data), rangeInsights(data), pointBenefitsSection('推定ポイント', measureFinanceSync('ui.analysis.points', () => periodPointBenefitsFromReports(data.months.map(m => m.report), source)), pointCoverage(data.months.map(m => m.report))));
+                root.append(ranking(data, source), rangeInsights(data), pointBenefitsSection('推定ポイント', measureFinanceSync('ui.analysis.points', () => periodPointBenefitsFromReports(data.months.map(m => m.report), source)), pointCoverage(data.months.map(m => m.report))));
             }
             catch (error) {
                 const problem = panel('収支分析を表示できません');

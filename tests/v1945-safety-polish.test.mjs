@@ -81,7 +81,7 @@ test('month switch during an in-flight report load supersedes old loading and fi
     const deferred=later();pending.set(period,deferred);return deferred.promise;
   }};
   try{
-    const ui=initMonthlyReports({source:()=>null,vault:()=>vault,openMonth:()=>{}});
+    const ui=initMonthlyReports({source:()=>({source:null}),vault:()=>vault,openMonth:()=>{}});
     ui.openPeriod('2026-11');ui.render();
     assert.equal(ui.isBusy(),true);
     assert.ok(root.querySelector('.reports-controls'));assert.ok(!walk(root).some(n=>n.textContent==='読み込み中…'),'the activity toast is the only loading message');assert.equal(root.querySelector('.reports-metrics'),null);
@@ -108,7 +108,7 @@ test('saving locks its target month and reset discards any late UI response',asy
     saveArchivedReport:(snapshot)=>{writtenPeriod=snapshot.period;return deferred.promise;}};
   const src={records:[],assets:emptyAssets(),rules:[],categories:[],currentPeriod:'2026-10',payroll:{ready:false,syncedAt:null,entries:[]}};
   try{
-    const ui=initMonthlyReports({source:()=>src,vault:()=>vault,openMonth:()=>{}});
+    const ui=initMonthlyReports({source:()=>({source:src}),vault:()=>vault,openMonth:()=>{}});
     ui.openPeriod('2026-10');ui.render();
     await Promise.resolve();await Promise.resolve();await Promise.resolve();
     const action=walk(root).find(n=>n.tag==='button'&&n.textContent==='レポートを作成');

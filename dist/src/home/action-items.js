@@ -2,6 +2,7 @@
 import { CARDS, getCard, statementPeriod } from '../models/types.js';
 import { BALANCE_WARNING_ACCOUNTS } from '../cloud/assets.js';
 import { changePeriod } from '../summary/monthly-summary.js';
+import { paymentTimingForMonth } from '../importers/payment-date.js';
 import { shiftedDay } from './account-events.js';
 const dayValid = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v;
 /** Issuer dates are approximate action thresholds, never online confirmation.
@@ -153,8 +154,7 @@ export function homeActions(source, report, forecast, today) {
         const preference = source.assets.cardPreferences?.[card.id];
         if (preference?.review === null)
             continue;
-        if (!observed.has(card.id) && !source.assets.cardDebitAccounts?.[card.id] && !preference?.review && !preference?.payment)
-            continue;
+        const usedOrMapped = observed.has(card.id) || !!source.assets.cardDebitAccounts?.[card.id] || !!preference?.review;
         for (const period of periods) {
             if (registered.has(`${card.id}|${period}`))
                 continue;
@@ -165,10 +165,18 @@ export function homeActions(source, report, forecast, today) {
             // contractual day, otherwise use the observed day, or the later standard
             // review threshold (26-day payment) when neither is available.
             const latest = observed.get(card.id);
-            const day = preference?.payment?.day ?? (latest ? Number(latest.slice(8)) : 26);
+            // History is keyed by billing month, while reminders use payment month.
+            // Test both legal offsets; a dated change must not be applied to the wrong bill.
+            const timings = [period, changePeriod(period, -1)].flatMap((billing, offset) => {
+                const timing = paymentTimingForMonth(preference, billing);
+                return timing?.monthOffset === offset ? [timing] : [];
+            });
+            if (!usedOrMapped && !timings.length)
+                continue;
+            const days = timings.length ? timings.map(timing => timing.day) : [latest ? Number(latest.slice(8)) : 26];
             const last = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)), 0)).getUTCDate();
-            const nominal = `${period}-${String(Math.min(day, last)).padStart(2, '0')}`;
-            const threshold = statementReviewDate(card.id, nominal, preference);
+            const threshold = days.map(day => statementReviewDate(card.id, `${period}-${String(Math.min(day, last)).padStart(2, '0')}`, preference))
+                .filter((date) => !!date).sort()[0];
             if (!threshold || today < threshold)
                 continue;
             add({ id: `missing-statements:${card.id}|${period}`, kind: 'missing-statements', severity: 'medium',
