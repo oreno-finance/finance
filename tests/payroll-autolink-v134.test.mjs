@@ -128,11 +128,29 @@ test('immediate Payroll sync consumes verified settings once; closing check sees
   assert.deepEqual([indexReads,assetReads],[0,0]);
   await a.setPayrollAutoPassphrase(null);
   assert.equal(await b.readPayrollCredential(),null);
-  assert.deepEqual([indexReads,assetReads],[2,1]);
+  assert.deepEqual([indexReads,assetReads],[1,1]);
   assert.equal(await b.readPayrollCredential(hint),null,'consumed hint must fall back to current verification');
+  assert.deepEqual([indexReads,assetReads],[2,2]);
   await b.refresh();const beforeLock=b.payrollCredentialHint();
   b.lock();await b.unlock(financeSecret);
   await assert.rejects(b.readPayrollCredential(beforeLock),/保管庫が変更/);
   const beforeEdit=b.payrollCredentialHint();await b.setPayrollAutoPassphrase(changedSecret);
   assert.equal(await b.readPayrollCredential(beforeEdit),changedSecret,'local settings change invalidates snapshot');
+});
+
+// A remote generation switch during settings retrieval must not release an old credential.
+test('Payroll連携設定の読み取り中の世代切替・ロックを検出する',async()=>{
+  const store=new Map(),a=new LiveVault(new FakeGraph(store)),client=new FakeGraph(store),b=new LiveVault(client);
+  await a.create(financeSecret);await a.setPayrollAutoPassphrase(payrollSecret);await b.unlock(financeSecret);
+  const assets=client.readAssetSettings.bind(client),index=client.readFinanceIndex.bind(client),order=[];
+  client.readFinanceIndex=async(...args)=>{order.push('index');return index(...args);};
+  client.readAssetSettings=async(...args)=>{order.push('assets');const result=await assets(...args);await a.changePassphrase(financeSecret,changedSecret);return result;};
+  await assert.rejects(b.readPayrollCredential(),/パスフレーズが変更/);
+  assert.deepEqual(order,['assets','index']);
+  client.readAssetSettings=assets;
+  await assert.rejects(b.readPayrollCredential(),/パスフレーズが変更/);
+  b.lock();await b.unlock(changedSecret);order.length=0;
+  client.readAssetSettings=async(...args)=>{order.push('assets');const result=await assets(...args);b.lock();return result;};
+  await assert.rejects(b.readPayrollCredential(),/保管庫が変更/);
+  assert.deepEqual(order,['assets']);
 });

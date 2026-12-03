@@ -126,8 +126,9 @@ select:not([multiple]):disabled{
   grid-template-columns:repeat(2,minmax(0,1fr));
   gap:14px;
   align-items:start;
+  margin-bottom:17px;
 }
-.monthly-insights>.monthly-panel{min-width:0}
+.monthly-insights>.monthly-panel{min-width:0;margin-bottom:0}
 
 @media(max-width:1320px){
   .assets-recurring-grid .recurring-schedule-row{grid-template-columns:repeat(2,minmax(0,1fr))}

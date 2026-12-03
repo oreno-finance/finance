@@ -40,9 +40,20 @@ export function categoryChart(items:readonly CategorySlice[],open:(item:Category
 /** Read-only non-card detail, shared by both report screens. Card-only categories
  * keep the direct link to the existing statement editor. */
 export function showCategoryDetails(host:HTMLElement,request:AnalysisDrilldown,context:AnalysisReportContext,
-  openCards:()=>void,options:{preview?:boolean;openRecurring?:(id:string)=>void;openFixedCost?:(id:string)=>void}={}):boolean{
+  openCards:()=>void,options:{preview?:boolean;showPeriod?:boolean;compareYears?:boolean;openRecurring?:(id:string)=>void;openFixedCost?:(id:string)=>void;openOneTime?:(id:string)=>void}={}):boolean{
   const data=analysisDrilldownBreakdown(context.source,request,context.reports);
   if(!data.recurring.length&&!data.oneTime.length){if(!options.preview)openCards();return false;}
+  const recurringAction=(item:typeof data.recurring[number])=>{
+    const cash=item.entryId.startsWith('cash:'),open=cash?options.openFixedCost:options.openRecurring;
+    return open?()=>open(cash?item.entryId.slice(5):item.entryId):undefined;
+  };
+  const oneTimeAction=(id:string)=>options.openOneTime?()=>options.openOneTime!(id):undefined;
+  // A sole unclassified non-card expense should lead directly to its editor,
+  // rather than redisplaying the same automatically opened monthly preview.
+  if(!options.preview&&!options.compareYears&&request.value==='__unclassified'&&!data.cardCount&&data.recurring.length+data.oneTime.length===1){
+    const action=data.recurring[0]?recurringAction(data.recurring[0]):oneTimeAction(data.oneTime[0]!.id);
+    if(action){action();return false;}
+  }
   const title=document.createElement('h3');title.className='monthly-subheading';title.textContent=`${request.label}の内訳：カード ${data.cardCount}件・カード以外 ${data.recurring.length+data.oneTime.length}件`;
   const line=(label:string,amount:number,open?:()=>void)=>{
     const row=document.createElement('div');row.className='monthly-line';
@@ -51,14 +62,16 @@ export function showCategoryDetails(host:HTMLElement,request:AnalysisDrilldown,c
     const value=document.createElement('strong');value.textContent=formatYen(amount);row.append(name,value);return row;
   };
   host.replaceChildren(title);
-  if(request.periods.length>1){const period=document.createElement('p');period.className='monthly-muted';period.textContent=drilldownPeriodLabel(request.periods);host.append(period);}
-  host.append(line('合計',data.total));
+  if(!options.compareYears&&(options.showPeriod||request.periods.length>1)){const period=document.createElement('p');period.className='monthly-muted';period.textContent=drilldownPeriodLabel(request.periods);host.append(period);}
+  if(options.compareYears){
+    for(const item of data.byYear)host.append(line(drilldownPeriodLabel(request.periods.filter(period=>period.startsWith(`${item.year}-`))),item.total));
+  }else host.append(line('合計',data.total));
   if(data.cardCount)host.append(line('カード明細を確認',data.cardAmount,openCards));
   const date=request.periods.length===1?formatShortDate:formatDate;
   const entries=[...data.recurring.map(item=>{
-    const cash=item.entryId.startsWith('cash:'),open=cash?options.openFixedCost:options.openRecurring;
-    return {date:item.date,node:line(`${date(item.date)} ${item.name}（${cash?'現金固定費':'定期支出'}）`,item.amount,open?()=>open(cash?item.entryId.slice(5):item.entryId):undefined)};
-  }),...data.oneTime.map(item=>({date:item.date,node:line(`${date(item.date)} ${item.name}（単発支出）`,item.amount)}))];
+    const cash=item.entryId.startsWith('cash:');
+    return {date:item.date,node:line(`${date(item.date)} ${item.name}（${cash?'現金固定費':'定期支出'}）`,item.amount,recurringAction(item))};
+  }),...data.oneTime.map(item=>({date:item.date,node:line(`${date(item.date)} ${item.name}（単発支出）`,item.amount,oneTimeAction(item.id))}))];
   for(const entry of entries.sort((a,b)=>a.date.localeCompare(b.date)))host.append(entry.node);
   if(!options.preview)host.scrollIntoView({block:'nearest'});
   return true;

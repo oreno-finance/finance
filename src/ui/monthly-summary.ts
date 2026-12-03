@@ -18,7 +18,7 @@ import { ASSET_ACCOUNTS, type AssetAccountId } from '../cloud/assets.js';
 import type { AnalysisDrilldown } from './analysis-drilldown.js';
 
 export interface MonthlySummaryUi {render():void;reset():void;setPeriod(period:string):void;isBusy():boolean}
-export interface MonthlySummaryDeps {source():MonthlySource|null;scopedSource?(period:string):{source:MonthlySource|null;status?:string;retry?:()=>void};openRecord(id:string,billingMonth?:string|null):void;openDrilldown(request:AnalysisDrilldown):void;openReport?(period:string):void;openCardSettings?():void;openRecurring?(entryId:string):void;openFixedCost?(id:string):void;saveCardAccounts?(accounts:Record<string,'rakuten-bank'|'cash-savings'>):Promise<void>;refreshCardData?():Promise<void>;saveCardNoUseMonth?(period:string,confirmed:boolean):Promise<void>}
+export interface MonthlySummaryDeps {source():MonthlySource|null;scopedSource?(period:string):{source:MonthlySource|null;status?:string;retry?:()=>void};openRecord(id:string,billingMonth?:string|null):void;openDrilldown(request:AnalysisDrilldown):void;openReport?(period:string):void;openCardSettings?():void;openRecurring?(entryId:string):void;openFixedCost?(id:string):void;openOneTime?(id:string):void;saveCardAccounts?(accounts:Record<string,'rakuten-bank'|'cash-savings'>):Promise<void>;refreshCardData?():Promise<void>;saveCardNoUseMonth?(period:string,confirmed:boolean):Promise<void>}
 function element(tag:string, cls='',text?:string):HTMLElement{
   const node=document.createElement(tag);
   if(cls)node.className=cls;
@@ -431,7 +431,7 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
       const context={source,reports:new Map([[period,report]])};
       const show=(item:{id:string;name:string},preview=false)=>{
         const request:AnalysisDrilldown={dimension:'category',value:item.id,label:item.name,periods:[period]};
-        showCategoryDetails(details,request,context,()=>deps.openDrilldown(request),{preview,openRecurring:deps.openRecurring,openFixedCost:deps.openFixedCost});
+        showCategoryDetails(details,request,context,()=>deps.openDrilldown(request),{preview,openRecurring:deps.openRecurring,openFixedCost:deps.openFixedCost,openOneTime:deps.openOneTime});
       };
       category.body.append(categoryChart(report.categories,item=>show(item),!expenseComparable(report),true),details);
       // Keep unclassified non-card expenses visible without another click.

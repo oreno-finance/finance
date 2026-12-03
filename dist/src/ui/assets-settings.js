@@ -1670,7 +1670,16 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     window.setInterval(refreshForNewDay, 120000);
     window.setInterval(() => { if (!document.hidden)
         void refreshPayroll(); }, 10 * 60 * 1000);
-    return { render, preserveRecoveryDrafts, openFundingMovement, openRecurring: async (id) => {
+    return { render, preserveRecoveryDrafts, openFundingMovement, openOneTime: id => {
+            const vault = getVault();
+            if (!vault?.unlocked || busy || confirming() || onceDialog.open)
+                return false;
+            const entry = vault.assetSettings().oneTime?.find(item => item.id === id);
+            if (!entry)
+                return false;
+            openOnce(entry);
+            return onceDialog.open;
+        }, openRecurring: async (id) => {
             const vault = getVault();
             if (!vault?.unlocked || busy)
                 return false;

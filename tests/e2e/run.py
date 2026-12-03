@@ -203,6 +203,8 @@ class FinanceBrowserTests(unittest.TestCase):
 window.financeImportTest={
   initReleaseHistory(){initReleaseHistoryNavigation();setMobileMenuOpen(false);},
   openReleaseMenu(){setMobileMenuOpen(true);},
+  initMobileHeader(){initMobileHeaderScroll(window.matchMedia('(max-width: 800px)'));setMobileMenuOpen(false);},
+  closeReleaseMenu(){setMobileMenuOpen(false);},
   prepare(records,allowNew=false,registered=[],assets={}){
     liveVault={unlocked:true,hasCompleteRecords:true,records:()=>structuredClone(records),readonlyRecords:()=>structuredClone(records),assetSettings:()=>structuredClone(assets),cardPreferenceName:()=>undefined,merchantRules:()=>structuredClone(registered),fixedCostMigrations:()=>[],merchantCategories:()=>[],takeMutationWarning:()=>null,
       async saveBatch(items){for(const item of items){const old=records.find(r=>r.id===item.id);if(item.source)throw Error('manual confirmation must preserve original');if(!old){if(!allowNew||item.statement.sourceKind!=='manual')throw Error('missing fixture record');records.push({id:item.id,statement:structuredClone(item.statement)});}else old.statement=structuredClone(item.statement);}return items.map(item=>item.id);}};
@@ -274,6 +276,20 @@ window.financeImportTest={
     window.managerScopes=()=>({calls,promotions,active:active()?.billingMonth??null,complete:vault.hasCompleteRecords});
     window.managerScopeTarget=(id,month)=>{targetManagedRecord(id,month);showView('manage');};
     window.managerRejectNext=()=>{rejectNext=true;};window.managerRepaint=()=>render();
+  },
+  reportScopeRecovery(records,assets){
+    this.prepare(records,false,[],assets);
+    const vault=liveVault,opening={records:[],loadedYears:[]},loaded=new Set(),calls=[];
+    let failure='fixture unavailable';
+    const snapshot=scope=>({records:records.filter(r=>scope.years.includes(r.statement.paymentDate.slice(0,4)))});
+    Object.assign(vault,{hasCompleteRecords:false,scopedOpening:opening,displayAvailableYears:()=>['2025','2026'],
+      cachedDisplayYears:scope=>scope.years.every(y=>loaded.has(y))?snapshot(scope):null,
+      async readDisplayYears(scope){calls.push([...scope.years]);if(failure){const msg=failure;failure=null;throw Error(msg);}for(const y of scope.years)loaded.add(y);return snapshot(scope);}});
+    const source=()=>({records:[],rules:[],categories:[],assets,payroll:{ready:false,syncedAt:null,entries:[]}});
+    const draw=view=>{const result=scopedReportSource(view,source(),()=>({years:['2025']}));const host=$(view==='analysis'?'analysis-content':'monthly-content');host.textContent=result.status??String(result.source?.records.length);if(result.retry){const button=document.createElement('button');button.textContent='再試行';button.onclick=result.retry;host.append(button);}};
+    analysisUi={render:()=>draw('analysis')};summaryUi={render:()=>draw('summary')};
+    window.reportScopeRecovery={view:showView,calls,fail(message){loaded.clear();pageReads.clear();failure=message;},read(view,year){return scopedReportSource(view,source(),()=>({years:[year]})).status;},error(view){return pageReads.get(view)?.error??null;}};
+    showView('analysis');
   },
   scopedImport(records){
     this.prepare(records,true);statements.splice(0);activeIndex=-1;
@@ -1109,6 +1125,46 @@ export function fixtureMicrosoft(instance, user, id){
                     for theme in ('light','dark'):
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
                         self.assertTrue(page.locator('.workspace :is(.home-metrics,.monthly-metrics,.reports-metrics,.analysis-metrics)').evaluate_all("grids=>grids.every(g=>getComputedStyle(g).gridTemplateColumns.split(' ').length===1&&[...g.querySelectorAll('strong')].every(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).whiteSpace==='nowrap'))"))
+                    self.assertFalse(errors,errors)
+                finally:context.close()
+
+    def test_mobile_header_scroll_direction(self):
+        html=self.offline_document(import_workspace=True)
+        for width,mobile in ((390,True),(1100,False)):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':650},is_mobile=mobile,has_touch=mobile,reduced_motion='reduce')
+                try:
+                    page=context.new_page();errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
+                    page.evaluate("""async()=>{
+                      await import('finance-fixture/main.js');
+                      financeImportTest.initMobileHeader();
+                      document.querySelectorAll('.workspace > .content > :is(section,div)[id]').forEach(e=>e.classList.toggle('hidden',e.id!=='home-view'));
+                      document.querySelector('#home-content').style.minHeight='2200px';
+                    }""")
+                    sidebar=page.locator('#finance-sidebar')
+                    def scroll(y):
+                        page.evaluate('(y)=>window.scrollTo(0,y)',y)
+                        page.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+                    def hidden():return sidebar.evaluate("e=>e.classList.contains('mobile-header-hidden')")
+                    self.assertFalse(hidden())
+                    if mobile:
+                        scroll(250);self.assertTrue(hidden())
+                        self.assertLessEqual(sidebar.bounding_box()['y']+sidebar.bounding_box()['height'],1)
+                        scroll(247);self.assertTrue(hidden()) # small movement should not flicker
+                        scroll(238);self.assertFalse(hidden())
+                        self.assertAlmostEqual(sidebar.bounding_box()['y'],0,delta=1)
+                        page.evaluate('financeImportTest.openReleaseMenu()');scroll(400);self.assertFalse(hidden())
+                        page.evaluate('financeImportTest.closeReleaseMenu()');scroll(500);self.assertTrue(hidden())
+                        page.locator('#mobile-nav-toggle').focus();self.assertFalse(hidden())
+                        page.evaluate('document.activeElement.blur()');scroll(600);self.assertTrue(hidden())
+                        scroll(0);self.assertFalse(hidden())
+                        scroll(250);self.assertTrue(hidden())
+                        page.set_viewport_size({'width':1100,'height':650})
+                        page.wait_for_function("!document.querySelector('#finance-sidebar').classList.contains('mobile-header-hidden')")
+                    else:
+                        scroll(250);self.assertFalse(hidden())
+                        self.assertEqual(sidebar.evaluate('e=>getComputedStyle(e).transform'),'none')
                     self.assertFalse(errors,errors)
                 finally:context.close()
 
@@ -2585,8 +2641,16 @@ export function fixtureMicrosoft(instance, user, id){
                       const periods=['2025-01','2025-02','2025-03','2026-01','2026-02','2026-03'];
                       const source={records:[...periods.slice(0,3).map(p=>bill(p,200000)),bill('2026-01',150000),bill('2026-02',180000)],rules:[],categories:[],assets:emptyAssets(),payroll:{ready:true,syncedAt:1000,entries:periods.map(p=>pay(p))},currentPeriod:'2026-03'};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='analysis-view');
-                      const opened=[],drills=[];let loading=false;const ui=initAnalysis({source:()=>source,scopedSource:()=>loading?{source:null,status:'年度明細を取得中…',years:['2018','2026']}:{source,years:['2018','2026']},openMonth(p){opened.push(p)},openDrilldown(request){drills.push(request)},openSettings(){}});ui.render();
-                      window.coverageAnalysis={opened,drills,addNonCard(){source.assets.oneTime=[{id:'synthetic-category-spend',name:'BANK DETAIL',date:'2026-02-03',amount:1000,kind:'expense',status:'done',fromAccountId:'rakuten-bank',toAccountId:null,categoryId:null},{id:'synthetic-bank-only',name:'OTHER DETAIL',date:'2026-01-04',amount:2000,kind:'expense',status:'done',fromAccountId:'rakuten-bank',toAccountId:null,categoryId:'bank'}];source.categories=[{id:'bank',name:'銀行支出',color:'orange'}];ui.render();},loading(v){loading=v;ui.render();},complete(){source.records.push(bill('2026-03',70000,'provisional'));ui.render();},missingIncome(){source.payroll.entries=source.payroll.entries.filter(p=>p.payPeriod!=='2026-01');ui.render();},empty(){source.records=[];source.payroll={ready:false,syncedAt:null,entries:[]};ui.render();}};
+                      const opened=[],drills=[],contracts=[];let loading=false;const ui=initAnalysis({source:()=>source,scopedSource:()=>loading?{source:null,status:'年度明細を取得中…',years:['2018','2026']}:{source,years:['2018','2026']},openMonth(p){opened.push(p)},openDrilldown(request){drills.push(request)},openSettings(){},openRecurring(id){contracts.push(['bank',id])},openFixedCost(id){contracts.push(['cash',id])}});ui.render();
+                      window.coverageAnalysis={opened,drills,contracts,comparison(){
+                        source.records=periods.map(p=>bill(p,p.startsWith('2025')?200000:150000));
+                        source.payroll={ready:true,syncedAt:1000,entries:periods.map(p=>pay(p))};
+                        source.assets.oneTime=[];source.categories=[];
+                        const base={frequency:'monthly',dayOfMonth:2,monthOfYear:null,weekday:null,startOn:'2025-01-01',endOn:null,categoryId:null,priceKind:'fixed',pauses:[],note:''};
+                        source.assets.recurring=[{...base,id:'bank',name:'BANK CONTRACT',kind:'expense',fromAccountId:'rakuten-bank',toAccountId:null,enabled:true,amount:1000,pricing:[{effectiveOn:'2025-01-01',amount:1000}]}];
+                        source.assets.fixedCosts=[{...base,id:'cash',name:'CASH CONTRACT',payment:'cash',cardId:null,merchantKey:null,amount:500,pricing:[{effectiveOn:'2025-01-01',amount:500}],updatedAt:'2025-01-01T00:00:00Z'}];
+                        ui.render();
+                      },addNonCard(){source.assets.oneTime=[{id:'synthetic-category-spend',name:'BANK DETAIL',date:'2026-02-03',amount:1000,kind:'expense',status:'done',fromAccountId:'rakuten-bank',toAccountId:null,categoryId:null},{id:'synthetic-bank-only',name:'OTHER DETAIL',date:'2026-01-04',amount:2000,kind:'expense',status:'done',fromAccountId:'rakuten-bank',toAccountId:null,categoryId:'bank'}];source.categories=[{id:'bank',name:'銀行支出',color:'orange'}];ui.render();},loading(v){loading=v;ui.render();},complete(){source.records.push(bill('2026-03',70000,'provisional'));ui.render();},missingIncome(){source.payroll.entries=source.payroll.entries.filter(p=>p.payPeriod!=='2026-01');ui.render();},empty(){source.records=[];source.payroll={ready:false,syncedAt:null,entries:[]};ui.render();}};
                     }''')
                     root=page.locator('#analysis-content')
                     page.evaluate('coverageAnalysis.loading(true)')
@@ -2649,6 +2713,25 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(detail).to_contain_text('71,000円')
                     detail.get_by_role('button',name='カード明細を確認').click()
                     self.assertEqual(page.evaluate('coverageAnalysis.drills.at(-1).value'),'__unclassified')
+                    page.evaluate('coverageAnalysis.comparison()')
+                    category_change=comparison.locator('section').filter(has=page.get_by_role('heading',name='カテゴリーの登録分前年比'))
+                    category_change.get_by_role('button',name='未分類',exact=True).click()
+                    expect(detail.locator('.monthly-line').filter(has_text='2025年1月〜2025年3月')).to_contain_text('604,500円')
+                    expect(detail.locator('.monthly-line').filter(has_text='2026年1月〜2026年3月')).to_contain_text('454,500円')
+                    expect(detail.locator('.monthly-line').filter(has_text='合計')).to_have_count(0)
+                    expect(detail).not_to_contain_text('2025年12月')
+                    detail.get_by_role('button',name='BANK CONTRACT',exact=False).first.click()
+                    detail.get_by_role('button',name='CASH CONTRACT',exact=False).first.click()
+                    self.assertEqual(page.evaluate('coverageAnalysis.contracts'),[['bank','bank'],['cash','cash']])
+                    row=root.locator('.analysis-detail-table tbody tr').filter(has=page.get_by_role('button',name='未分類',exact=True))
+                    row.locator('td').nth(1).get_by_role('button').click()
+                    expect(detail.locator('.monthly-muted')).to_have_text('2026年1月')
+                    expect(detail.locator('.monthly-line').filter(has_text='合計')).to_contain_text('151,500円')
+                    root.get_by_role('button',name='月次',exact=True).click()
+                    root.get_by_role('button',name='6か月',exact=True).click()
+                    root.locator('.category-chart').get_by_role('button',name='未分類の内訳').click()
+                    expect(detail.locator('.monthly-muted')).to_have_text('2025年10月〜2026年3月')
+                    expect(detail.locator('.monthly-line').filter(has_text='合計')).to_have_count(1)
                     self.assertFalse(errors,errors)
                 finally:
                     context.close()
@@ -3506,6 +3589,30 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.evaluate('managerScopes()'),{'calls':[['2020'],['2020']],'promotions':0,'active':'2020-11','complete':False})
                     self.assertEqual(errors,[])
                 finally:context.close()
+
+    def test_report_scope_error_recovers_from_other_view_cache(self):
+        from playwright.sync_api import expect
+        context=self.browser.new_context(viewport={'width':1100,'height':850})
+        try:
+            page=context.new_page();errors=[]
+            page.on('pageerror',lambda exc:errors.append(str(exc)))
+            page.route('**/*',lambda route:route.abort());page.set_content(self.offline_document(import_workspace=True))
+            page.evaluate("""async()=>{await import('finance-fixture/main.js');const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+              financeImportTest.reportScopeRecovery([{id:'fixture-2025',statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'fixture',billingMonth:'2025-01',paymentDate:'2025-01-20',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'fixture-row',merchant:'SHOP',usedOn:'2025-01-01',amount:100}]}}],emptyAssets());}""")
+            analysis=page.locator('#analysis-content');summary=page.locator('#monthly-content')
+            expect(analysis).to_contain_text('fixture unavailable');expect(analysis.get_by_role('button',name='再試行')).to_be_visible()
+            page.evaluate("reportScopeRecovery.view('summary')");expect(summary).to_have_text('1')
+            page.evaluate("reportScopeRecovery.view('analysis')");expect(analysis).to_have_text('1')
+            self.assertEqual(page.evaluate('reportScopeRecovery.calls'),[['2025'],['2025']])
+            self.assertIsNone(page.evaluate("reportScopeRecovery.error('analysis')"))
+            page.evaluate("reportScopeRecovery.fail('設定が変更されました。最新データを取得してください。');reportScopeRecovery.view('analysis')")
+            expect(analysis).to_contain_text('最新データを取得')
+            page.evaluate("reportScopeRecovery.view('summary')");expect(summary).to_have_text('1')
+            page.evaluate("reportScopeRecovery.view('analysis')");expect(analysis).to_contain_text('最新データを取得')
+            expect(analysis.get_by_role('button',name='再試行')).to_be_visible()
+            self.assertEqual(page.evaluate('reportScopeRecovery.calls'),[['2025'],['2025'],['2025'],['2025']])
+            self.assertEqual(errors,[])
+        finally:context.close()
 
     def test_recent_merchant_scoped_period_recovery(self):
         html=self.offline_document(import_workspace=True)
@@ -4601,8 +4708,18 @@ export function fixtureMicrosoft(instance, user, id){
               ],categories:[{id:'food',name:'食費',color:'orange'},{id:'digital',name:'サブスク',color:'violet'}],
               assets:{nisaCardRule:null,recurring:[],oneTime:[],snapshots:[]},payroll:{ready:false,syncedAt:null,entries:[]},currentPeriod:'2026-11'};
               window.navigationCalls=[];
+              const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+              const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
+              fixtures.assets={...emptyAssets(),...fixtures.assets};
+              const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(fixtures.assets),captureAssetEditBase:()=>({document:structuredClone(fixtures.assets),ref:null,guard:()=>{}}),merchantRules:()=>fixtures.rules,fixedCostMigrations:()=>[],readonlyRecords:()=>fixtures.records};
+              const assetsUi=initAssetsSettings(()=>vault,()=>fixtures.categories,()=>{});
+              window.showSummary=()=>{for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='summary-view');};
               const ui=await import('finance-fixture/ui/monthly-summary.js');
-              window.monthlyE2E=ui.initMonthlySummary({source:()=>window.fixtures,openRecord:(id,billingMonth)=>window.recordTarget={id,billingMonth},openDrilldown:request=>window.navigationCalls.push(request)});
+              window.monthlyE2E=ui.initMonthlySummary({source:()=>window.fixtures,openRecord:(id,billingMonth)=>window.recordTarget={id,billingMonth},openDrilldown:request=>window.navigationCalls.push(request),openOneTime:id=>{
+                for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
+                assetsUi.render();
+                if(!assetsUi.openOneTime(id))throw Error('could not open one-time expense');window.oneTimeTarget=id;
+              },openRecurring:id=>window.recurringTarget=id,openFixedCost:id=>window.fixedCostTarget=id});
               window.monthlyE2E.setPeriod('2026-11');
             }''')
             page.locator('#monthly-content button.monthly-link').filter(has_text='請求月').first.click()
@@ -4612,6 +4729,25 @@ export function fixtureMicrosoft(instance, user, id){
             expect(chart.locator('circle')).to_have_count(3)
             expect(chart.locator('.category-chart-total')).to_have_text('3,500円')
             expect(chart.locator('.category-chart-row').filter(has_text='食費')).to_contain_text('71.4%')
+            # The insights grid owns the spacing; a stacked card must not add its margin again.
+            for width in (390, 850, 900, 901, 1100):
+                with self.subTest(insights_width=width):
+                    page.set_viewport_size({'width':width,'height':850})
+                    geometry=page.locator('.monthly-insights').evaluate("""grid=>{
+                      const [first,second]=Array.from(grid.children,e=>e.getBoundingClientRect());
+                      const style=getComputedStyle(grid);
+                      return {x:second.left-first.right,y:second.top-first.bottom,
+                        top:second.top-first.top,gap:parseFloat(style.rowGap),
+                        outer:parseFloat(style.marginBottom)};
+                    }""")
+                    if width<=900:
+                        self.assertAlmostEqual(geometry['y'],14,delta=1)
+                    else:
+                        self.assertAlmostEqual(geometry['x'],14,delta=1)
+                        self.assertAlmostEqual(geometry['top'],0,delta=1)
+                    self.assertEqual(geometry['gap'],14)
+                    self.assertEqual(geometry['outer'],17)
+            page.set_viewport_size({'width':1100,'height':850})
             page.get_by_role('button',name='食費（1件）').click()
             call=page.evaluate('window.navigationCalls.at(-1)')
             self.assertEqual(call,{'dimension':'category','value':'food','label':'食費','periods':['2026-11']})
@@ -4641,7 +4777,17 @@ export function fixtureMicrosoft(instance, user, id){
             expect(page.locator('#monthly-content').get_by_text('未分類の内訳：カード 0件・カード以外 1件',exact=True)).to_be_visible()
             expect(page.locator('#monthly-content .category-chart').get_by_text('未分類（1件）',exact=True)).to_be_visible()
             expect(page.locator('#monthly-content .category-details').get_by_role('button',name='カード明細を確認')).to_have_count(0)
-            expect(page.locator('#monthly-content').get_by_text('11/3 BANK ONLY（単発支出）',exact=True)).to_be_visible()
+            expect(page.locator('#monthly-content').get_by_role('button',name='11/3 BANK ONLY（単発支出）',exact=True)).to_be_visible()
+            page.get_by_role('button',name='未分類（1件）').click()
+            self.assertEqual(page.evaluate('window.oneTimeTarget'),'synthetic-expense')
+            dialog=page.locator('#assets-once-dialog')
+            expect(dialog).to_be_visible()
+            expect(dialog.locator('#assets-once-name')).to_have_value('BANK ONLY')
+            expect(dialog.locator('#assets-once-category')).to_have_value('')
+            dialog.locator('#assets-once-cancel').click();page.evaluate('showSummary()')
+            page.locator('#monthly-content .category-details').get_by_role('button',name='11/3 BANK ONLY（単発支出）').click()
+            expect(dialog).to_be_visible()
+            dialog.locator('#assets-once-cancel').click();page.evaluate('showSummary()')
             page.evaluate("""()=>{fixtures.records[0].statement.rows.push({id:'unknown',usedOn:'2026-10-09',merchant:'OTHER',amount:100});fixtures.records[0].statement.statedTotal=3500;monthlyE2E.render();}""")
             expect(page.locator('#monthly-content').get_by_text('未分類の内訳：カード 1件・カード以外 1件',exact=True)).to_be_visible()
             page.locator('#monthly-content .category-chart').get_by_role('button',name='未分類（2件）').click()
@@ -4652,6 +4798,7 @@ export function fixtureMicrosoft(instance, user, id){
             detail=page.locator('#monthly-content .category-details')
             expect(detail).to_contain_text('BANK ONLY')
             expect(detail).to_contain_text('2,900円')
+            expect(detail.locator('.monthly-muted')).to_have_count(0)
             detail.get_by_role('button',name='カード明細を確認').click()
             self.assertEqual(page.evaluate('window.navigationCalls.at(-1).value'),'food')
             self.assertFalse(errors,errors)
@@ -5011,11 +5158,25 @@ export function fixtureMicrosoft(instance, user, id){
               const largeFirst=await session.refresh(),largeAgain=await session.refresh();
               const largeSame=JSON.stringify(largeFirst)===JSON.stringify(old)&&JSON.stringify(largeAgain)===JSON.stringify(old);
               const largeDownloads=downloads()-downloadCount;
+              // Exercise the production Finance credential reader on both sides of
+              // a warm Payroll refresh, not just the mocked settings UI.
+              const {LiveVault}=await import('finance-fixture/cloud/live-vault.js');
+              const {deriveCloudKey,freshSalt,encryptIndex,encryptAssets}=await import('finance-fixture/cloud/cloud-crypto.js');
+              const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+              const financeSalt=freshSalt(),financeKey=await deriveCloudKey('synthetic finance passphrase',financeSalt);
+              const financeIndex={id:'finance-index',etag:'1',text:await encryptIndex({format:'finance-cloud-index-v1',years:[]},financeKey,financeSalt,null,true)};
+              const financeAssets={id:'assets',etag:'1',text:await encryptAssets({...emptyAssets(),payrollAutoPassphrase:pass},financeKey,financeSalt)};
+              const financeReads=[];
+              const graph={setVaultDataSet(){},async inspectVaultMutationLock(){return {state:'absent',createdAt:null};},async readFinanceIndex(){financeReads.push('index');return financeIndex;},async listYearFiles(){return [];},async readMerchantRules(){return null;},async readAssetSettings(){financeReads.push('assets');return financeAssets;},async readFinanceMetadata(k){return k==='index'?financeIndex:k==='assets'?financeAssets:null;}};
+              const vault=new LiveVault(graph);await vault.unlockBrowserKey({key:financeKey,salt:financeSalt,dataSetId:null});financeReads.length=0;
+              const startCalls=calls.length,firstCredential=await vault.readPayrollCredential(),warm=await session.refresh(),lastCredential=await vault.readPayrollCredential();
+              const warmVerified=firstCredential===pass&&lastCredential===pass&&JSON.stringify(warm)===JSON.stringify(old);
+              const warmPayrollCalls=calls.length-startCalls;
               lock=true;let blocked=false;try{await session.refresh();}catch(e){blocked=e.message.includes('保存処理中');}
               lock=false;missing=true;let rejected=false;try{await session.refresh();}catch(e){rejected=e.message.includes('見つかりません');}
-              return {same:JSON.stringify(items)===JSON.stringify(old)&&JSON.stringify(next)===JSON.stringify(old),noDetail:!JSON.stringify(items).includes('synthetic-private')&&!JSON.stringify(items).includes('incomeTax'),downloadCount,largeSame,largeDownloads,blocked,rejected,noLegacy:!calls.some(url=>url.includes('/income/'))};
+              return {same:JSON.stringify(items)===JSON.stringify(old)&&JSON.stringify(next)===JSON.stringify(old),noDetail:!JSON.stringify(items).includes('synthetic-private')&&!JSON.stringify(items).includes('incomeTax'),downloadCount,largeSame,largeDownloads,financeReads,warmVerified,warmPayrollCalls,blocked,rejected,noLegacy:!calls.some(url=>url.includes('/income/'))};
             }''')
-            self.assertEqual(result,{'same':True,'noDetail':True,'downloadCount':1,'largeSame':True,'largeDownloads':1,'blocked':True,'rejected':True,'noLegacy':True})
+            self.assertEqual(result,{'same':True,'noDetail':True,'downloadCount':1,'largeSame':True,'largeDownloads':1,'financeReads':['assets','index','assets','index'],'warmVerified':True,'warmPayrollCalls':6,'blocked':True,'rejected':True,'noLegacy':True})
             self.assertFalse(errors,errors)
         finally:context.close()
 

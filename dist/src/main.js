@@ -145,11 +145,17 @@ function scopedReportSource(view, source, selection) {
     }
     else
         redraw(); };
-    if (matching && prior.error)
+    // A refresh-required error cannot be satisfied by a display-only read.
+    if (matching && prior.error?.includes('最新データを取得'))
         return { source: null, status: prior.error, years, retry };
     const cached = vault.cachedDisplayYears(scope);
-    if (cached)
+    if (cached) {
+        if (matching && prior.error)
+            pageReads.delete(view);
         return { source: { ...source, records: cached.records }, years };
+    }
+    if (matching && prior.error)
+        return { source: null, status: prior.error, years, retry };
     if (!visible() || cloudRefreshing || openingCompletion)
         return { source: null, status: '年度明細を取得中…', years };
     if (!matching || !prior.pending) {
@@ -1981,6 +1987,40 @@ function scheduleDesktopMenuPeek() {
         shell.classList.add('nav-peeking');
     }, 340);
 }
+/** The phone header follows document scroll, never nested lists or dialogs. */
+function initMobileHeaderScroll(breakpoint) {
+    const sidebar = document.getElementById('finance-sidebar');
+    if (!sidebar)
+        return;
+    const hiddenClass = 'mobile-header-hidden';
+    const position = () => Math.max(0, Math.min(window.scrollY, Math.max(0, document.documentElement.scrollHeight - window.innerHeight)));
+    let anchor = position();
+    const reveal = () => { sidebar.classList.remove(hiddenClass); anchor = position(); };
+    window.addEventListener('scroll', () => {
+        if (!breakpoint.matches)
+            return;
+        const y = position();
+        if (y <= sidebar.offsetHeight || sidebar.classList.contains('mobile-open') || sidebar.querySelector(':focus-visible') ||
+            document.activeElement?.matches('input,textarea,select,[contenteditable="true"]') || document.querySelector('dialog[open]')) {
+            reveal();
+            return;
+        }
+        if (sidebar.classList.contains(hiddenClass)) {
+            anchor = Math.max(anchor, y);
+            if (anchor - y >= 8)
+                reveal();
+        }
+        else {
+            anchor = Math.min(anchor, y);
+            if (y - anchor >= 16) {
+                sidebar.classList.add(hiddenClass);
+                anchor = y;
+            }
+        }
+    }, { passive: true });
+    sidebar.addEventListener('focusin', reveal);
+    breakpoint.addEventListener('change', reveal);
+}
 /** Mobile disclosure uses one state source for buttons, assistive tech and keyboard access. */
 function setMobileMenuOpen(requested) {
     const isMobile = window.matchMedia('(max-width: 800px)').matches;
@@ -1989,6 +2029,7 @@ function setMobileMenuOpen(requested) {
     const toggle = document.getElementById('mobile-nav-toggle');
     const panel = document.getElementById('mobile-nav-panel');
     if (expanded && sidebar) {
+        sidebar.classList.remove('mobile-header-hidden');
         sidebar.style.setProperty('--finance-mobile-header-height', `${Math.ceil(sidebar.getBoundingClientRect().height)}px`);
     }
     sidebar?.classList.toggle('mobile-open', expanded);
@@ -2044,6 +2085,7 @@ function showView(view) {
     homeNavigationPending = false;
     returnToHome = fromHome && (view === 'manage' || view === 'import' || view === 'assets') ? view : null;
     setMobileMenuOpen(false);
+    sidebar?.classList.remove('mobile-header-hidden');
     if (view !== 'manage')
         manageReturnToSummary = false;
     if (view !== 'manage') {
@@ -2189,6 +2231,20 @@ function manageChangePeriod(period) {
     manageMonth = period.slice(5);
     selectVisibleManagerStatement();
     renderManager();
+}
+function openOneTimeForReview(id) {
+    const vault = liveVault;
+    if (!vault?.unlocked) {
+        toast('OneDrive保管庫を解除してください。');
+        return;
+    }
+    if (!vault.assetSettings().oneTime?.some(item => item.id === id)) {
+        toast('単発支出が見つかりません。OneDriveを更新してください。');
+        return;
+    }
+    showView('assets');
+    if (!$('assets-page').classList.contains('hidden') && !assetsUi?.openOneTime(id))
+        toast('単発支出を開けません。実行中の操作が終わってから再試行してください。');
 }
 function openRecurringForReview(entryId) {
     const vault = liveVault;
@@ -4851,6 +4907,7 @@ function init() {
     });
     const mobileToggle = document.getElementById('mobile-nav-toggle');
     const mobileBreakpoint = window.matchMedia('(max-width: 800px)');
+    initMobileHeaderScroll(mobileBreakpoint);
     setMobileMenuOpen(false);
     mobileToggle?.addEventListener('click', () => {
         setMobileMenuOpen(!document.getElementById('finance-sidebar')?.classList.contains('mobile-open'));
@@ -4957,7 +5014,7 @@ function init() {
             manageReturnToSummary = false;
             activeIndex = -1;
             showView('manage');
-        }, openSettings: () => showView('settings') });
+        }, openSettings: () => showView('settings'), openRecurring: openRecurringForReview, openFixedCost: id => openRecurringForReview(`cash:${id}`), openOneTime: openOneTimeForReview });
     subscriptionsUi = initSubscriptions({ source: homeSource, scopedSource: () => scopedReportSource('subscriptions', homeSource(), vault => homeYearSelection(vault.assetSettings(), openingDay(), true)), vault: () => liveVault,
         onSaved: () => {
             if (!$('home-view').classList.contains('hidden'))
@@ -4979,7 +5036,8 @@ function init() {
             throw new Error('保管庫が変更されました。'); homeUi?.render(); },
         openReport: (period) => { reportsUi?.openPeriod(period); showView('reports'); },
         openRecurring: id => openRecurringForReview(id),
-        openFixedCost: id => { showView('subscriptions'); subscriptionsUi?.openFixedCost(id); },
+        openFixedCost: id => openRecurringForReview(`cash:${id}`),
+        openOneTime: openOneTimeForReview,
         openDrilldown: (request) => {
             if (!homeSource()) {
                 toast('先にOneDrive保管庫を解除してください。');
