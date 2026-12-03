@@ -641,7 +641,7 @@ export function initMonthlySummary(deps) {
             const context = { source, reports: new Map([[period, report]]) };
             const show = (item, preview = false) => {
                 const request = { dimension: 'category', value: item.id, label: item.name, periods: [period] };
-                showCategoryDetails(details, request, context, () => deps.openDrilldown(request), { preview, openRecurring: deps.openRecurring, openFixedCost: deps.openFixedCost });
+                showCategoryDetails(details, request, context, () => deps.openDrilldown(request), { preview, openRecurring: deps.openRecurring, openFixedCost: deps.openFixedCost, openOneTime: deps.openOneTime });
             };
             category.body.append(categoryChart(report.categories, item => show(item), !expenseComparable(report), true), details);
             // Keep unclassified non-card expenses visible without another click.

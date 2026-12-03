@@ -76,6 +76,7 @@ export function recurringSwitchNeedsConfirmation(changed:boolean,editingId:strin
 
 export interface AssetsUi {
   render():void;
+  openOneTime(id:string):boolean;
   openFundingMovement(snapshot:import('../cloud/assets.js').MizuhoBillSnapshot):void;
   /** Open a specific bank recurrence for manual review. Never mutates saved data. */
   openRecurring(id:string):Promise<boolean>;
@@ -1157,7 +1158,13 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshForNewDay();});
   window.setInterval(refreshForNewDay,120000);
   window.setInterval(()=>{if(!document.hidden)void refreshPayroll();},10*60*1000);
-  return {render,preserveRecoveryDrafts,openFundingMovement,openRecurring:async(id:string)=>{
+  return {render,preserveRecoveryDrafts,openFundingMovement,openOneTime:id=>{
+    const vault=getVault();
+    if(!vault?.unlocked||busy||confirming()||onceDialog.open)return false;
+    const entry=vault.assetSettings().oneTime?.find(item=>item.id===id);
+    if(!entry)return false;
+    openOnce(entry);return onceDialog.open;
+  },openRecurring:async(id:string)=>{
     const vault=getVault();
     if(!vault?.unlocked||busy)return false;
     const match=vault.assetSettings().recurring.find(entry=>entry.id===id);

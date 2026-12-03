@@ -12,7 +12,7 @@ import { pointBenefitsSection,pointCoverage } from './point-benefits.js';
 import { measureFinanceSync } from '../cloud/performance-diagnostics.js';
 
 export interface AnalysisUi {render():void;reset():void}
-export interface AnalysisDeps {source():MonthlySource|null;scopedSource?(mode:Mode,end:string,count:3|6|12,year:number,today:string):{source:MonthlySource|null;status?:string;years?:readonly string[];retry?:()=>void};openMonth(period:string):void;openDrilldown(request:AnalysisDrilldown,context:AnalysisReportContext|null):void;openSettings():void}
+export interface AnalysisDeps {source():MonthlySource|null;scopedSource?(mode:Mode,end:string,count:3|6|12,year:number,today:string):{source:MonthlySource|null;status?:string;years?:readonly string[];retry?:()=>void};openMonth(period:string):void;openDrilldown(request:AnalysisDrilldown,context:AnalysisReportContext|null):void;openSettings():void;openRecurring(id:string):void;openFixedCost(id:string):void;openOneTime?(id:string):void}
 type Mode='month'|'year';
 const formatYen=(amount:number|null,digits=0)=>sharedYen(amount,digits,DATA_STATUS.missing);
 const signedYen=formatSignedYen;
@@ -73,11 +73,11 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
   const go=(period:string)=>deps.openMonth(period);
   let reportContext:AnalysisReportContext|null=null;
   let categoryDetails:HTMLElement|null=null;
-  const drill=(dimension:AnalysisDimension,id:string,label:string,periods:readonly string[])=>{
+  const drill=(dimension:AnalysisDimension,id:string,label:string,periods:readonly string[],compareYears=false)=>{
     const request:AnalysisDrilldown={dimension,value:id,label,periods};
     const context=reportContext;
     const open=()=>deps.openDrilldown(request,context);
-    if(dimension==='category'&&context&&categoryDetails)showCategoryDetails(categoryDetails,request,context,open);
+    if(dimension==='category'&&context&&categoryDetails)showCategoryDetails(categoryDetails,request,context,open,{showPeriod:true,compareYears,openRecurring:deps.openRecurring,openFixedCost:deps.openFixedCost,openOneTime:deps.openOneTime});
     else open();
   };
   function controls(today:string,source:MonthlySource|null,available:readonly string[]=[]):HTMLElement{
@@ -325,7 +325,7 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
         if(!changes.length)section.append(note('大きな変化はありません。'));
         for(const change of changes){
           const line=el('div','analysis-change-item');
-          line.append(action(change.name,()=>drill(dimension,change.id,change.name,[...prior.months.map(m=>m.period),...data.months.map(m=>m.period)]),'analysis-link'),
+          line.append(action(change.name,()=>drill(dimension,change.id,change.name,[...prior.months.map(m=>m.period),...data.months.map(m=>m.period)],true),'analysis-link'),
             el('strong',change.delta>0?'analysis-increase':'',signedYen(change.delta)));section.append(line);
         }
         comparisons.append(section);

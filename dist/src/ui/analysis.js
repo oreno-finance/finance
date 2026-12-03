@@ -84,12 +84,12 @@ export function initAnalysis(deps) {
     const go = (period) => deps.openMonth(period);
     let reportContext = null;
     let categoryDetails = null;
-    const drill = (dimension, id, label, periods) => {
+    const drill = (dimension, id, label, periods, compareYears = false) => {
         const request = { dimension, value: id, label, periods };
         const context = reportContext;
         const open = () => deps.openDrilldown(request, context);
         if (dimension === 'category' && context && categoryDetails)
-            showCategoryDetails(categoryDetails, request, context, open);
+            showCategoryDetails(categoryDetails, request, context, open, { showPeriod: true, compareYears, openRecurring: deps.openRecurring, openFixedCost: deps.openFixedCost, openOneTime: deps.openOneTime });
         else
             open();
     };
@@ -401,7 +401,7 @@ export function initAnalysis(deps) {
                     section.append(note('大きな変化はありません。'));
                 for (const change of changes) {
                     const line = el('div', 'analysis-change-item');
-                    line.append(action(change.name, () => drill(dimension, change.id, change.name, [...prior.months.map(m => m.period), ...data.months.map(m => m.period)]), 'analysis-link'), el('strong', change.delta > 0 ? 'analysis-increase' : '', signedYen(change.delta)));
+                    line.append(action(change.name, () => drill(dimension, change.id, change.name, [...prior.months.map(m => m.period), ...data.months.map(m => m.period)], true), 'analysis-link'), el('strong', change.delta > 0 ? 'analysis-increase' : '', signedYen(change.delta)));
                     section.append(line);
                 }
                 comparisons.append(section);

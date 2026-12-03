@@ -78,6 +78,8 @@ test('invalid periods, dimensions and empty values are rejected',()=>{
 test('display labels distinguish a month from multi-month period',()=>{
   assert.equal(drilldownPeriodLabel(['2026-11']),'2026年11月');
   assert.equal(drilldownPeriodLabel(['2026-09','2026-10','2026-11']),'2026年9月〜2026年11月');
+  assert.equal(drilldownPeriodLabel(['2025-01','2025-02','2026-01','2026-02']),'2025年1月〜2025年2月 / 2026年1月〜2026年2月');
+  assert.equal(drilldownPeriodLabel(['2025-12','2026-01']),'2025年12月〜2026年1月');
 });
 test('UI navigation filters rows by stable original row ID, not array position',()=>{
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');

@@ -29,7 +29,12 @@
   /* Avoid overflow:hidden/auto ancestors that prevent sticky positioning. */
   html,body{overflow-x:clip!important;overflow-y:visible!important}
   #finance-sidebar.sidebar{position:sticky!important;top:0!important;z-index:80!important;
-    box-shadow:0 2px 8px rgba(10,22,40,.12)}
+    box-shadow:0 2px 8px rgba(10,22,40,.12);transition:transform .2s ease}
+  #finance-sidebar.sidebar.mobile-header-hidden:not(.mobile-open){
+    transform:translateY(-100%);box-shadow:none;pointer-events:none}
+  @media(prefers-reduced-motion:reduce){
+    #finance-sidebar.sidebar{transition:none}
+  }
   #manage-view .manage-index{min-height:0!important;align-self:stretch!important}
   #manage-view .manage-index .statement-list{height:auto!important;max-height:none!important;min-height:0!important;
     overflow:visible!important;overscroll-behavior:auto!important;padding-right:0!important}

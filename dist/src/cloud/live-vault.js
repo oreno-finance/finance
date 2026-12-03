@@ -693,7 +693,9 @@ export class LiveVault {
                 guard();
                 return verified.value;
             }
-            await this.assertActiveGeneration();
+            // This read is scoped to the unlocked generation. Release the credential
+            // only after a fresh index read confirms the generation is still active.
+            // A separate preliminary index read adds latency without improving that check.
             guard();
             const latest = await this.readAssets(key, salt, true);
             guard();

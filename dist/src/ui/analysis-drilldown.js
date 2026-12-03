@@ -52,9 +52,16 @@ export function analysisDrilldownMatches(source, request, reports) {
     return result;
 }
 export function drilldownPeriodLabel(periods) {
-    if (periods.length === 1)
-        return formatMonth(periods[0]);
-    return `${formatMonth(periods[0])}〜${formatMonth(periods[periods.length - 1])}`;
+    const ranges = [];
+    const monthIndex = (value) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5));
+    for (const period of [...periods].sort()) {
+        const tail = ranges.at(-1);
+        if (tail && monthIndex(period) === monthIndex(tail.last) + 1)
+            tail.last = period;
+        else
+            ranges.push({ first: period, last: period });
+    }
+    return ranges.map(({ first, last }) => first === last ? formatMonth(first) : `${formatMonth(first)}〜${formatMonth(last)}`).join(' / ');
 }
 /** The category aggregate includes scheduled bank recurrences; show them alongside card rows.
  * Merchant and card aggregates contain card rows only. No mutation and no heuristic matching. */

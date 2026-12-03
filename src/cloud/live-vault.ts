@@ -564,7 +564,10 @@ export class LiveVault {
     const guard=this.approvalGuard(),key=this.key!,salt=this.salt;
     const verified=hint?.vault===this?hint.consume():undefined;
     if(verified){guard();return verified.value;}
-    await this.assertActiveGeneration();guard();
+    // This read is scoped to the unlocked generation. Release the credential
+    // only after a fresh index read confirms the generation is still active.
+    // A separate preliminary index read adds latency without improving that check.
+    guard();
     const latest=await this.readAssets(key,salt,true);guard();
     await this.assertActiveGeneration();guard();
     return latest.document.payrollAutoPassphrase;
