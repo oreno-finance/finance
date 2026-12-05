@@ -52,8 +52,6 @@ python3 -m http.server 5173 --directory dist
 
 開発時の指針は [AGENTS.md](AGENTS.md) を参照してください。
 
-従来の詳細な技術仕様・開発記録は [整理前のREADME](https://github.com/oreno-finance/finance/blob/94cac3cd006a5e2e4d5af3cb9a9c4c068a4aae5a/README.md) を参照できます。
-
 ---
 
 <div align="center">
