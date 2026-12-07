@@ -10,7 +10,7 @@ function fixture(){
  let decide,prompts=0;
  const draft=[{amount:1000}],state={busy:[],unsaved:['カード明細']},input={value:'synthetic draft'};
  const env={JSON,lockSequence:0,liveVault:{unlocked:true},account:'test-account',client:'test-client',currentModal:null,
-  failedImports:[],categoryDraft:null,categoryBaseline:[],clipboardHtml:'',pending:()=>draft,ruleFormFingerprint:()=>'',
+  cachedManagerDraft:null,failedImports:[],categoryDraft:null,categoryBaseline:[],pending:()=>draft,ruleFormFingerprint:()=>'',
   $:id=>id==='paste-input'?input:{open:false},operationResult(){},interruptionState:()=>structuredClone(state),
   requestConfirmation(options){prompts++;assert.ok(options.destructive);return new Promise(resolve=>{decide=resolve;});}};
  env.activeMicrosoftAccountId=()=>env.account;env.clientIdForTab=()=>env.client;
@@ -18,7 +18,7 @@ function fixture(){
  return {env,context,draft,state,input,answer(value){decide(value);},prompts:()=>prompts};
 }
 test('認証・ロックの承認を同じアカウント・保管庫・下書きに限定する',async()=>{
- for(const scenario of ['cancel','epoch','vault','locked','account','client','draft','paste','input','busy','dialog','ok']){
+ for(const scenario of ['cancel','epoch','vault','locked','account','client','draft','cache-draft','paste','input','busy','dialog','ok']){
   const f=fixture(),pending=f.context.confirmInterruption('ロック');assert.equal(f.prompts(),1);
   if(scenario==='epoch')f.env.lockSequence++;
   if(scenario==='vault')f.env.liveVault={unlocked:true};
@@ -26,6 +26,7 @@ test('認証・ロックの承認を同じアカウント・保管庫・下書�
   if(scenario==='account')f.env.account='another';
   if(scenario==='client')f.env.client='another';
   if(scenario==='draft')f.draft[0].amount=999;
+  if(scenario==='cache-draft')f.env.cachedManagerDraft={statement:{amount:999}};
   if(scenario==='paste')f.input.value='new draft';
   if(scenario==='input')vm.runInContext('draftInputRevision++',f.context);
   if(scenario==='busy')f.state.busy.push('保存中');

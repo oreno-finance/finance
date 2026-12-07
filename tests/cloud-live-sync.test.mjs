@@ -101,6 +101,22 @@ test('deletions persist across stale clients without resurrection',async()=>{
   await a.refresh();assert.deepEqual(a.records().map(r=>r.id),['other']);
 });
 
+test('display cache mutation listener observes confirmed saves and deletions, not failed writes; refresh reuses verified shards',async()=>{
+  const [a,,mock]=drivers();await a.create(secret);
+  await a.saveBatch([{id:'historic',statement:statement('2025-10')}]);
+  await a.refresh();const old=a.displayCacheCandidate();assert.ok(old);
+  let notifications=0;
+  const observed=[];a.setDisplayMutationListener(async()=>{notifications++;observed.push(a.displayCacheCandidate()?.snapshot()??null);});
+  await a.saveBatch([{id:'current',statement:statement()}]);
+  assert.equal(notifications,1);assert.throws(old.guard);
+  assert.ok(observed[0].years.find(y=>y.year==='2026').document.records.some(r=>r.id==='current'));
+  assert.ok(observed[0].years.find(y=>y.year==='2025').document.records.some(r=>r.id==='historic'));
+  await a.delete('current');assert.equal(notifications,2);
+  assert.deepEqual(observed[1].years.find(y=>y.year==='2026').document.records,[]);
+  mock.failYear='2026';await assert.rejects(a.saveBatch([{id:'failure',statement:statement()}]));
+  assert.equal(notifications,2);
+});
+
 test('cloud upload outage does not acknowledge an uncommitted record',async()=>{
   const [a,,mock]=drivers();await a.create(secret);
   mock.failYear='2026';
@@ -1109,6 +1125,9 @@ test('Home opening: legacy index migration, cold selective unlock, parity and fu
  assert.equal(cold.cachedDisplayYears(historic),null);
  const view=await cold.readDisplayYears(historic);
  assert.deepEqual(view.loadedYears,['2020','2021']);assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2020','read:2021']);
+ const displayCandidate=cold.displayCacheCandidate();assert.ok(displayCandidate);
+ assert.deepEqual(displayCandidate.snapshot().years.map(y=>y.year).sort(),['2020','2021','2025','2026']);
+ assert.equal(cold.hasCompleteRecords,false,'persisting history must not promote the edit baseline');
  const source=(records)=>({records,rules:cold.merchantRules(),categories:cold.merchantCategories(),assets:cold.assetSettings(),payroll:{ready:false,syncedAt:null,entries:[]},currentDay:today});
  assert.deepEqual(annualAnalytics(source(view.records),2021,'2026-12'),annualAnalytics(source(first.readonlyRecords()),2021,'2026-12'));
  assert.deepEqual(priorYearAnalytics(source(view.records),2021,'2026-12'),priorYearAnalytics(source(first.readonlyRecords()),2021,'2026-12'));

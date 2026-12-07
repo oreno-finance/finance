@@ -14,7 +14,7 @@ const bill=(confirmation,cardId='rakuten-etc',amount=1000)=>({provider:'rakuten'
 function harness(old,incoming,approve=async()=>true){
  const notices=[];
  const source={bytes:new Uint8Array([1,2]),mime:'application/pdf'},storedId='stored-record';
- const ctx={statements:[incoming,old],importStaged:new WeakSet([incoming]),pendingSources:new WeakMap([[incoming,source]]),savedIds:new WeakMap([[old,storedId]]),pendingCloudIds:new WeakMap(),scopedStatementBases:new WeakMap(),managerScoped:()=>false,savedFingerprints:new WeakMap([[old,'old-fingerprint']]),originalSaved:new WeakSet([old]),importedSignatures:new WeakMap([[old,statementSignature(old)]]),dirty:new WeakSet(),activeIndex:0,batchBusy:false,filesBusy:false,revisionBusy:false,liveVault:{unlocked:true},lockSequence:0,failedImports:[],importUploadFeedback:'',planStatementImport,statementSignature,statementMonthsConflict,prepareStatementRevision,importErrors,hasUnsavedChanges:s=>s===incoming,statementWorkingFingerprint:statementSignature,confirmStatementRevision:approve,attachSource:(s,src)=>{if(src)ctx.pendingSources.set(s,src);},cardDisplayName:x=>x,providerLabel:x=>x,toast:text=>notices.push(text),showActivity:(...args)=>notices.push(args),operationResult:()=>{},render:()=>{},updateImportUploadFeedback:()=>{},confirmationPending:()=>false,confirmationContext:()=>()=>true,requestConfirmation:async()=>true,ordinaryConfirmationOwner:{},markDirty:()=>{}};
+ const ctx={statements:[incoming,old],importStaged:new WeakSet([incoming]),pendingSources:new WeakMap([[incoming,source]]),savedIds:new WeakMap([[old,storedId]]),pendingCloudIds:new WeakMap(),scopedStatementBases:new WeakMap(),managerScoped:()=>false,savedFingerprints:new WeakMap([[old,'old-fingerprint']]),originalSaved:new WeakSet([old]),importedSignatures:new WeakMap([[old,statementSignature(old)]]),dirty:new WeakSet(),activeIndex:0,batchBusy:false,filesBusy:false,revisionBusy:false,liveVault:{unlocked:true},cloudStartupRunning:false,cloudRefreshing:false,canWriteOnline:()=>!!ctx.liveVault?.unlocked&&!ctx.liveVault.recoveryOnly,lockSequence:0,failedImports:[],importUploadFeedback:'',planStatementImport,statementSignature,statementMonthsConflict,prepareStatementRevision,importErrors,hasUnsavedChanges:s=>s===incoming,statementWorkingFingerprint:statementSignature,confirmStatementRevision:approve,attachSource:(s,src)=>{if(src)ctx.pendingSources.set(s,src);},cardDisplayName:x=>x,providerLabel:x=>x,toast:text=>notices.push(text),showActivity:(...args)=>notices.push(args),operationResult:()=>{},render:()=>{},updateImportUploadFeedback:()=>{},confirmationPending:()=>false,confirmationContext:()=>()=>true,requestConfirmation:async()=>true,ordinaryConfirmationOwner:{},markDirty:()=>{}};
  vm.createContext(ctx);vm.runInContext(main.slice(main.indexOf('function importCollision('),main.indexOf('function needsReview('))+'\n'+code+'\nthis.collision=importCollision;this.resolve=resolveSelectedImport;this.accept=acceptStatement;this.confirmRakuten=confirmUnclassifiedPdfDraft;this.canConfirm=canConfirmUnclassifiedPdfDraft;',ctx);return {ctx,source,storedId,notices,run:()=>ctx.resolve(incoming)};
 }
 test('カード選択後の暫定→確定の差し替えはIDとPDFを維持し、承認前に書き込まない',async()=>{
@@ -28,6 +28,22 @@ test('新規のPDF・CSV・Web明細の解析成功はトーストを出さな�
   const h=harness(old,incoming);h.ctx.statements.shift();h.ctx.importStaged.delete(incoming);
   assert.equal(await h.ctx.accept(incoming,sourceKind==='pdf'?h.source:undefined),true);
   assert.ok(h.ctx.importStaged.has(incoming));assert.deepEqual(h.notices,[]);
+ }
+});
+test('同期中のPDF・CSVを原本付き下書きに保持し、差し替え承認は最新確認後まで行わない',async()=>{
+ for(const sourceKind of ['pdf','csv']){
+  const old=bill('provisional'),incoming={...bill('confirmed'),sourceKind};let approvals=0;
+  const h=harness(old,incoming,async()=>{approvals++;return true;});
+  h.ctx.statements.shift();h.ctx.importStaged.delete(incoming);
+  h.ctx.liveVault={unlocked:false};h.ctx.cloudStartupRunning=true;
+  h.ctx.managerScoped=()=>true;h.ctx.prepareImportEvidence=async()=>{throw Error('must not query while starting');};
+  assert.equal(await h.ctx.accept(incoming,sourceKind==='pdf'?h.source:undefined),true);
+  assert.equal(approvals,0);assert.ok(h.ctx.statements.includes(incoming));assert.ok(h.ctx.importStaged.has(incoming));assert.equal(h.ctx.savedIds.has(incoming),false);
+  if(sourceKind==='pdf')assert.equal(h.ctx.pendingSources.get(incoming),h.source);
+  h.ctx.liveVault={unlocked:true};h.ctx.cloudStartupRunning=false;h.ctx.updateBatchStatus=()=>{};
+  h.ctx.prepareImportEvidence=async()=>{throw Error('temporary');};
+  await h.run();assert.equal(approvals,0);assert.ok(h.ctx.statements.includes(incoming));
+  h.ctx.managerScoped=()=>false;await h.run();assert.equal(approvals,1);
  }
 });
 test('差し替え取消後に原本付き下書きを維持し、そのまま再承認できる',async()=>{
@@ -163,7 +179,7 @@ test('内容が同じ未確定→確定はID・重複行・表示名を維持し
 test('保存済み明細の手動確定は簡潔な確認・同一明細・未編集を要求し、金額・原本・IDを変えない',async()=>{
  const old=bill('unknown');old.rows[0].merchantOverride='表示名';const stored={id:'saved',originalId:'original',statement:structuredClone(old)};
  const saves=[];const ctx={active:()=>old,liveVault:{unlocked:true,readonlyRecords:()=>[stored]},savedIds:new WeakMap([[old,'saved']]),importStaged:new WeakSet(),dirty:new WeakSet(),
- cloudStartupRunning:false,activeAnalysisDrilldown:null,hasUnsavedChanges:()=>false,issues:()=>[],batchBusy:false,filesBusy:false,revisionBusy:false,cloudRefreshing:false,confirmationPending:()=>false,
+ cloudStartupRunning:false,cloudRefreshing:false,activeAnalysisDrilldown:null,hasUnsavedChanges:()=>false,issues:()=>[],batchBusy:false,filesBusy:false,revisionBusy:false,cloudRefreshing:false,confirmationPending:()=>false,
  confirmationContext:()=>()=>true,ordinaryConfirmationOwner:{},cardDisplayName:()=> 'カード',yen:n=>String(n),requestConfirmation:async options=>{assert.equal(options.title,'明細の確定');assert.equal(options.message,'明細を確定します。よろしいですか？');assert.equal(options.acceptLabel,'はい');assert.equal(options.cancelLabel,'キャンセル');return false},saveEditedStatement:async(s,manual)=>saves.push({s:JSON.parse(JSON.stringify(s)),manual})};
  vm.createContext(ctx);vm.runInContext(main.slice(main.indexOf('function managerScoped('),main.indexOf('function withCompleteManagedStatement('))+main.slice(main.indexOf('function canConfirmManagedStatement('),main.indexOf('async function saveEditedStatement('))+'\nthis.can=canConfirmManagedStatement;this.confirm=confirmManagedStatement;',ctx);
  assert.equal(ctx.can(old),true);await ctx.confirm();assert.equal(old.confirmation,'unknown');assert.equal(saves.length,0);

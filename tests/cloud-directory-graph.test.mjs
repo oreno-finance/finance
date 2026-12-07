@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OneDriveTestClient } from '../dist/src/cloud/onedrive-api.js';
+import {financePerformanceReport} from '../dist/src/cloud/performance-diagnostics.js';
 import { GraphError } from '../dist/src/cloud/onedrive-api.js';
 
 const root='https://graph.microsoft.com/v1.0';
@@ -464,4 +465,28 @@ test('Phase 8: annual reads and writer lock metadata are read-only and path-limi
  assert.equal((await api.readPayrollPublishedMetadata(['versions',gen,'statements'],'2026.enc')).id,'annual');
  const before=calls.length;for(const parts of [['originals'],['versions',gen,'originals'],['year-end-assist'],['statements','extra'],['income'],['versions',gen,'income']])await assert.rejects(api.readPayrollPublishedMetadata(parts,'2026.enc'),/限定/);
  assert.equal(calls.length,before);assert.ok(calls.every(([,method])=>method==='GET'));
+});
+
+test('restored encrypted year bodies require matching live ID and ETag; changes and new generations download normally',async()=>{
+  const {client,calls,http}=drive();
+  await client.writeYearVault('2026','encrypted-year-one',null);
+  const [file]=await client.listYearFiles(true);
+  const reader=new OneDriveTestClient('token',http);
+  reader.restoreVerifiedEncryptedReads(null,[{slot:'2026',id:file.id,etag:file.etag,text:'encrypted-year-one'}]);
+  calls.length=0;
+  const before=financePerformanceReport().cacheStates['raw-reuse-hit']??0;
+  assert.equal((await reader.readListedYearVault(file)).text,'encrypted-year-one');
+  assert.equal(calls.length,0);
+  assert.equal(financePerformanceReport().cacheStates['raw-reuse-hit'],before+1);
+  assert.deepEqual(reader.captureVerifiedEncryptedReads([{slot:'2026',...file}]),[{slot:'2026',id:file.id,etag:file.etag,text:'encrypted-year-one'}]);
+  assert.deepEqual(reader.captureVerifiedEncryptedReads([{slot:'assets',...file}]),[]);
+  await client.writeYearVault('2026','encrypted-year-two',{id:file.id,etag:file.etag});
+  const [changed]=await client.listYearFiles(true);calls.length=0;
+  assert.notEqual(changed.etag,file.etag);
+  assert.equal((await reader.readListedYearVault(changed)).text,'encrypted-year-two');
+  assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,1);
+  assert.equal(financePerformanceReport().cacheStates['raw-reuse-hit'],before+1);
+  reader.clearVerifiedEncryptedReads();calls.length=0;
+  assert.equal((await reader.readListedYearVault(changed)).text,'encrypted-year-two');
+  assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,1);
 });

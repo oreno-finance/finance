@@ -61,7 +61,7 @@ test('the import batch defers full DOM renders but keeps feedback and final rend
   assert.ok(begin>=0&&end>begin);
   const events={feedback:0,rows:0,list:0,summary:0,sort:0};
   const node={classList:{contains:key=>key!=='hidden'}};
-  const ctx=vm.createContext({initialPayrollVault:null,liveVault:null,filesBusy:true,revisionBusy:false,$:()=>node,events,
+  const ctx=vm.createContext({initialPayrollVault:null,cacheOnly:()=>false,liveVault:null,cloudRefreshing:false,filesBusy:true,revisionBusy:false,$:()=>node,events,
     updateImportUploadFeedback:()=>events.feedback++,applyCsvPaymentSettings:()=>{},
     refreshCardOptionLabels:()=>{},buildStatementList:()=>events.list++,renderSummary:()=>events.summary++,
     renderRows:()=>events.rows++,updateBatchStatus:()=>{},
@@ -91,13 +91,14 @@ test('Phase 4B: 同期後は表示中の画面だけ一度描画し、給与同�
   const code=readFileSync(new URL('../dist/src/main.js',import.meta.url),'utf8');
   const render=code.slice(code.indexOf('function render() {'),code.indexOf('function attachSource('));
   const refresh=code.slice(code.indexOf('async function refreshCloud('),code.indexOf('/** Temporary hover expansion'));
-  const counts={rules:0,assets:0,future:0,home:0,fundingHistory:0,payroll:0,cards:0};let visible='home-view';
-  const vault={unlocked:true,exists:true,hasCompleteRecords:true,refresh:async()=>[],payrollCredentialHint:()=>undefined};
-  const ctx=vm.createContext({initialPayrollVault:null,traceFinanceOperation,filesBusy:false,revisionBusy:false,$:id=>({classList:{contains:()=>id!==visible}}),
-    liveVault:vault,vaultDiscoveryCompleted:true,cloudStartupRunning:false,currentModal:null,cloudRefreshing:false,lastCloudCheckAt:0,assertRefreshSafe(){},refreshInterruptionState:()=>({busy:[],unsaved:[]}),
+  const counts={rules:0,assets:0,future:0,home:0,fundingHistory:0,payroll:0,cards:0,cache:0};let visible='home-view';
+  let revision=0,change=true;
+  const vault={unlocked:true,exists:true,hasCompleteRecords:true,displayRevision:()=>String(revision),refresh:async()=>{if(change)revision++;return [];},payrollCredentialHint:()=>undefined};
+  const ctx=vm.createContext({initialPayrollVault:null,cacheOnly:()=>false,traceFinanceOperation,filesBusy:false,revisionBusy:false,$:id=>({classList:{contains:()=>id!==visible}}),
+    liveVault:vault,vaultDiscoveryCompleted:true,cloudStartupRunning:false,currentModal:null,cloudRefreshing:false,lastCloudCheckAt:Date.now(),lockSequence:0,browserKeyContext:()=>null,liveVaultRememberContext:null,scopeReadGuard:()=>()=>{},openingDay:()=>new Date().toLocaleDateString('sv-SE'),pageReads:new Map(),renderDuringCloudRefresh:false,startupDisplay:null,confirmedScopeLoss:()=>false,assertRefreshSafe(){},refreshInterruptionState:()=>({busy:[],unsaved:[]}),pending:()=>[],
     renderRules:()=>counts.rules++,assetsUi:{render:()=>counts.assets++,refreshPayroll:async()=>{counts.payroll++;}},
     cardSettingsUi:{render:()=>counts.cards++},futureUi:{render:()=>counts.future++},homeUi:{render:()=>counts.home++,renderFundingHistory:()=>counts.fundingHistory++},summaryUi:null,analysisUi:null,subscriptionsUi:null,
-    syncCloudGate(){},updateCloudStatus(){}});
+    syncCloudGate(){},updateCloudStatus(){},persistVerifiedDisplayCache:()=>counts.cache++});
   vm.runInContext(render+refresh+'\nthis.doRefresh=refreshCloud;this.replaceCloudRecords=()=>render();',ctx);
   ctx.cloudStartupRunning=true;await assert.rejects(ctx.doRefresh(),/保管庫を確認中/);ctx.cloudStartupRunning=false;
   const results=[];
@@ -105,7 +106,12 @@ test('Phase 4B: 同期後は表示中の画面だけ一度描画し、給与同�
     visible=view;for(const k of Object.keys(counts))counts[k]=0;await ctx.doRefresh();results.push({...counts});
   }
   t.diagnostic(JSON.stringify(results));
-  assert.deepEqual(results,[{rules:0,assets:0,future:0,home:1,fundingHistory:0,payroll:1,cards:0},{rules:1,assets:0,future:0,home:0,fundingHistory:0,payroll:1,cards:0},{rules:0,assets:1,future:0,home:0,fundingHistory:1,payroll:1,cards:0},{rules:0,assets:0,future:1,home:0,fundingHistory:0,payroll:1,cards:0},{rules:0,assets:1,future:0,home:0,fundingHistory:0,payroll:1,cards:1}]);
+  assert.deepEqual(results,[{rules:0,assets:0,future:0,home:1,fundingHistory:0,payroll:1,cards:0,cache:1},{rules:1,assets:0,future:0,home:0,fundingHistory:0,payroll:1,cards:0,cache:1},{rules:0,assets:1,future:0,home:0,fundingHistory:1,payroll:1,cards:0,cache:1},{rules:0,assets:0,future:1,home:0,fundingHistory:0,payroll:1,cards:0,cache:1},{rules:0,assets:1,future:0,home:0,fundingHistory:0,payroll:1,cards:1,cache:1}]);
+  change=false;
+  for(const view of ['home-view','rules-view','assets-page','future-view','settings-view']){
+    visible=view;for(const k of Object.keys(counts))counts[k]=0;await ctx.doRefresh();
+    assert.deepEqual(counts,{rules:0,assets:0,future:0,home:0,fundingHistory:0,payroll:1,cards:0,cache:1},view);
+  }
 });
 
 test('render-local merchant presentation obtains one rule/category snapshot, matches each row once, and respects manual overrides',async()=>{

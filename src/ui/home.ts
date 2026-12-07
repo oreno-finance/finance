@@ -9,13 +9,14 @@ import { pointBenefitsFromMonthlyReport } from '../summary/point-benefits.js';
 import { pointBenefitsSection,pointCoverage } from './point-benefits.js';
 import { homeOverview, type HomeOverview } from '../home/overview.js';
 import {mizuhoFundingStatus,mizuhoFundingStatusForMonth,type MizuhoFundingStatus} from '../home/mizuho-funding.js';
-import { measureFinanceSync } from '../cloud/performance-diagnostics.js';
+import { measureFinanceSync, markFinanceStartup } from '../cloud/performance-diagnostics.js';
 import type { DebitBalanceIssue } from '../home/account-events.js';
 import type { HomeDestination } from '../home/action-items.js';
 
-export interface HomeUi {render():void; renderFundingHistory():void; reset():void;isBusy():boolean}
+export interface HomeUi {render():void; syncWriteAvailability():void; renderFundingHistory():void; reset():void;isBusy():boolean}
 export interface HomeDeps {
   source():MonthlySource|null;
+  canWrite?():boolean;
   scopedSource?():{source:MonthlySource|null;status?:string;retry?:()=>void};
   navigate(destination:HomeDestination,recordId?:string,period?:string):void;
   openCardSettings?():void;
@@ -59,6 +60,9 @@ export function initHome(deps:HomeDeps):HomeUi {
   if(!root)throw new Error('ホーム画面が見つかりません。');
   let showAllActions=false,showAllMovements=false;
   let fundingBusy=false;
+  const syncWriteAvailability=()=>{
+    for(const node of document.querySelectorAll<HTMLButtonElement>('[data-home-online-action]'))node.disabled=deps.canWrite?.()===false||fundingBusy;
+  };
   const confirmationOwner={};let epoch=0;
   const currentSource=()=>deps.scopedSource?deps.scopedSource().source:deps.source();
   const go=(destination:HomeDestination,recordId?:string,period?:string)=>deps.navigate(destination,recordId,period);
@@ -88,7 +92,7 @@ export function initHome(deps:HomeDeps):HomeUi {
     const controls=element('div','home-funding-controls');
     if(status.periodOpen&&deps.saveMizuhoFunding&&(status.completed||status.billConfirmed)){
       const button=link(fundingBusy?'保存中…':status.completed?'確認を取り消す':status.changedSinceCheck?'再確認':'送金済み',async()=>{
-        if(fundingBusy||confirmationPending())return;
+        if(deps.canWrite?.()===false||fundingBusy||confirmationPending())return;
         if(!status.completed&&(!status.billConfirmed||!status.billSnapshot))return;
         const started=epoch,baseline=JSON.stringify(status);
         const current=()=>{
@@ -102,7 +106,7 @@ export function initHome(deps:HomeDeps):HomeUi {
           message:status.completed?`${formatMonth(status.month)}分の送金済み記録を取り消します。よろしいですか？`:
             `${formatMonth(status.month)}分の確定請求額：${yen(snapshot!.billAmount)}\n支払日：${formatDate(snapshot!.paymentDate)}\n送金目安：${yen(snapshot!.transferAmount)}\n\n実際の送金は行いません。送金済みとして記録します。よろしいですか？`,
           acceptLabel:status.completed?'取り消す':'はい',destructive:status.completed}))return;
-        if(started!==epoch||fundingBusy||!currentSource())return;
+        if(started!==epoch||deps.canWrite?.()===false||fundingBusy||!currentSource())return;
         if(JSON.stringify(current())!==baseline){showActivity('請求内容または送金記録が変更されました。再確認してください。','warn');render();renderFundingHistory();return;}
         const progress='みずほ送金の確認を保存中…';
         fundingBusy=true;showActivity(progress,'working');render();renderFundingHistory();
@@ -116,7 +120,7 @@ export function initHome(deps:HomeDeps):HomeUi {
         }catch(error){if(started===epoch)showActivity(error instanceof Error?error.message:'送金済み記録を保存できませんでした。','bad');}
         finally{fundingBusy=false;if(started===epoch){finishActivity(progress);render();renderFundingHistory();}}
       },status.completed?'secondary-action home-funding-revoke':'save-action home-funding-save');
-      button.disabled=fundingBusy||(!status.completed&&!status.billConfirmed);controls.append(button);
+      button.dataset.homeOnlineAction='';button.disabled=deps.canWrite?.()===false||fundingBusy||(!status.completed&&!status.billConfirmed);controls.append(button);
     }
     if(status.periodOpen&&!status.billConfirmed&&!status.completed){
       const source=currentSource();
@@ -125,8 +129,8 @@ export function initHome(deps:HomeDeps):HomeUi {
       copy.append(element('p','home-muted home-funding-facts','請求明細の確定後に送金済みを記録できます。'));
     }
     if(status.billSnapshot&&deps.openFundingMovement){
-      const movement=link('実際の送金を記録・編集',()=>{if(!fundingBusy)deps.openFundingMovement!(status.billSnapshot!);},'secondary-action home-funding-review');
-      movement.disabled=fundingBusy;controls.append(movement);
+      const movement=link('実際の送金を記録・編集',()=>{if(deps.canWrite?.()!==false&&!fundingBusy)deps.openFundingMovement!(status.billSnapshot!);},'secondary-action home-funding-review');
+      movement.dataset.homeOnlineAction='';movement.disabled=deps.canWrite?.()===false||fundingBusy;controls.append(movement);
       copy.append(element('p','home-muted home-funding-facts','予定日・金額と異なる場合は、実際の送金を記録してください。'));
     }
     if(controls.childElementCount)body.append(controls);
@@ -156,12 +160,12 @@ export function initHome(deps:HomeDeps):HomeUi {
     const metrics=element('div','home-metrics');
     const dataNotice=model.coverage==='missing'?'カード明細未取得':model.coverage==='partial'?(report.cardLines.length?'一部カードのみ確認済み':'一部未取得・銀行支出は反映'):model.coverage==='needs-review'?'明細要確認':
       model.coverage==='provisional'?'暫定明細を含む':'';
-    const incomeMetric=metric('収入',yen(report.income),[report.payrollStale?PAYROLL_STALE_NOTICE:'',source.payroll.loading?'給与を読み込み中…':[report.recurringIncome>0?'入金予定含む':'',report.incomeEstimates.length?'給与見込みを含む':''].filter(Boolean).join(' · ')].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period));
+    const incomeMetric=metric('収入',yen(report.income),[report.payrollStale?PAYROLL_STALE_NOTICE:'',source.payroll.loading&&!source.payroll.ready?'給与を読み込み中…':[report.recurringIncome>0?'入金予定含む':'',report.incomeEstimates.length?'給与見込みを含む':''].filter(Boolean).join(' · ')].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period));
     incomeMetric.append(incomeMetricBreakdown(report));
     metrics.append(
       incomeMetric,
       metric('支出',report.cardOutflow===null?DATA_STATUS.unavailable:yen(model.outflow),[dataNotice,report.cardOutflow===null&&model.outflow!==null?`判明分 ${yen(model.outflow)}`:'',report.nisaOutflow>0?`NISA積立 ${yen(report.nisaOutflow)} を含む`:''].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period)),
-      metric('収支',report.monthlyBalance===null?DATA_STATUS.unavailable:yen(report.monthlyBalance),[`前月比：${model.balanceDelta===null?'比較不可':formatSignedYen(model.balanceDelta)}`,source.payroll.loading?'給与を読み込み中…':report.cardOutflow===null?'カード明細未取得':report.income===null?'収入未取得':dataNotice].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period),
+      metric('収支',report.monthlyBalance===null?DATA_STATUS.unavailable:yen(report.monthlyBalance),[`前月比：${model.balanceDelta===null?'比較不可':formatSignedYen(model.balanceDelta)}`,source.payroll.loading&&!source.payroll.ready?'給与を読み込み中…':report.cardOutflow===null?'カード明細未取得':report.income===null?'収入未取得':dataNotice].filter(Boolean).join(' · '),()=>go('summary',undefined,report.period),
         report.monthlyBalance===null?'':report.monthlyBalance<0?'cashflow-negative':'cashflow-positive')
     );
     root!.append(metrics);
@@ -326,7 +330,9 @@ export function initHome(deps:HomeDeps):HomeUi {
         link('設定を開く',()=>go('settings'),'save-action home-primary'));
       root!.append(locked);return;
     }
-    try{renderOverview(measureFinanceSync('ui.home.overview',()=>homeOverview(source,today)),source);}
+    try{renderOverview(measureFinanceSync('ui.home.overview',()=>homeOverview(source,today)),source);
+      if(!root!.closest('.hidden'))markFinanceStartup(deps.canWrite?.()===false?'homeCache':'homeOnline');
+    }
     catch(error){
       const failed=element('section','panel home-locked');
       failed.append(element('h2','','ホームを表示できません'),element('p','home-muted',error instanceof Error?error.message:'データを確認してください。'),
@@ -335,5 +341,5 @@ export function initHome(deps:HomeDeps):HomeUi {
     }
     });
   }
-  return {render,renderFundingHistory,isBusy:()=>fundingBusy||confirmationPending(confirmationOwner),reset:()=>{epoch++;cancelConfirmation(confirmationOwner);showAllActions=false;showAllMovements=false;render();renderFundingHistory();}};
+  return {render,syncWriteAvailability,renderFundingHistory,isBusy:()=>fundingBusy||confirmationPending(confirmationOwner),reset:()=>{epoch++;cancelConfirmation(confirmationOwner);showAllActions=false;showAllMovements=false;render();renderFundingHistory();}};
 }

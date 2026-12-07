@@ -11,25 +11,28 @@ const alpha={clientId,homeAccountId:'msal.account-ALPHA'};
 const beta={clientId,homeAccountId:'msal.account-BETA'};
 const salt=btoa(String.fromCharCode(...new Uint8Array(16).fill(6)));
 const previousIndexedDb=globalThis.indexedDB;
-const database=new Map();
+const database=new Map(),displayDatabase=new Map();
 const fauxDb={
-  objectStoreNames:{contains:name=>name==='keys'},
+  objectStoreNames:{contains:name=>name==='keys'||name==='display'},
   createObjectStore:()=>{},close:()=>{},
   transaction:()=>{
-    const tx={};
+    const tx={};let pending=0,aborted=false;
+    tx.abort=()=>{aborted=true;queueMicrotask(()=>tx.onabort?.());};
     const issue=(op)=>{
-      const request={};
+      const request={};pending++;
       queueMicrotask(()=>{
-        try {request.result=op();request.onsuccess?.();queueMicrotask(()=>tx.oncomplete?.());}
-        catch(error){request.error=error;tx.onerror?.();}
+        if(aborted)return;
+        try {request.result=op();request.onsuccess?.();}
+        catch(error){aborted=true;request.error=error;tx.onerror?.();}
+        finally{if(--pending===0&&!aborted)queueMicrotask(()=>{if(!pending&&!aborted)tx.oncomplete?.();});}
       });
       return request;
     };
-    tx.objectStore=()=>({
-      get:id=>issue(()=>database.get(id)),
-      put:entry=>issue(()=>{database.set(entry.id,structuredClone(entry));return entry.id;}),
-      delete:id=>issue(()=>{database.delete(id);return undefined;}),
-    });
+    tx.objectStore=name=>{const records=name==='display'?displayDatabase:database;return {
+      get:id=>issue(()=>records.get(id)),
+      put:entry=>issue(()=>{records.set(entry.id,structuredClone(entry));return entry.id;}),
+      delete:id=>issue(()=>{records.delete(id);return undefined;}),
+    };};
     return tx;
   },
 };
@@ -219,4 +222,89 @@ test('startup reuses discovered encrypted index; closing fence rejects a changed
   await assert.rejects(stale.unlockBrowserKey(remembered,old.index),/取得中にOneDrive保管庫が更新/);
   assert.equal(stale.unlocked,false);
   assert.equal(remembered.key.extractable,false);
+});
+
+
+test('display storage remains optional, account-bound, and revoked with the key',async()=>{
+  const {writeRememberedDisplayCache,readRememberedDisplayCache,invalidateRememberedDisplayCache,forgetDisplayCache,browserLockEpoch}=await import('../dist/src/cloud/remembered-browser.js');
+  const {makeDisplayCache}=await import('../dist/src/cloud/display-cache.js');
+  const {emptyAssets}=await import('../dist/src/cloud/assets.js');
+  const {emptyRules}=await import('../dist/src/cloud/merchant-rules.js');
+  const key=await secret(),record={key,salt,dataSetId:null},shared=storage(),guard=browserLockEpoch(shared);
+  const input={confirmedAt:100,index:{format:'finance-cloud-index-v1',years:[]},indexRef:{id:'index',etag:'revision'},files:[],years:[],assets:emptyAssets(),assetsRef:null,rules:emptyRules(),rulesRef:null};
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(input),guard),false);
+  await rememberBrowserKey(alpha,record);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(input),guard),true);
+  assert.equal(displayDatabase.size,1);
+  assert.equal((await readRememberedDisplayCache(alpha,guard)).confirmedAt,100);
+  assert.equal(await readRememberedDisplayCache(beta,guard),null);
+  const newer={...input,confirmedAt:200};
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard),true);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(input),guard),true);
+  assert.equal((await readRememberedDisplayCache(alpha,guard)).confirmedAt,200);
+  // Confirmed write invalidates the previous snapshot until a newer fenced read.
+  assert.equal(await invalidateRememberedDisplayCache(alpha,record,guard),true);
+  assert.equal(await readRememberedDisplayCache(alpha,guard),null);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard),false);
+  assert.equal(await readRememberedDisplayCache(alpha,guard),null);
+  const updated={...newer,confirmedAt:Date.now()+1000};
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(updated),guard),true);
+  assert.equal((await readRememberedDisplayCache(alpha,guard)).confirmedAt,updated.confirmedAt);
+  assert.equal(await invalidateRememberedDisplayCache(beta,record,guard),false);
+  const [id,cipher]=[...displayDatabase][0];
+  new Uint8Array(cipher.data)[0]^=1;
+  assert.equal(await readRememberedDisplayCache(alpha,guard),null);
+  assert.ok(await readBrowserKey(alpha),'cache corruption must not revoke the key');
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard),true);
+  setManualLock(shared);
+  assert.equal(await readRememberedDisplayCache(alpha,guard),null);
+  await assert.rejects(writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard),/ロック/);
+  await forgetDisplayCache(alpha);assert.equal(displayDatabase.size,0);assert.ok(await readBrowserKey(alpha));
+  clearManualLock(shared);
+  const currentGuard=browserLockEpoch(shared);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(input),currentGuard),true);
+  const {writeRememberedPayrollCache,readRememberedPayrollCache,invalidateRememberedPayrollCache}=await import('../dist/src/cloud/remembered-browser.js');
+  const from={id:'synthetic-assets',etag:'original'},to={id:from.id,etag:'confirmed'};
+  const linked={...input,confirmedAt:Date.now(),assets:{...emptyAssets(),payrollAutoPassphrase:'synthetic passphrase'},assetsRef:from};
+  const income={confirmedAt:Date.now(),assetsRef:from,identity:{indexId:'synthetic-payroll-index',salt,generation:null},years:['2026'],entries:[]};
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(linked),currentGuard),true);
+  assert.equal(await writeRememberedPayrollCache(alpha,record,income,currentGuard),true);
+  const updatedLink={...linked,confirmedAt:Date.now()+1,assetsRef:to};
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(updatedLink),currentGuard,{from,to}),true);
+  assert.deepEqual(await readRememberedPayrollCache(alpha,currentGuard),{...income,assetsRef:to});
+  assert.deepEqual((await readRememberedDisplayCache(alpha,currentGuard)).assetsRef,to);
+  await invalidateRememberedPayrollCache(alpha,record,currentGuard);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache({...updatedLink,confirmedAt:Date.now()+2}),currentGuard,{from,to}),true);
+  assert.equal(await readRememberedPayrollCache(alpha,currentGuard),null,'revoked income must not return through a settings update');
+  await forgetBrowserKey(alpha);assert.equal(displayDatabase.size,0);assert.equal(await readBrowserKey(alpha),null);
+  assert.ok(!displayDatabase.has(id));
+});
+
+test('verified original cache binds file revisions, scope and generation, and is erased on retention changes',async()=>{
+  const {writeRememberedEncryptedFiles,readRememberedEncryptedFiles,forgetDisplayCache}=await import('../dist/src/cloud/remembered-browser.js');
+  const {encryptDocument}=await import('../dist/src/cloud/cloud-crypto.js');
+  const {emptyDocument}=await import('../dist/src/cloud/merge.js');
+  const c={...alpha,homeAccountId:'synthetic-original-cache'},record={key:await secret(),salt,dataSetId:null},guard=()=>{};
+  const file={slot:'2026',id:'synthetic-file',etag:'synthetic-revision',text:await encryptDocument(emptyDocument(),record.key,salt)};
+  assert.equal(await writeRememberedEncryptedFiles(c,record,[file],guard),false);
+  await rememberBrowserKey(c,record);
+  assert.equal(await writeRememberedEncryptedFiles(c,record,[file],guard),true);
+  assert.deepEqual(await readRememberedEncryptedFiles(c,record,guard),[file]);
+  assert.deepEqual(await readRememberedEncryptedFiles(beta,record,guard),[]);
+  assert.deepEqual(await readRememberedEncryptedFiles(c,{...record,dataSetId:crypto.randomUUID()},guard),[]);
+  assert.deepEqual(await readRememberedEncryptedFiles(c,record,()=>{throw Error('locked');}),[]);
+  await assert.rejects(writeRememberedEncryptedFiles(c,record,[{...file,slot:'assets'}],guard));
+  const stored=[...displayDatabase.values()].find(v=>v.id.startsWith('raw:'));
+  assert.ok(stored);assert.doesNotMatch(JSON.stringify(stored),/synthetic-file|synthetic-revision/);
+  new Uint8Array(stored.data)[0]^=1;
+  assert.deepEqual(await readRememberedEncryptedFiles(c,record,guard),[]);
+  await writeRememberedEncryptedFiles(c,record,[file],guard);
+  await forgetDisplayCache(c);
+  assert.deepEqual(await readRememberedEncryptedFiles(c,record,guard),[]);
+  await writeRememberedEncryptedFiles(c,record,[file],guard);
+  await rememberBrowserKey(c,record);
+  assert.deepEqual(await readRememberedEncryptedFiles(c,record,guard),[]);
+  await writeRememberedEncryptedFiles(c,record,[file],guard);
+  await forgetBrowserKey(c);
+  assert.equal([...displayDatabase.keys()].some(k=>k.startsWith('raw:')),false);
 });

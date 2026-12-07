@@ -148,6 +148,18 @@ test('検出候補のカード変更は不一致や別端末の登録済み候�
  await assert.rejects(a.upsertFixedCost(changed,{...decision,state:'registered'}),/対応関係/);assert.equal(graph.writes,before);
  const b=new LiveVault(graph);await b.unlock(secret);await b.upsertFixedCost(card,{...decision,state:'registered'});
  const writes=graph.writes;await assert.rejects(a.upsertFixedCost(changed,decision),/登録・確認/);assert.equal(graph.writes,writes);await a.refresh();assert.equal(a.assetSettings().fixedCosts[0].cardId,'smbc-nl');
+ // A legacy decision may be edited locally, but a later change to that
+ // decision must prevent the new contract from being written under the lease.
+ const legacyKey=cardRecurringKey('amazon','legacy service');
+ const legacy={...decision,cardId:'amazon',merchant:'legacy service',label:'旧登録',state:'registered'};
+ await a.setCardRecurringDecision(legacyKey,legacy);await b.refresh();
+ await b.setCardRecurringDecision(legacyKey,{...legacy,amount:1900});
+ const legacyCard={...card,id:'legacy-contract-test',cardId:'amazon',merchantKey:legacyKey};
+ const beforeLegacy=graph.writes;
+ await assert.rejects(a.upsertFixedCost(legacyCard,undefined,{key:legacyKey,decision:legacy}),/登録元が別端末で更新/);
+ assert.equal(graph.writes,beforeLegacy);await a.refresh();
+ await a.upsertFixedCost(legacyCard,undefined,{key:legacyKey,decision:a.assetSettings().cardRecurringDecisions[legacyKey]});
+ assert.equal(a.assetSettings().fixedCosts.find(x=>x.id===legacyCard.id).merchantKey,legacyKey);
 });
 
 

@@ -168,22 +168,11 @@ function splitRow(row: string): string[] {
   return [squish(row)];
 }
 
-/** Extracts table cells from pasted HTML without injecting any HTML into the page. */
-export function clipboardRowsFromHtml(html: string): string[][] {
-  if (!html || typeof DOMParser === 'undefined') return [];
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  return [...doc.querySelectorAll('table tr')].map(tr => [...tr.children]
-    .filter(cell => cell.matches('td,th'))
-    .map(cell => squish(cell.textContent ?? ''))).filter(cells => cells.length > 0);
-}
-
-export function parseStatementText(raw: string, sourceKind: SourceKind, sourceName: string, html = ''): ParsedStatement {
+/** Clipboard statements are plain text/TSV only; never parse untrusted HTML. */
+export function parseStatementText(raw: string, sourceKind: SourceKind, sourceName: string): ParsedStatement {
   const normalized = normalize(raw);
-  const htmlRows = clipboardRowsFromHtml(html);
-  const rowsCandidate = htmlRows.length ? htmlRows : lineList(normalized).map(splitRow);
-  // Include HTML table text in provider / metadata detection when text/plain is minimal.
-  const detectionText = normalized + '\n' + htmlRows.map(row => row.join(' ')).join('\n');
-  const provider = detectProvider(detectionText);
+  const rowsCandidate = lineList(normalized).map(splitRow);
+  const provider = detectProvider(normalized);
   const rows: ImportRow[] = [];
   const warnings: string[] = [];
   let data: { cardId: string | null; paymentDate: string | null; statedTotal: number | null; billingMonth: string | null; zeroUsage?:true };

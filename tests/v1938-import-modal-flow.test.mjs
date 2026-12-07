@@ -19,7 +19,7 @@ function createHarness({accept=()=>true,decode=()=>'',parse=()=>({}),pdf=()=>({}
     closeImportAddDialog:()=>events.closed++,
     toast:text=>events.notices.push(text),
     decodeCardCsv:decode,identifyCardCsv:()=>({cardId:'smbc-nl',billingMonth:'2026-11'}),
-    managerScoped:()=>false,csvPaymentDate:()=>null,parseCardCsv:parse,parsePdfFile:pdf,assertPdfLimits:()=>{},
+    managerScoped:()=>false,canWriteOnline:()=>true,cloudStartupRunning:false,cloudRefreshing:false,csvPaymentDate:()=>null,parseCardCsv:parse,parsePdfFile:pdf,assertPdfLimits:()=>{},
     acceptStatement:async row=>{events.accepted.push(row);return accept(row);},
     Uint8Array,Error,Array,
   };

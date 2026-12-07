@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {measureFinancePhase} from '../dist/src/cloud/performance-diagnostics.js';
 import {OneDriveTestClient} from '../dist/src/cloud/onedrive-api.js';
 
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
@@ -99,7 +100,7 @@ test('recovery authentication refreshes silently first, falls back only when nec
   let popupCalls=0,silentCalls=0,pending=true,valid=true,resultAccount='account-a',failure=null,reject=false;
   const account={homeAccountId:'account-a'};
   const tokenRequests=new MicrosoftTokenRequests();
-  const ctx={Error,tokenRequests,activeId:'fixture-client',invalidateMicrosoftTokens:()=>tokenRequests.invalidate(),classifyMicrosoftAuthError,rememberFailure(){},authErrorMessage:kind=>kind,handlers:{hasUnsavedChanges:()=>false,recoveryPending:()=>pending,confirmationContext:()=>()=>valid,runRecoveryAuthentication:async fn=>fn()},authContext:()=>()=>true,SCOPES:['synthetic-scope'],reauthenticationRequired:true,lastAuthIssue:{},authState:'reauth',updateUi(){},status(){}};
+  const ctx={Error,measureFinancePhase,tokenRequests,activeId:'fixture-client',invalidateMicrosoftTokens:()=>tokenRequests.invalidate(),classifyMicrosoftAuthError,rememberFailure(){},authErrorMessage:kind=>kind,handlers:{hasUnsavedChanges:()=>false,recoveryPending:()=>pending,confirmationContext:()=>()=>valid,runRecoveryAuthentication:async fn=>fn()},authContext:()=>()=>true,SCOPES:['synthetic-scope'],reauthenticationRequired:true,lastAuthIssue:{},authState:'reauth',updateUi(){},status(){}};
   vm.createContext(ctx);const acquireStart=compiledAuth.indexOf('class MicrosoftAccountMismatchError'),acquireEnd=compiledAuth.indexOf('async function silentToken(',acquireStart);
   vm.runInContext(compiledAuth.slice(acquireStart,acquireEnd)+compiledAuth.slice(start,end)+'\nthis.recover=recoverAuthentication;',ctx);
   const response=()=>({account:{homeAccountId:resultAccount},accessToken:'synthetic'});

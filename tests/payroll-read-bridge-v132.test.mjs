@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PayrollWriteBusyError,PayrollReadSession,adaptPayrollSource,projectPayrollAnnual,combineAnnualProjections} from '../dist/src/cloud/payroll-bridge.js';
+import {validatePayrollCache} from '../dist/src/cloud/display-cache.js';
 import {forecastAssets} from '../dist/src/cloud/asset-projection.js';
 import {emptyAssets,mergeAssets,validateAssets} from '../dist/src/cloud/assets.js';
 const crypto=globalThis.crypto,enc=new TextEncoder();
@@ -24,7 +25,7 @@ const annual=(records,deleted=[])=>({format:'payroll-annual-v1',records:records.
 async function client(opts={}){
  await setup();
  const index=await encrypted('index',{format:opts.v2?'payroll-index-v2':'payroll-index-v1',years:['2026'],...(opts.v2?{}:{incomeYears:['2026']}),...(opts.generation?{generation:opts.generation}:{})});
- const income=await encrypted('year',annual(fixture().records));
+ const income=await encrypted('year',annual(opts.records??fixture().records));
  const calls=[],metadataCalls=[];let lockReads=0;
  const adapter={calls,metadataCalls,async readPayrollWriteLockMetadata(){lockReads++;return opts.lockAt===lockReads?{id:"lock",etag:"busy"}:null;},async readPayrollPublishedFile(path,name){calls.push([path,name]);if(name!=='index.enc'&&opts.missing)return null;return {text:name==='index.enc'?index:income,id:name,etag:'etag'};},
   async readPayrollPublishedMetadata(path,name){metadataCalls.push([path,name]);
@@ -43,6 +44,11 @@ test('Payroll年度正本を直接読める: 手取り・額面を維持する',
  const none=forecastAssets(assets,'2026-12-31',[],entries,null)['rakuten-bank'];
  const bank=forecastAssets(assets,'2026-12-31',[],entries,'rakuten-bank')['rakuten-bank'];
  assert.equal(none.balance,300000);assert.equal(bank.balance,620000);assert.equal(bank.payrollDelta,320000);
+ // A fiscal-year shard can contain payments in the next calendar year.
+ const rollover=await client({records:[record(103,'2027-01-25',186543,{targetMonth:'2026-12'})]});
+ const {session:next,items}=await PayrollReadSession.connectAndRefresh(rollover,passphrase,()=>{});
+ assert.deepEqual(next.verifiedIncomeYears(items),['2026','2027']);
+ assert.equal(validatePayrollCache({confirmedAt:Date.now(),assetsRef:{id:'assets',etag:'rev'},identity:next.cacheIdentity(),years:next.verifiedIncomeYears(items),entries:items}).entries[0].netPay,186543);
 });
 test('Payroll新世代のstatementsパスを使用',async()=>{
  const generation='11111111-2222-4333-8444-555555555555';const graph=await client({generation});

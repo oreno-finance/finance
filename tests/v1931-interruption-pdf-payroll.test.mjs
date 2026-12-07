@@ -19,7 +19,12 @@ test('focus auto-refresh only checks once per 3 minutes; manual refresh remains 
   assert.equal(shouldRefreshOnFocus(200_000,0,true,true,safe),false);
   assert.equal(shouldRefreshOnFocus(200_000,0,true,false,{busy:['saving'],unsaved:[]}),false);
   assert.equal(shouldRefreshOnFocus(200_000,0,true,false,{busy:[],unsaved:['draft']}),false);
-  assert.match(main,/lastCloudCheckAt=Date\.now\(\); \/\/ Throttle retries even when the network is down/);
+  assert.equal(shouldRefreshOnFocus(30_000,0,true,false,safe,true),true,'network recovery bypasses focus interval');
+  assert.equal(shouldRefreshOnFocus(30_500,30_000,true,false,safe,true),false,'repeated online events coalesce');
+  assert.equal(shouldRefreshOnFocus(30_000,0,true,true,safe,true),false);
+  assert.equal(shouldRefreshOnFocus(30_000,0,true,false,{busy:['saving'],unsaved:[]},true),false);
+  assert.equal(shouldRefreshOnFocus(30_000,0,true,false,{busy:[],unsaved:['draft']},true),false);
+  assert.match(main,/renderDuringCloudRefresh=false;cloudRefreshing=true;\s*lastCloudCheckAt=Date\.now\(\);\s*try/);
   assert.match(main,/async function refreshCloud\([^)]*\)[\s\S]*?assertRefreshSafe\(refreshInterruptionState\(interactive\)\)/);
 });
 

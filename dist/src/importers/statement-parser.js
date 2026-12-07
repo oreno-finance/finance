@@ -183,22 +183,11 @@ function splitRow(row) {
         return row.split('\t').map(x => x.trim()).filter(Boolean);
     return [squish(row)];
 }
-/** Extracts table cells from pasted HTML without injecting any HTML into the page. */
-export function clipboardRowsFromHtml(html) {
-    if (!html || typeof DOMParser === 'undefined')
-        return [];
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    return [...doc.querySelectorAll('table tr')].map(tr => [...tr.children]
-        .filter(cell => cell.matches('td,th'))
-        .map(cell => squish(cell.textContent ?? ''))).filter(cells => cells.length > 0);
-}
-export function parseStatementText(raw, sourceKind, sourceName, html = '') {
+/** Clipboard statements are plain text/TSV only; never parse untrusted HTML. */
+export function parseStatementText(raw, sourceKind, sourceName) {
     const normalized = normalize(raw);
-    const htmlRows = clipboardRowsFromHtml(html);
-    const rowsCandidate = htmlRows.length ? htmlRows : lineList(normalized).map(splitRow);
-    // Include HTML table text in provider / metadata detection when text/plain is minimal.
-    const detectionText = normalized + '\n' + htmlRows.map(row => row.join(' ')).join('\n');
-    const provider = detectProvider(detectionText);
+    const rowsCandidate = lineList(normalized).map(splitRow);
+    const provider = detectProvider(normalized);
     const rows = [];
     const warnings = [];
     let data;

@@ -68,8 +68,11 @@ export function hasScheduledSalary(report:MonthlyReport):boolean {
   return report.recurringLines.some(line=>recurringSalaryRole(line)!==null);
 }
 export const PAYROLL_STALE_NOTICE='給与：前回取得分を使用中';
-export interface PayrollSnapshot { ready: boolean; loading?:boolean; stale?:boolean; syncedAt: number | null; entries: readonly PayrollIncomeEntry[] }
+export interface PayrollSnapshot { ready: boolean; loading?:boolean; stale?:boolean; syncedAt: number | null; entries: readonly PayrollIncomeEntry[]; /** Only cached projections have an explicit last-verified year scope. */ years?:readonly string[] }
 export interface MonthlySource { settingsUnconfirmed?:boolean; fixedCostMigrations?:readonly string[]; records: readonly CloudRecord[]; rules: readonly MerchantRule[]; categories: readonly CategoryDefinition[]; assets: Pick<AssetsDocument,'nisaCardRule'|'recurring'> & Partial<Pick<AssetsDocument,'nisaCardRuleHistory'>> & Partial<Pick<AssetsDocument,'snapshots'|'payrollDepositAccount'|'payrollDepositAccountHistory'|'cardDebitAccounts'|'cardDebitAccountHistory'|'cardPreferences'|'cardRecurringDecisions'|'mizuhoTransferPlan'|'oneTime'|'fixedCosts'|'mizuhoFundingChecks'|'cardNoUseMonths'|'balanceWarningLimits'>>; payroll: PayrollSnapshot; /** Optional injected local month for deterministic tests. */ currentPeriod?:string; currentDay?:string }
+export function payrollPeriodReady(payroll:PayrollSnapshot,period:string):boolean {
+  return payroll.ready&&(!payroll.years||payroll.years.includes(period.slice(0,4)));
+}
 const validPeriod = (value: string): boolean => /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(value);
 export function isValidPeriod(value:string): boolean {return validPeriod(value);}
 function validDay(value: string | null | undefined): value is string {
@@ -126,6 +129,7 @@ export function prepareMonthlyReports(records:readonly CloudRecord[]):PreparedMo
 /** Unknown payment dates are listed globally since they cannot be attributed to a month. */
 export function monthlyReport(period: string, source: MonthlySource, prepared?:PreparedMonthlyReports):MonthlyReport {
   if(!validPeriod(period))throw new Error('集計年月が不正です。');
+  if(source.payroll.ready&&!payrollPeriodReady(source.payroll,period))source={...source,payroll:{...source.payroll,ready:false,entries:[]}};
   const issues:SummaryIssue[]=[];
   const cardLines:SummaryCard[]=[];
   const provisional:SummaryCard[]=[];

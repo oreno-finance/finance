@@ -30,7 +30,7 @@ test('the disconnected view hides original headings and gives every page full wi
   assert.match(css,/#assets-page/);
   assert.match(module,/view\.prepend\(gate\)/);
   assert.match(module,/gate\.replaceChildren\(heading,panel\)/);
-  assert.match(module,/if\(!state\.blocked\)\{gate\?\.remove\(\);continue;\}/);
+  assert.match(module,/if\(!blocked\)\{gate\?\.remove\(\);continue;\}/);
   assert.match(main,/syncFinanceCloudGates\(\{/);
   assert.doesNotMatch(main,/maxWidth\s*=\s*650/);
 });
@@ -68,6 +68,15 @@ test('checking takes precedence over locked on every page, then manual unlock re
     for(const root of roots.values()){const items=flatten(root);assert.ok(items.some(n=>n.textContent==='保管庫を復号中…'));assert.equal(items.filter(n=>n.tag==='button').length,0);}
     syncFinanceCloudGates({...base,checking:false});
     for(const root of roots.values()){const action=flatten(root).find(n=>n.textContent==='保管庫を解除');assert.ok(action);action.click();}
+    const readablePages=['home-view','summary-view','analysis-view','assets-page','future-view','subscriptions-view','manage-view','rules-view'];
+    for(const root of roots.values()){
+      root.classList.toggle=(name,value)=>{if(name==='finance-cloud-gated')root.blocked=value;};
+      const gate=root.querySelector();gate.remove=()=>{root.children=root.children.filter(n=>n!==gate);};
+    }
+    syncFinanceCloudGates({...base,checking:true,readablePages});
+    for(const [id,root] of roots){assert.equal(root.blocked,!readablePages.includes(id));assert.equal(!!root.querySelector(),!readablePages.includes(id));}
+    syncFinanceCloudGates({...base,checking:false});
+    for(const root of roots.values())assert.ok(root.querySelector());
     assert.equal(unlocks,pages.length);
     syncFinanceCloudGates({...base,checking:false,locked:false,notice:{kind:'network',message:'通信失敗'}});
     for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.className),['save-action','secondary-action','secondary-action']);buttons[0].click();buttons[2].click();}
