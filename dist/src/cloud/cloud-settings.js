@@ -1,4 +1,5 @@
-import { traceFinanceOperation } from './performance-diagnostics.js';
+import { forgetDisplayCache, notifyOtherFinanceTabs, setManualLock } from './remembered-browser.js';
+import { traceFinanceOperation, measureFinancePhase } from './performance-diagnostics.js';
 import { requestConfirmation, confirmationPending } from '../ui/modal.js';
 import { OneDriveTestClient, GraphError } from './onedrive-api.js';
 import { clearPasswordField } from '../ui/password-fields.js';
@@ -151,8 +152,9 @@ function updateUi() {
     $('cloud-reauth').classList.toggle('hidden', authState === 'connected' || authState === 'checking' || authState === 'not-connected');
     $('cloud-switch-account').toggleAttribute('disabled', busy);
     $('cloud-login').textContent = connected ? '通信再試行' : 'Microsoft接続';
-    $('cloud-logout').toggleAttribute('disabled', busy || !connected);
-    $('cloud-logout').hidden = !connected;
+    const localDisplay = !!localDisplayAccountContext();
+    $('cloud-logout').toggleAttribute('disabled', busy || (!connected && !localDisplay));
+    $('cloud-logout').hidden = !connected && !localDisplay;
     $('cloud-folder-check').toggleAttribute('disabled', busy || !connected);
     $('cloud-lock-check').toggleAttribute('disabled', busy || !connected);
     $('cloud-lock-recover').toggleAttribute('disabled', busy || !connected);
@@ -208,9 +210,9 @@ async function ensureMsal() {
         });
         let redirect;
         try {
-            await instance.initialize();
+            await measureFinancePhase('auth.initialize', () => instance.initialize());
             guard();
-            redirect = await instance.handleRedirectPromise();
+            redirect = await measureFinancePhase('auth.redirect', () => instance.handleRedirectPromise());
             guard();
         }
         catch (error) {
@@ -233,7 +235,7 @@ async function ensureMsal() {
         let failed = false;
         if (!active && previous && !rejectedRedirect) {
             try {
-                active = await restoreMicrosoftSession(previous, () => instance.ssoSilent({ scopes: SCOPES }), guard);
+                active = await restoreMicrosoftSession(previous, () => measureFinancePhase('auth.sso', () => instance.ssoSilent({ scopes: SCOPES })), guard);
             }
             catch (error) {
                 guard();
@@ -280,15 +282,15 @@ async function ensureMsal() {
 class MicrosoftAccountMismatchError extends Error {
 }
 /** Validate the returned account before the short-lived cache can retain it. */
-async function acquireAccountToken(instance, user, forceRefresh, guard) {
+async function acquireAccountToken(instance, user, forceRefresh, guard, rejectedToken) {
     return tokenRequests.acquire(`${activeId}:${user.homeAccountId}`, forceRefresh, async (refresh) => {
-        const result = await instance.acquireTokenSilent({ scopes: SCOPES, account: user, ...(refresh ? { forceRefresh: true } : {}) });
+        const result = await measureFinancePhase(refresh ? 'auth.force-token' : 'auth.silent-token', () => instance.acquireTokenSilent({ scopes: SCOPES, account: user, ...(refresh ? { forceRefresh: true } : {}) }));
         if (result.account?.homeAccountId !== user.homeAccountId || !result.accessToken)
             throw new MicrosoftAccountMismatchError('同じMicrosoftアカウントで再認証してください。編集中の内容は保持しています。');
         return result;
-    }, guard);
+    }, guard, rejectedToken);
 }
-async function silentToken(instance, user, forceRefresh = false) {
+async function silentToken(instance, user, forceRefresh = false, rejectedToken) {
     const id = activeId;
     const guard = () => {
         if (msal !== instance || activeId !== id || account()?.homeAccountId !== user.homeAccountId ||
@@ -297,7 +299,7 @@ async function silentToken(instance, user, forceRefresh = false) {
     };
     guard();
     // Capture the epoch after acquisition starts (the first context binding can increment it).
-    const pending = acquireAccountToken(instance, user, forceRefresh, guard), epoch = tokenRequests.generation();
+    const pending = acquireAccountToken(instance, user, forceRefresh, guard, rejectedToken), epoch = tokenRequests.generation();
     const check = () => { guard(); if (epoch !== tokenRequests.generation())
         throw new Error('Microsoftの認証状態が変更されました。再試行してください。'); };
     let result;
@@ -401,10 +403,10 @@ export async function graphClientWithoutRedirect() {
         throw new NoMicrosoftAccountError(cloudConnectionNotice().message);
     }
     const clientId = activeId;
-    const provider = async (forceRefresh = false) => {
+    const provider = async (forceRefresh = false, rejectedToken) => {
         if (clientId !== activeId || account()?.homeAccountId !== selected.homeAccountId)
             throw new Error('Microsoftアカウントが切り替わりました。データをロックして再接続してください。');
-        const token = await silentToken(instance, selected, forceRefresh);
+        const token = await silentToken(instance, selected, forceRefresh, rejectedToken);
         if (clientId !== activeId || account()?.homeAccountId !== selected.homeAccountId)
             throw new Error('Microsoftアカウントが切り替わりました。データをロックして再接続してください。');
         return token;
@@ -422,6 +424,32 @@ export async function graphClientWithoutRedirect() {
 /** Kept for existing callers. No unattended redirects from financial operations. */
 export async function graphClient() {
     return graphClientWithoutRedirect();
+}
+/** Local display identity only. Never grants Graph or vault write access.
+ * Normal navigation parameters do not change this identity. Only an OAuth
+ * response must wait for MSAL to resolve the account. */
+export function localDisplayAccountContext() {
+    try {
+        const id = $('cloud-client-id').value.trim();
+        if (!validId(id) || localStorage.getItem(CLIENT_KEY) !== id)
+            return null;
+        const oauthResponse = (value) => {
+            const params = new URLSearchParams(value.replace(/^[?#]+/, ''));
+            return params.has('code') || params.has('access_token') || params.has('id_token') || params.has('error_description') ||
+                params.has('state') && (params.has('error') || params.has('response'));
+        };
+        if (oauthResponse(location.search) || oauthResponse(location.hash))
+            return null;
+        const pinned = priorAccountId(id);
+        if (!pinned || pinned.length > 512)
+            return null;
+        if (msal && activeId === id && (authState === 'mismatch' || selectedAccount && selectedAccount.homeAccountId !== pinned))
+            return null;
+        return { clientId: id, homeAccountId: pinned };
+    }
+    catch {
+        return null;
+    }
 }
 /** Stable MSAL account identity for local key binding; never persist its raw value. */
 export function activeMicrosoftAccountId() {
@@ -454,8 +482,10 @@ export function initCloudSettings(handlers) {
         $('cloud-advanced').open = true;
     $('cloud-redirect-uri').value = redirectUri();
     $('cloud-client-id').addEventListener('input', () => { invalidateMicrosoftTokens(); updateUi(); });
-    window.addEventListener('storage', event => { if (event.key === null || event.key === CLIENT_KEY || event.key === ACCOUNT_KEY + activeId)
-        invalidateMicrosoftTokens(); });
+    window.addEventListener('storage', event => { if (event.key === null || event.key === CLIENT_KEY || event.key?.startsWith(ACCOUNT_KEY)) {
+        invalidateMicrosoftTokens();
+        onConnectionStateChange?.();
+    } });
     const confirmationOwner = {};
     function authContext() {
         const instance = msal, id = activeId, user = account()?.homeAccountId, pinned = priorAccountId(id), input = $('cloud-client-id').value.trim(), stored = localStorage.getItem(CLIENT_KEY);
@@ -602,8 +632,17 @@ export function initCloudSettings(handlers) {
                 throw new Error('Client IDの形式が不正です。');
             if (account() && activeId !== value)
                 throw new Error('先に現在のMicrosoftアカウントからサインアウトしてください。');
-            if (localStorage.getItem(CLIENT_KEY) !== value)
+            const previousId = localStorage.getItem(CLIENT_KEY);
+            if (previousId !== value) {
                 invalidateMicrosoftTokens();
+                if (previousId) {
+                    const previousAccount = priorAccountId(previousId);
+                    setManualLock(localStorage);
+                    notifyOtherFinanceTabs(localStorage);
+                    if (previousAccount)
+                        await forgetDisplayCache({ clientId: previousId, homeAccountId: previousAccount }).catch(() => { });
+                }
+            }
             localStorage.setItem(CLIENT_KEY, value);
             status('Client IDを保存しました。パスフレーズは保存していません。', 'ok');
         });
@@ -712,8 +751,19 @@ export function initCloudSettings(handlers) {
     $('cloud-logout').addEventListener('click', () => {
         void action(async () => {
             const user = account();
-            if (!msal || !user)
+            if (!msal || !user) {
+                const local = localDisplayAccountContext();
+                if (!local)
+                    return;
+                const auth = () => localDisplayAccountContext()?.homeAccountId === local.homeAccountId && localDisplayAccountContext()?.clientId === local.clientId;
+                if (!await handlers.onLock('サインアウト', auth) || !auth())
+                    return;
+                localStorage.setItem(ACCOUNT_KEY + local.clientId, '');
+                invalidateMicrosoftTokens();
+                authState = 'not-connected';
+                updateUi();
                 return;
+            }
             const instance = msal, auth = authContext();
             if (!await handlers.onLock('サインアウト', auth) || !auth())
                 return;

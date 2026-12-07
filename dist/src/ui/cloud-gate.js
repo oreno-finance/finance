@@ -28,8 +28,9 @@ export function syncFinanceCloudGates(state) {
         if (!view)
             throw new Error(`Finance cloud gate target is missing: ${page.id}`);
         let gate = view.querySelector(':scope > .finance-cloud-gate');
-        view.classList.toggle('finance-cloud-gated', state.blocked);
-        if (!state.blocked) {
+        const blocked = state.blocked && !state.readablePages?.includes(page.id);
+        view.classList.toggle('finance-cloud-gated', blocked);
+        if (!blocked) {
             gate?.remove();
             continue;
         }

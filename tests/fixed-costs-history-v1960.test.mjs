@@ -79,5 +79,5 @@ test('月別操作は見出しの直下、固定費UIに保存操作と履歴確
   const ui=readFileSync(new URL('../src/ui/subscriptions.ts',import.meta.url),'utf8');
   assert.match(ui,/料金変更履歴/);assert.match(ui,/候補から除外/);
   assert.match(ui,/if\(\!force&&isDirty\(\)/);
-  assert.match(ui,/await vault\.upsertFixedCost\(contract,decision\)/);
+  assert.match(ui,/await vault\.upsertFixedCost\(contract,decision,editing\?\.decision\?\{key:editing\.decisionKey!,decision:editing\.decision\}:undefined\)/);
 });

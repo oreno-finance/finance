@@ -2,6 +2,8 @@ import { prepareFixedCostCalculation } from '../fixed-costs/rule-fixed-costs.js'
 /** Home uses the unchanged monthlyReport as its only household cashflow source. */
 import { cardDebitAccountOnDay, ASSET_ACCOUNTS } from '../cloud/assets.js';
 import { changePeriod, monthlyReport, monthlyCashflow } from '../summary/monthly-summary.js';
+import { missingCachedPayrollForAccount } from '../cloud/salary-estimate.js';
+import { localDay } from '../cloud/asset-projection.js';
 import { prepareBankForecast, forecastBankBalances } from '../cloud/salary-projection.js';
 import { forecastAccounts } from './account-events.js';
 import { homeActions } from './action-items.js';
@@ -36,14 +38,15 @@ export function homeOverview(source, today) {
     const income = source.payroll.ready ? [...source.payroll.entries] : [];
     const deposit = assets.payrollDepositAccount ?? null;
     const current = forecastBankBalances(assets, today, source.records, income, deposit, today, work).accounts;
-    const accounts = ASSET_ACCOUNTS.map(({ id, name }) => ({ id, name, snapshot: current[id].baseline, current: current[id].balance,
-        warning: current[id].warning }));
+    const missingIncome = (id, baseline) => !!baseline && missingCachedPayrollForAccount(source.payroll.years, assets, localDay(new Date(baseline.observedAt)), today, id);
+    const accounts = ASSET_ACCOUNTS.map(({ id, name }) => ({ id, name, snapshot: current[id].baseline, current: missingIncome(id, current[id].baseline) ? null : current[id].balance,
+        warning: missingIncome(id, current[id].baseline) ? '給与データに未取得の年度があります。' : current[id].warning }));
     // Use the very same daily events as the Home debit warnings. Do not add the
     // monthly household balance to observed money (that would count past flows twice).
     const monthEndDate = `${currentPeriod}-${String(new Date(Date.UTC(Number(currentPeriod.slice(0, 4)), Number(currentPeriod.slice(5)), 0)).getUTCDate()).padStart(2, '0')}`;
     const bankEnd = (id) => {
         const account = forecast.accounts.find(a => a.accountId === id);
-        if (!account?.observed || account.projected === null)
+        if (!account?.observed || account.projected === null || missingIncome(id, account.observed))
             return null;
         return account.days.filter(day => day.date <= monthEndDate).at(-1)?.balance ?? account.observed.balance;
     };

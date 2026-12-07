@@ -73,6 +73,28 @@ test('long balance histories and tombstones survive encrypted sync beyond the ol
   assert.throws(()=>validateAssets({...base,snapshots:[...base.snapshots,snap('deleted-0')]}),/重複/);
 });
 
+test('confirmed independent asset and category receipts replace the old display source without a read; optional cache failure does not fail the save',async()=>{
+  const graph=new FakeGraph(new Map()),vault=new LiveVault(graph);await vault.create(secret);await vault.refresh();
+  const previous=vault.displayCacheCandidate();assert.ok(previous);
+  let notifications=0,yearLists=0;const snapshots=[];
+  const list=graph.listYearFiles.bind(graph);graph.listYearFiles=async()=>{yearLists++;return list();};
+  vault.setDisplayMutationListener(async()=>{notifications++;snapshots.push(vault.displayCacheCandidate()?.snapshot());throw Error('synthetic local storage outage');});
+  await vault.addBalanceSnapshot(snap());assert.equal(notifications,1);assert.throws(previous.guard);
+  assert.equal(snapshots[0].assets.snapshots[0].balance,125000);
+  assert.equal(vault.displayCacheCandidate().snapshot().assets.snapshots[0].balance,125000);
+  await vault.deleteBalanceSnapshot('snapshot-1');assert.equal(notifications,2);assert.deepEqual(snapshots[1].assets.snapshots,[]);
+  await vault.setCategoryColor('food','blue');assert.equal(notifications,3);
+  const latest=vault.displayCacheCandidate().snapshot();assert.equal(yearLists,0,'independent confirmed settings do not reread years');
+  assert.deepEqual(latest.assets.snapshots,[]);assert.ok(latest.rulesRef);
+  await vault.setPayrollAutoPassphrase('synthetic payroll credential');
+  const linked=vault.displayCacheCandidate();assert.ok(linked.snapshot().payrollConfigured);assert.equal(linked.payrollRebind,undefined);
+  await vault.addBalanceSnapshot(snap('linked'));const after=vault.displayCacheCandidate();
+  assert.deepEqual(after.payrollRebind,{from:snapshots[3].assetsRef,to:after.snapshot().assetsRef});
+  assert.doesNotMatch(JSON.stringify(after),/synthetic payroll credential/);
+  await vault.setPayrollAutoPassphrase('synthetic changed credential');assert.equal(vault.displayCacheCandidate().payrollRebind,undefined);
+  graph.failSave=true;await assert.rejects(vault.addBalanceSnapshot(snap('failed')));assert.equal(notifications,6);assert.equal(vault.displayCacheCandidate(),null);
+});
+
 test('assets encryption uses independent authenticated context and hides personal values',async()=>{
   const salt=freshSalt(),key=await deriveCloudKey(secret,salt);
   const doc={...emptyAssets(),snapshots:[snap()],recurring:[item()]};

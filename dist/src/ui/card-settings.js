@@ -39,7 +39,7 @@ function dayInput(value) {
     el.value = value;
     return el;
 }
-export function initCardSettings(getVault, onSaved) {
+export function initCardSettings(getVault, onSaved, getDisplayAssets = () => null) {
     const form = document.getElementById('settings-card-form');
     const list = document.getElementById('settings-card-list');
     const save = document.getElementById('settings-card-save');
@@ -48,6 +48,7 @@ export function initCardSettings(getVault, onSaved) {
         throw new Error('カード設定画面を表示できません。');
     let owner = null, busy = false, dirty = false, selectedCardId = CARDS[0].id;
     let configurationBaseline = '', draftBaseline = '', epoch = 0, recoveryBase;
+    let draftFromCache = false;
     const confirmationOwner = {};
     const discard = make('button', 'secondary-action', '編集内容を破棄');
     discard.type = 'button';
@@ -63,11 +64,11 @@ export function initCardSettings(getVault, onSaved) {
     const updateDirty = () => { dirty = draftSnapshot() !== draftBaseline; discard.hidden = !dirty; };
     discard.addEventListener('click', async () => {
         const vault = getVault(), revision = epoch, draft = fingerprint();
-        if (!vault?.unlocked || busy || !dirty || confirmationPending())
+        if ((!vault?.unlocked && !getDisplayAssets()) || busy || !dirty || confirmationPending())
             return;
         if (!await requestConfirmation({ owner: confirmationOwner, title: 'カード設定の編集を破棄しますか？', message: '未保存のカード設定を破棄し、最新の設定を表示します。', acceptLabel: '破棄する', cancelLabel: '編集を続ける', destructive: true }))
             return;
-        if (revision !== epoch || getVault() !== vault || !vault.unlocked || busy || !dirty || fingerprint() !== draft)
+        if (revision !== epoch || getVault() !== vault || (!vault?.unlocked && !getDisplayAssets()) || busy || !dirty || fingerprint() !== draft)
             return;
         dirty = false;
         status.textContent = '';
@@ -75,14 +76,19 @@ export function initCardSettings(getVault, onSaved) {
     });
     const rows = new Map();
     function render(base) {
-        const vault = getVault();
-        if (owner === vault && dirty)
+        const vault = getVault(), cached = vault?.unlocked ? null : getDisplayAssets();
+        // Retain the actual form and its original comparison baseline across startup.
+        if (dirty && (vault?.unlocked || cached) && (owner === vault || draftFromCache)) {
+            owner = vault;
+            save.disabled = !vault?.unlocked || busy;
             return;
+        }
         owner = vault;
         dirty = false;
         recoveryBase = base;
         discard.hidden = true;
-        const settings = vault?.unlocked ? (base?.document ?? vault.assetSettings()) : undefined;
+        draftFromCache = !!cached;
+        const settings = vault?.unlocked ? (base?.document ?? vault.assetSettings()) : cached ?? undefined;
         const prefs = settings?.cardPreferences ?? {}, debitAccounts = settings?.cardDebitAccounts ?? {};
         configurationBaseline = JSON.stringify([prefs, debitAccounts, settings?.cardDebitAccountHistory ?? {}]);
         list.replaceChildren();
@@ -183,7 +189,9 @@ export function initCardSettings(getVault, onSaved) {
                     const label = change.timing ? `${change.timing.monthOffset ? '請求翌月' : '請求月'} ${change.timing.day}日` : '未設定';
                     const entry = make('button', 'secondary-action', `${change.effectiveMonth}〜 ${label}`);
                     entry.type = 'button';
-                    entry.addEventListener('click', () => { if (paymentMode) {
+                    entry.disabled = !settings;
+                    entry.addEventListener('click', () => { if (!getVault()?.unlocked && !getDisplayAssets())
+                        return; if (paymentMode) {
                         paymentMode.value = change.effectiveMonth === expectedPaymentFuture ? 'replace' : 'change';
                         paymentMode.dispatchEvent(new Event('change'));
                     } paymentEffective.value = change.effectiveMonth; paymentMonth.value = String(change.timing?.monthOffset ?? 0); paymentDay.value = change.timing ? String(change.timing.day) : ''; updateDirty(); });
@@ -214,7 +222,7 @@ export function initCardSettings(getVault, onSaved) {
             effectiveOn.min = effectiveOn.value;
             rateEdit.append(field('適用日', effectiveOn));
             let rateMode, expectedFuture;
-            if (vault?.unlocked) {
+            if (settings) {
                 const day = effectiveOn.value, history = pref?.pointRateHistory ?? [];
                 const disclosure = make('details', 'card-setting-rate-history-list');
                 disclosure.append(make('summary', '', '還元率の変更履歴'));
@@ -283,13 +291,15 @@ export function initCardSettings(getVault, onSaved) {
             selectedCardId = CARDS[0].id;
         activate(selectedCardId);
         for (const control of panels.querySelectorAll('input,select')) {
-            if (!vault?.unlocked)
+            if (!settings)
                 control.disabled = true;
         }
         draftBaseline = draftSnapshot();
         save.disabled = !vault?.unlocked || busy;
     }
     const markDirty = (event) => {
+        if (!getVault()?.unlocked && !getDisplayAssets())
+            return;
         if (event.target instanceof HTMLInputElement && event.target.matches('.card-setting-choice input[type="radio"]'))
             return;
         updateDirty();
@@ -312,6 +322,10 @@ export function initCardSettings(getVault, onSaved) {
                 const settings = recoveryBase?.document ?? vault.assetSettings(), prior = settings.cardPreferences ?? {};
                 if (JSON.stringify([prior, settings.cardDebitAccounts ?? {}, settings.cardDebitAccountHistory ?? {}]) !== configurationBaseline)
                     throw new Error('カード設定が更新されました。最新情報を確認して編集し直してください。');
+                if (draftFromCache) {
+                    recoveryBase = vault.captureAssetEditBase();
+                    draftFromCache = false;
+                }
                 // An untouched local draft is not a request to confirm remote state.
                 // Recovery and explicit schedule changes must still use the save path.
                 if (draftSnapshot() === draftBaseline && !recoveryBase && !vault.hasUnconfirmedSettings) {
@@ -438,6 +452,6 @@ export function initCardSettings(getVault, onSaved) {
         })();
     });
     render();
-    return { render, preserveRecoveryDrafts: () => { const vault = getVault(); if (dirty && vault?.unlocked && !recoveryBase)
+    return { render, preserveRecoveryDrafts: () => { const vault = getVault(); if (dirty && vault?.unlocked && !recoveryBase && !draftFromCache)
             recoveryBase = vault.captureAssetEditBase(); }, reset: () => { epoch++; cancelConfirmation(confirmationOwner); dirty = false; status.textContent = ''; render(); }, isDirty: () => dirty, isBusy: () => busy || confirmationPending(confirmationOwner) };
 }

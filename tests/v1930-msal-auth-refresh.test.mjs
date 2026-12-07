@@ -211,7 +211,7 @@ test('GitHub Pages ships an isolated MSAL v5 bridge and guarded initial reconnec
   const startup=main.split('async function startCloud():Promise<void> {')[1]?.split('async function refreshCloud():Promise<void> {')[0]??'';
   assert.match(startup,/graphClientWithoutRedirect\(\)/);
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
-  assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
+  assert.match(startup,/allowStartupReconnect&&!cacheOnly\(\)&&await tryStartupMicrosoftReconnect/);
   assert.match(main,/readBrowserKey\(browserContext\)/);
 });
 
@@ -251,4 +251,46 @@ test('silent SSO verifies the pinned account, refuses missing identity and disca
   let signedOut=false;
   await assert.rejects(restoreMicrosoftSession(one.homeAccountId,async()=>{signedOut=true;return success();},()=>{if(signedOut)throw new Error('signed out');}),/signed out/);
   await assert.rejects(withinMicrosoftAuthDeadline(()=>new Promise(()=>{}),5),e=>classifyMicrosoftAuthError(e)==='timeout');
+});
+
+test('a late GET 401 for an old bearer reuses a newer valid SDK token without a second forced renewal',async()=>{
+  let acquisitions=0,forced=0;
+  const jobs=new MicrosoftTokenRequests();
+  const provider=async(force=false,rejected)=> (await jobs.acquire('synthetic scope',force,async(refresh)=>{
+    acquisitions++;if(refresh)forced++;
+    return {accessToken:refresh?'new-token':'old-token',expiresOn:new Date(Date.now()+120000)};
+  },()=>{},rejected)).accessToken;
+  let releaseLate,lateStarted;
+  const started=new Promise(resolve=>lateStarted=resolve),late=new Promise(resolve=>releaseLate=resolve);
+  const api=new OneDriveTestClient(provider,async(url,init)=>{
+    if(init.headers.Authorization==='Bearer old-token'){
+      if(url.includes('late')){lateStarted();await late;}
+      return Response.json({error:{code:'InvalidAuthenticationToken'}},{status:401});
+    }
+    assert.equal(init.headers.Authorization,'Bearer new-token');return Response.json({id:'synthetic'});
+  });
+  const slow=api.graph('/late');await started;
+  await api.graph('/first');releaseLate();await slow;
+  assert.equal(forced,1);assert.equal(acquisitions,2);
+  await provider(true);assert.equal(forced,2,'explicit forced renewal remains forced');
+});
+
+// Exercise the actual local identity gate, without starting MSAL or exporting a key.
+test('display identity accepts ordinary URL parameters but rejects OAuth responses and mismatched accounts',async()=>{
+ const vm=await import('node:vm');
+ const code=readFileSync(new URL('../dist/src/cloud/cloud-settings.js',import.meta.url),'utf8');
+ const body=code.slice(code.indexOf('export function localDisplayAccountContext()'),code.indexOf('export function activeMicrosoftAccountId()')).replace('export function','function');
+ const id='78a9834b-ab02-4123-ad31-37ad28ee2050';
+ const ctx={URLSearchParams,location:{search:'',hash:''},localStorage:{getItem:()=>id},CLIENT_KEY:'fixture',validId:v=>v===id,$:()=>({value:id}),priorAccountId:()=> 'pinned',msal:null,activeId:id,authState:'checking',selectedAccount:null};
+ vm.createContext(ctx);vm.runInContext(body+'\nthis.read=localDisplayAccountContext;',ctx);
+ for(const [search,hash] of [['',''],['?v=2.8.0',''],['?utm_source=fixture','#home'],['?view=home','#summary'],['?error=display&response=compact','#home']]){
+  ctx.location={search,hash};assert.equal(ctx.read()?.homeAccountId,'pinned');
+ }
+ for(const [search,hash] of [['?code=fixture&state=fixture',''],['','#code=fixture&state=fixture'],['?error=access_denied&state=fixture',''],['','#access_token=fixture']]){
+  ctx.location={search,hash};assert.equal(ctx.read(),null);
+ }
+ ctx.location={search:'?v=2.8.0',hash:''};ctx.msal={};ctx.selectedAccount={homeAccountId:'different'};assert.equal(ctx.read(),null);
+ ctx.selectedAccount={homeAccountId:'pinned'};assert.equal(ctx.read()?.homeAccountId,'pinned');ctx.authState='mismatch';assert.equal(ctx.read(),null);
+ ctx.authState='temporary';ctx.selectedAccount=null;assert.equal(ctx.read()?.homeAccountId,'pinned');ctx.priorAccountId=()=>'';assert.equal(ctx.read(),null);
+ ctx.priorAccountId=()=> 'pinned';ctx.localStorage.getItem=()=> 'other';assert.equal(ctx.read(),null);
 });

@@ -25,6 +25,24 @@ export function regularSalarySample(entries, period, through) {
     const latest = recent[0];
     return latest && recent.filter(e => e.paidOn.slice(0, 7) === latest.paidOn.slice(0, 7)).length === 1 && estimateRegularNet(latest) !== null ? latest : null;
 }
+/** The balance baseline is end-of-day. A cache must cover every year in
+ * the actual movement interval, not just the current month. Future estimates
+ * remain estimates and do not require a future year's actual payroll data. */
+export function missingCachedPayrollForAccount(years, assets, start, end, accountId) {
+    if (!years || end <= start || accountId === 'nisa')
+        return false;
+    const first = new Date(Date.parse(`${start}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const history = assets.payrollDepositAccountHistory;
+    for (let year = Number(first.slice(0, 4)); year <= Number(end.slice(0, 4)); year++) {
+        if (years.includes(String(year)))
+            continue;
+        const from = first > `${year}-01-01` ? first : `${year}-01-01`, to = end < `${year}-12-31` ? end : `${year}-12-31`;
+        const route = (day) => payrollDepositAccountOnDay(assets, day);
+        if (!assets.payrollDepositAccount && !history?.length || route(from) === accountId || route(to) === accountId || history?.some(h => h.effectiveOn > from && h.effectiveOn <= to && h.accountId === accountId))
+            return true;
+    }
+    return false;
+}
 /** Only actionable payroll data gaps within the account's unconfirmed interval. */
 export function preparePayrollBalanceWarnings(source, today, estimates) {
     const { assets, payroll } = source, history = assets.payrollDepositAccountHistory;
@@ -37,6 +55,8 @@ export function preparePayrollBalanceWarnings(source, today, estimates) {
             return [];
         const affects = !assets.payrollDepositAccount && !history?.length || route(start) === accountId || route(end) === accountId || !!history?.some(h => h.effectiveOn > start && h.effectiveOn <= end && h.accountId === accountId);
         const warnings = [];
+        if (missingCachedPayrollForAccount(payroll.years, assets, start, end < today ? end : today, accountId))
+            warnings.push('給与データに未取得の年度があります。');
         if (!payroll.loading && (!payroll.ready || end >= today && stale && !usable) && affects)
             warnings.push(!payroll.ready ? 'Payrollの給与データが未取得です。' : '最新の給与データを取得できず、見込み額も算出できません。');
         const unrouted = (date) => date > start && date <= end && !route(date);

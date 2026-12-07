@@ -125,7 +125,7 @@ export function initAnalysis(deps) {
         const totals = data.totals;
         const range = `${labelYearMonth(data.months[0].period)}〜${labelYearMonth(data.months.at(-1).period)}`;
         const { income, expense, balance } = periodMetrics(data);
-        const payrollStatus = [source.payroll.ready && source.payroll.stale ? PAYROLL_STALE_NOTICE : '', source.payroll.loading ? '給与を読み込み中…' : !source.payroll.ready ? 'Payroll未同期' : !data.months.some(m => m.report.incomeLines.length) ? '給与実績なし' : ''].filter(Boolean).join(' · ');
+        const payrollStatus = [source.payroll.ready && source.payroll.stale ? PAYROLL_STALE_NOTICE : '', source.payroll.loading && !source.payroll.ready ? '給与を読み込み中…' : !source.payroll.ready ? 'Payroll未同期' : data.months.some(m => !m.report.payrollReady) ? '給与未取得の期間あり' : !data.months.some(m => m.report.incomeLines.length) ? '給与実績なし' : ''].filter(Boolean).join(' · ');
         result.append(metric('収入', income.value, [payrollStatus, `${income.detail} · ${range} · 実績・見込み`].filter(Boolean).join(' · ')), metric('支出', expense.value, `${expense.detail} · NISAを含む`), metric('収支', balance.value, `${balance.detail} · NISAを除く：${sharedYen(balanceWithoutNisa(data.months), 0, DATA_STATUS.unavailable)}`, balance.tone), metric('平均支出', sharedYen(totals.avgExpense, 0, DATA_STATUS.unavailable), `${totals.comparableExpenseMonths}か月分の平均`));
         return result;
     }

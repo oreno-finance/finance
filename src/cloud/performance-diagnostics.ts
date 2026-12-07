@@ -2,7 +2,8 @@
 export type FinancePhase =
   | 'graph.request' | 'graph.encrypted-download' | 'graph.upload-chunk'
   | 'vault.lock-acquire' | 'vault.lock-release' | 'vault.lock-inspect' | 'vault.lock-revalidate'
-  | 'startup.auth' | 'startup.discover'
+  | 'startup.auth' | 'startup.discover' | 'startup.cache' | 'startup.encrypted-cache'
+  | 'auth.initialize' | 'auth.redirect' | 'auth.sso' | 'auth.silent-token' | 'auth.force-token'
   | 'vault.auto-unlock' | 'vault.manual-unlock'
   | 'vault.load-all' | 'vault.load-scoped' | 'vault.years' | 'vault.rules' | 'vault.assets'
   | 'payroll.year-decode'
@@ -15,6 +16,9 @@ export type FinancePhase =
 export type FinanceRequestKind = 'graph.get' | 'graph.write' | 'graph.download' | 'graph.upload-chunk';
 interface Samples {count:number; failures:number; totalMs:number; minMs:number; maxMs:number}
 const samples = new Map<FinancePhase,Samples>();
+type CacheState='restore-no-context'|'restore-locked'|'restore-miss'|'restore-hit'|'restore-superseded'|'restore-error'|'write-no-candidate'|'write-no-key'|'write-committed'|'write-rejected'|'write-error'|'write-fallback'|'restore-key-missing'|'restore-record-missing'|'restore-invalidated'|'restore-revision-changed'|'restore-storage-or-decrypt-error'|'raw-reuse-hit';
+const cacheStates:Partial<Record<CacheState,number>>={};
+export function countFinanceCacheState(state:CacheState):void {cacheStates[state]=(cacheStates[state]??0)+1;}
 const requests:Record<FinanceRequestKind,number> = {'graph.get':0,'graph.write':0,'graph.download':0,'graph.upload-chunk':0};
 const httpStatuses:Record<string,number> = {};
 let retries=0;
@@ -23,6 +27,13 @@ export function countFinanceStatus(status:number):void {
 }
 export function countFinanceRetry():void {retries++;}
 const origin = typeof performance==='undefined'?0:performance.now();
+// First successful milestones, relative to navigation (not to the HTML-ready flag).
+// Fixed names and numeric timings only; never persist these diagnostics.
+type StartupMilestone='homeCache'|'homeOnline'|'oneDriveVerified'|'payrollVerified';
+const startupMilestones:Record<StartupMilestone,number|null>={homeCache:null,homeOnline:null,oneDriveVerified:null,payrollVerified:null};
+export function markFinanceStartup(name:StartupMilestone):void {
+  if(startupMilestones[name]===null)startupMilestones[name]=Math.round(ms()*10)/10;
+}
 const ms = () => typeof performance==='undefined'?Date.now():performance.now();
 export async function measureFinancePhase<T>(phase:FinancePhase,run:()=>Promise<T>):Promise<T>{
   const started=ms();let ok=false;
@@ -50,15 +61,15 @@ export function measureFinanceSync<T>(phase:FinancePhase,run:()=>T):T{
 export function countFinanceRequest(kind:FinanceRequestKind):void {requests[kind]++;}
 /** Aggregated totals only, with a fixed vocabulary. Nothing is persisted or transmitted. */
 export function financePerformanceReport():{
-  elapsedMs:number; requests:Record<FinanceRequestKind,number>; httpStatuses:Record<string,number>; retries:number;
+  elapsedMs:number; cacheStates:Partial<Record<CacheState,number>>; startupMilestonesMs:Record<StartupMilestone,number|null>; requests:Record<FinanceRequestKind,number>; httpStatuses:Record<string,number>; retries:number;
   phases:Record<string,{count:number;failures:number;totalMs:number;averageMs:number;minMs:number;maxMs:number}>
 }{
   const round=(n:number)=>Math.round(n*10)/10;
   const phases:Record<string,{count:number;failures:number;totalMs:number;averageMs:number;minMs:number;maxMs:number}>={};
   for(const [name,s] of samples)phases[name]={count:s.count,failures:s.failures,totalMs:round(s.totalMs),averageMs:round(s.totalMs/s.count),minMs:round(s.minMs),maxMs:round(s.maxMs)};
-  return {elapsedMs:round(ms()-origin),requests:{...requests},httpStatuses:{...httpStatuses},retries,phases};
+  return {elapsedMs:round(ms()-origin),cacheStates:{...cacheStates},startupMilestonesMs:{...startupMilestones},requests:{...requests},httpStatuses:{...httpStatuses},retries,phases};
 }
-export function clearFinancePerformance():void {activeTrace=null;samples.clear();retries=0;for(const key of Object.keys(httpStatuses))delete httpStatuses[key];for(const key of Object.keys(requests) as FinanceRequestKind[])requests[key]=0;}
+export function clearFinancePerformance():void {activeTrace=null;samples.clear();for(const key of Object.keys(cacheStates) as CacheState[])delete cacheStates[key];for(const key of Object.keys(startupMilestones) as StartupMilestone[])startupMilestones[key]=null;retries=0;for(const key of Object.keys(httpStatuses))delete httpStatuses[key];for(const key of Object.keys(requests) as FinanceRequestKind[])requests[key]=0;}
 // Local, read-only diagnostics from browser DevTools: financePerformanceReport()
 // No data or source identifiers are exposed. The method cannot mutate the vault.
 if(typeof window!=='undefined'&&!Object.prototype.hasOwnProperty.call(window,'financePerformanceReport')){

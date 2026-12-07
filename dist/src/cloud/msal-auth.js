@@ -71,7 +71,7 @@ export class MicrosoftTokenRequests {
     invalidate() { this.epoch++; this.context = ''; this.pending = null; this.cached = null; this.refreshRequired = false; }
     rejectToken(context) { this.invalidate(); this.context = context; this.refreshRequired = true; }
     generation() { return this.epoch; }
-    async acquire(context, force, run, guard) {
+    async acquire(context, force, run, guard, rejectedToken) {
         guard();
         if (this.context !== context) {
             this.invalidate();
@@ -80,6 +80,13 @@ export class MicrosoftTokenRequests {
         const epoch = this.epoch;
         const check = () => { if (epoch !== this.epoch)
             throw new Error('Microsoftの認証状態が変更されました。再試行してください。'); guard(); };
+        // A late 401 for the previous bearer must not force another SDK renewal
+        // if a parallel request has already obtained a different, valid token.
+        // Explicit user reauthentication has no rejected-token hint and is unchanged.
+        if (force && rejectedToken && !this.refreshRequired && !this.pending && this.cached && this.cached.until > this.now() && this.cached.result.accessToken !== rejectedToken) {
+            check();
+            return this.cached.result;
+        }
         force = force || this.refreshRequired;
         if (force) {
             this.cached = null;

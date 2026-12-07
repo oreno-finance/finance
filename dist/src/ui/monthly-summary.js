@@ -332,14 +332,14 @@ export function initMonthlySummary(deps) {
         const grid = element('div', 'monthly-metrics');
         main.append(grid);
         const cashflow = monthlyCashflow(report);
-        const incomeMetric = metric(grid, '収入', yen(report.income), [report.payrollStale ? PAYROLL_STALE_NOTICE : '', source.payroll.loading ? '給与を読み込み中…' : [report.recurringIncome > 0 ? '入金予定含む' : '', report.incomeEstimates.length ? '給与見込みを含む' : ''].filter(Boolean).join(' · ')].filter(Boolean).join(' · '));
+        const incomeMetric = metric(grid, '収入', yen(report.income), [report.payrollStale ? PAYROLL_STALE_NOTICE : '', source.payroll.loading && !source.payroll.ready ? '給与を読み込み中…' : [report.recurringIncome > 0 ? '入金予定含む' : '', report.incomeEstimates.length ? '給与見込みを含む' : ''].filter(Boolean).join(' · ')].filter(Boolean).join(' · '));
         incomeMetric.append(incomeMetricBreakdown(report));
         // Detailed transactions remain in the breakdown below.
         metric(grid, '支出', report.cardOutflow === null ? DATA_STATUS.unavailable : yen(cashflow.expense), report.cardNoUseConfirmed ? '利用なし確認済み' : report.cardOutflow === null ? (report.cardLines.length ? '一部カード未取得' : '明細未取得') : cashflow.coverage === 'provisional' ? '暫定明細を含む' : cashflow.coverage === 'review' ? '明細要確認' : report.nisaOutflow > 0 ? 'NISA積立を含む' : '');
         const delta = report.monthlyBalance === null || prev.monthlyBalance === null ? null : report.monthlyBalance - prev.monthlyBalance;
         metric(grid, '収支', report.monthlyBalance === null ? DATA_STATUS.unavailable : yen(report.monthlyBalance), `前月比：${delta === null ? '比較不可' : formatSignedYen(delta)}`, report.monthlyBalance === null ? '' : report.monthlyBalance < 0 ? 'cashflow-negative' : 'cashflow-positive');
         const alert = element('div', 'monthly-alert');
-        const status = source.payroll.loading ? '' : statusText(report);
+        const status = source.payroll.loading && !source.payroll.ready ? '' : statusText(report);
         if (status)
             alert.append(element('p', '', status));
         if (report.cardOutflow === null)
@@ -354,9 +354,9 @@ export function initMonthlySummary(deps) {
             button.type = 'button';
             button.className = 'secondary-action';
             button.textContent = '「カード利用なし」を取り消す';
-            button.disabled = cardCheckBusy;
+            button.disabled = deps.canWrite?.() === false || cardCheckBusy;
             button.addEventListener('click', async () => {
-                if (cardCheckBusy || confirmationPending())
+                if (deps.canWrite?.() === false || cardCheckBusy || confirmationPending())
                     return;
                 const target = report.period, started = epoch;
                 // The selected month is pinned, and fresh data must still permit the action.
@@ -378,7 +378,7 @@ export function initMonthlySummary(deps) {
                     message: `${formatMonth(target)}の利用なし確認を取り消します。`,
                     acceptLabel: '取り消す', destructive: true }))
                     return;
-                if (started !== epoch || cardCheckBusy || !currentSource())
+                if (started !== epoch || deps.canWrite?.() === false || cardCheckBusy || !currentSource())
                     return;
                 if (!eligible()) {
                     cardCheckError = '明細または表示年月が変更されました。再確認してください。';
@@ -580,7 +580,7 @@ export function initMonthlySummary(deps) {
             if (!source.payroll.loading)
                 empty(incomes, 'Payroll未同期。設定から連携状態を確認してください。');
         }
-        else if (!source.payroll.loading && !report.incomeLines.length && !report.incomeEstimates.length)
+        else if (!report.incomeLines.length && !report.incomeEstimates.length)
             empty(incomes, '給与実績なし');
         else
             for (const row of [...report.incomeLines].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -593,8 +593,11 @@ export function initMonthlySummary(deps) {
             line(incomes, `${item.name} · ${formatDate(item.date)} · ${item.status === 'planned' ? '予定' : '実行済み'}`, yen(item.amount));
         for (const item of report.recurringLines.filter(e => e.kind === 'income'))
             line(incomes, `${item.name} · ${accountName(item.toAccountId)}入金予定 · ${formatDate(item.date)}`, yen(item.amount));
-        if (report.payrollReady && report.payrollSyncedAt)
-            incomes.append(element('p', 'monthly-muted', `Payroll最終同期：${formatDateTime(report.payrollSyncedAt, true)}`));
+        if (report.payrollReady && report.payrollSyncedAt) {
+            const freshness = element('p', 'monthly-muted', `Payroll最終同期：${formatDateTime(report.payrollSyncedAt, true)}`);
+            freshness.dataset.payrollFreshness = '';
+            incomes.append(freshness);
+        }
         const cards = addPair('カード別引落額');
         if (report.cardNoUseConfirmed)
             empty(cards, '利用なし確認済み');
@@ -659,6 +662,11 @@ export function initMonthlySummary(deps) {
         if (qualityBox && !report.issues.length && !report.provisional.length && !report.unknownConfirmationCount && !report.recurringCardOverlap)
             main.append(qualityBox);
     }
-    return { render, isBusy: () => cardCheckBusy || confirmationPending(confirmationOwner), setPeriod: (next) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))
+    const refreshPayrollStatus = () => {
+        const node = main.querySelector('[data-payroll-freshness]'), source = currentSource();
+        if (node && source?.payroll.ready && source.payroll.syncedAt)
+            node.textContent = `Payroll最終同期：${formatDateTime(source.payroll.syncedAt, true)}`;
+    };
+    return { render, refreshPayrollStatus, isBusy: () => cardCheckBusy || confirmationPending(confirmationOwner), setPeriod: (next) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))
             throw new Error("年月が不正です。"); go(next); }, reset: () => { copyButton.disabled = true; stopBankChartResize(); stopBankChartResize = () => { }; epoch++; cancelConfirmation(confirmationOwner); cardCheckError = null; cardCheckErrorPeriod = null; cardCheckRefresh = false; period = localPeriod(); syncPeriod(); main.replaceChildren(); label.textContent = periodDisplay(period); } };
 }

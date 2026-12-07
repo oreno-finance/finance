@@ -17,6 +17,9 @@ export function hasScheduledSalary(report) {
     return report.recurringLines.some(line => recurringSalaryRole(line) !== null);
 }
 export const PAYROLL_STALE_NOTICE = '給与：前回取得分を使用中';
+export function payrollPeriodReady(payroll, period) {
+    return payroll.ready && (!payroll.years || payroll.years.includes(period.slice(0, 4)));
+}
 const validPeriod = (value) => /^(19|20|21)\d{2}-(0[1-9]|1[0-2])$/.test(value);
 export function isValidPeriod(value) { return validPeriod(value); }
 function validDay(value) {
@@ -73,6 +76,8 @@ export function prepareMonthlyReports(records) {
 export function monthlyReport(period, source, prepared) {
     if (!validPeriod(period))
         throw new Error('集計年月が不正です。');
+    if (source.payroll.ready && !payrollPeriodReady(source.payroll, period))
+        source = { ...source, payroll: { ...source.payroll, ready: false, entries: [] } };
     const issues = [];
     const cardLines = [];
     const provisional = [];

@@ -16,6 +16,7 @@ export const FINANCE_CLOUD_GATE_PAGES = [
 
 export interface FinanceCloudGateState {
   blocked:boolean;
+  readablePages?:readonly string[];
   locked:boolean;
   recovery?:boolean;
   checking:boolean;
@@ -41,8 +42,9 @@ export function syncFinanceCloudGates(state:FinanceCloudGateState):void {
     // A missing root means an application/template regression, not an optional menu.
     if(!view)throw new Error(`Finance cloud gate target is missing: ${page.id}`);
     let gate=view.querySelector<HTMLElement>(':scope > .finance-cloud-gate');
-    view.classList.toggle('finance-cloud-gated',state.blocked);
-    if(!state.blocked){gate?.remove();continue;}
+    const blocked=state.blocked&&!state.readablePages?.includes(page.id);
+    view.classList.toggle('finance-cloud-gated',blocked);
+    if(!blocked){gate?.remove();continue;}
     if(!gate){
       gate=document.createElement('div');
       gate.className='finance-cloud-gate';

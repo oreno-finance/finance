@@ -1,4 +1,5 @@
 /** Read only Payroll annual records; project income in memory, never persist payroll detail. */
+import type {PayrollCacheIdentity} from './display-cache.js';
 import {measureFinancePhase} from './performance-diagnostics.js';
 import type {OneDriveTestClient} from './onedrive-api.js';
 import {combinePayrollIncome,validatePayrollIncome,type PayrollIncomeEntry,type PayrollIncomeDocument} from './payroll-income.js';
@@ -157,8 +158,17 @@ export class PayrollReadSession {
  static async connect(client:OneDriveTestClient,passphrase:string):Promise<PayrollReadSession>{
   return (await this.open(client,passphrase)).session;
  }
- static async connectAndRefresh(client:OneDriveTestClient,passphrase:string,guard:()=>void):Promise<{session:PayrollReadSession;items:PayrollIncomeEntry[]}>{
-  const {session,file,ix}=await this.open(client,passphrase);guard();
+ cacheIdentity():PayrollCacheIdentity{return {indexId:this.indexId,salt:this.salt,generation:this.generation??null};}
+ verifiedIncomeYears(entries:readonly PayrollIncomeEntry[]):string[]{
+  // Annual files are fiscal-year buckets of targetMonth; the display cache
+  // groups the authenticated projection by the calendar year of payment.
+  // A payment across New Year must not invalidate the whole cached projection.
+  const years=new Set(this.verifiedYears.keys());
+  for(const entry of entries)years.add(entry.paidOn.slice(0,4));
+  return [...years].sort();
+ }
+ static async connectAndRefresh(client:OneDriveTestClient,passphrase:string,guard:()=>void,onIdentity?:(identity:PayrollCacheIdentity)=>void|Promise<void>):Promise<{session:PayrollReadSession;items:PayrollIncomeEntry[]}>{
+  const {session,file,ix}=await this.open(client,passphrase);guard();await onIdentity?.(session.cacheIdentity());guard();
   const items=await session.readIncome(file,ix);guard();
   return {session,items};
  }

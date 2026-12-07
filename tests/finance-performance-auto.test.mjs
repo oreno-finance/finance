@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {financePerformanceAuto,traceFinanceOperation,countFinanceRequest,measureFinancePhase,financePerformanceReport,clearFinancePerformance} from '../dist/src/cloud/performance-diagnostics.js';
+import {financePerformanceAuto,traceFinanceOperation,countFinanceRequest,measureFinancePhase,financePerformanceReport,clearFinancePerformance,markFinanceStartup,countFinanceCacheState} from '../dist/src/cloud/performance-diagnostics.js';
 import {OneDriveTestClient} from '../dist/src/cloud/onedrive-api.js';
 
 const capture=async run=>{
@@ -98,4 +98,13 @@ test('412 lock recovery remains conditional and records separate acquire/release
   for(const phase of ['vault.lock-acquire','vault.lock-release','vault.lock-revalidate'])assert.equal(result.phases[phase].count,1);
   assert.equal(result.phases['vault.lock-release'].failures,0);
   assert.doesNotMatch(JSON.stringify(logs),/synthetic-|resourceModified/);
+}));
+
+test('startup milestones are independent, first-success only and resettable',()=>capture(async()=>{
+  assert.deepEqual(financePerformanceReport().startupMilestonesMs,{homeCache:null,homeOnline:null,oneDriveVerified:null,payrollVerified:null});
+  countFinanceCacheState('restore-no-context');countFinanceCacheState('write-committed');assert.deepEqual(financePerformanceReport().cacheStates,{'restore-no-context':1,'write-committed':1});
+  markFinanceStartup('homeCache');const first=financePerformanceReport().startupMilestonesMs.homeCache;
+  assert.ok(Number.isFinite(first));assert.equal(financePerformanceReport().startupMilestonesMs.oneDriveVerified,null);
+  markFinanceStartup('homeCache');markFinanceStartup('oneDriveVerified');markFinanceStartup('payrollVerified');
+  const result=financePerformanceReport().startupMilestonesMs;assert.equal(result.homeCache,first);assert.equal(result.homeOnline,null);assert.ok(result.payrollVerified>=result.oneDriveVerified);
 }));

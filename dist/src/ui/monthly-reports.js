@@ -5,7 +5,7 @@ import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatMonth,
 import { showActivity, finishActivity } from './activity-feedback.js';
 /** P1-B monthly report archive. Nothing is written without pressing Save. */
 import { reportSnapshot, snapshotHash } from '../reports/monthly-report.js';
-import { PAYROLL_STALE_NOTICE } from '../summary/monthly-summary.js';
+import { PAYROLL_STALE_NOTICE, payrollPeriodReady } from '../summary/monthly-summary.js';
 import { CloudWriteUncertainError } from '../cloud/live-vault.js';
 import { monthNavigator, localMonth } from './period-navigator.js';
 import { pointBenefitsSection, archivedPointCoverage } from './point-benefits.js';
@@ -333,7 +333,7 @@ export function initMonthlyReports(deps) {
     function updateLiveControls(submit, status, error, result, preview) {
         const source = result.source;
         const loading = source?.payroll.loading === true;
-        status.textContent = !source ? (result.status ?? '集計データを取得できません。') : [source.payroll.ready && source.payroll.stale ? PAYROLL_STALE_NOTICE : '', source.settingsUnconfirmed ? '設定の保存結果未確認：確認前の設定を使用しています。' : loading ? '給与を読み込み中…' : !source.payroll.ready ? 'Payroll未同期' : !source.payroll.entries.some(entry => entry.paidOn.slice(0, 7) === selected) ? '給与実績なし' : ''].filter(Boolean).join(' · ');
+        status.textContent = !source ? (result.status ?? '集計データを取得できません。') : [source.payroll.ready && source.payroll.stale ? PAYROLL_STALE_NOTICE : '', source.settingsUnconfirmed ? '設定の保存結果未確認：確認前の設定を使用しています。' : loading ? '給与を読み込み中…' : !payrollPeriodReady(source.payroll, selected) ? 'Payroll未同期' : !source.payroll.entries.some(entry => entry.paidOn.slice(0, 7) === selected) ? '給与実績なし' : ''].filter(Boolean).join(' · ');
         status.hidden = !status.textContent;
         error.textContent = preview.error ? 'プレビューを算出できません。集計データを確認してください。' : '';
         error.hidden = !preview.error;

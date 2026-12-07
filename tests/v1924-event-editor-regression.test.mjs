@@ -62,7 +62,7 @@ test('editing a field preserves the edit row and its delete button through chang
   const $=id=>id==='manage-view'?view:null;
   const parent={removed:false,deleteButton:{click:()=>{deleted++;}}};
   const document={createElement:()=>({value:'',listeners:new Map(),className:'',setAttribute(){},addEventListener(name,fn){this.listeners.set(name,fn)}})};
-  const context={document,$,dirty,s,active:()=>s,updateManagerEditState:()=>feedback++,render:()=>redraws++};
+  const context={document,$,dirty,s,cachedManagerDraft:null,active:()=>s,updateManagerEditState:()=>feedback++,updateCachedManagerEditState:()=>feedback++,render:()=>redraws++};
   vm.createContext(context);
   vm.runInContext(change+mark,context);
   const field=vm.runInContext("makeInput('100','numeric-input',()=>markManagerInlineDirty(s),'金額')",context);
@@ -74,6 +74,10 @@ test('editing a field preserves the edit row and its delete button through chang
   assert.equal(feedback,1,'visible save state updates immediately');
   parent.deleteButton.click();
   assert.equal(deleted,1,'next click still reaches its original button');
+  context.cachedManagerDraft={statement:s,base:{}};
+  field.listeners.get('change')();
+  assert.equal(feedback,2,'cached edit feedback updates without rebuilding the row');
+  assert.equal(redraws,0);
 });
 
 // An ordinary edit is dirty only while its actual persisted fields differ.

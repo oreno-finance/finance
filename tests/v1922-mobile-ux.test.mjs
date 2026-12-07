@@ -20,7 +20,7 @@ test('unlock hides modal while loading and returns it on failure without replaci
   assert.match(main,/if\(currentModal===mode&&!vaultDialog\.open\)\{vaultDialog\.showModal\(\);/);
   assert.match(main,/modalClose\(true\);/);
   assert.match(main,/if\(cloudStartupRunning&&!fromStartup\)return Promise\.resolve\(false\)/);
-  assert.match(main,/if\(!restored\)\{updateCloudStatus\(\);await askVault\('unlock',true\);\}/);
+  assert.match(main,/if\(!restored\)\{await cacheRead;[^}]*if\(!cacheOnly\(\)\)await askVault\('unlock',true\);\}/);
 });
 test('mobile menu uses remaining viewport, not 78% or fixed 680px',()=>{
   assert.match(css,/max-height:max\(0px,calc\(100dvh - var\(--finance-mobile-header-height,64px\)/);

@@ -605,7 +605,7 @@ export function validateAssets(raw:unknown):AssetsDocument {
     ...(doc.deletedFixedCosts!==undefined?{deletedFixedCosts}:{}),
     ...(doc.oneTime!==undefined?{oneTime}:{}),...(doc.deletedOneTime!==undefined?{deletedOneTime}:{})};
 }
-export function latestBalance(doc:AssetsDocument,account:AssetAccountId,asOf?:string):BalanceSnapshot|null {
+export function latestBalance(doc:Pick<AssetsDocument,"snapshots">,account:AssetAccountId,asOf?:string):BalanceSnapshot|null {
   const found=doc.snapshots.filter(s=>s.accountId===account&&(!asOf||s.observedAt<=asOf));
   return found.sort((a,b)=>b.observedAt.localeCompare(a.observedAt)||b.id.localeCompare(a.id))[0]??null;
 }

@@ -288,3 +288,21 @@ test('debit after-balances retain numeric estimates and limit dated reasons to t
  s.assets.snapshots=s.assets.snapshots.filter(x=>x.accountId!=='rakuten-bank');d=debits();assert.equal(d.first.afterBalance,null);assert.equal(d.first.balanceIssues[0].reason,'no-snapshot');
  s.assets.cardDebitAccounts={};d=debits();assert.equal(d.first.afterBalance,null);assert.equal(d.first.balanceIssues[0].reason,'missing-card-account');
 });
+
+
+test('cached Payroll year gaps do not become confirmed zero-income balance projections',()=>{
+  const s=source([]);s.assets.payrollDepositAccount='rakuten-bank';
+  s.assets.snapshots=[snapshot('r','rakuten-bank',100000,'2026-12-20'),snapshot('m','mizuho-bank',20000,'2026-12-20')];
+  s.payroll={ready:true,stale:true,syncedAt:Date.parse('2026-12-25T00:00:00Z'),years:['2026'],entries:[salary('cached','2026-12-25',30000)]};
+  const h=homeOverview(s,'2027-01-15');
+  assert.equal(h.report.payrollReady,false);
+  assert.equal(h.accounts.find(a=>a.id==='rakuten-bank').current,null);
+  assert.equal(h.accounts.find(a=>a.id==='rakuten-bank').snapshot.balance,100000);
+  assert.equal(h.accounts.find(a=>a.id==='mizuho-bank').current,20000);
+  assert.equal(h.monthEnd.rakuten,null);
+  assert.equal(h.forecast.accounts.find(a=>a.accountId==='rakuten-bank').reliable,false);
+  assert.equal(h.forecast.accounts.find(a=>a.accountId==='mizuho-bank').reliable,true);
+  s.payroll.years.push('2027');assert.notEqual(homeOverview(s,'2027-01-15').accounts.find(a=>a.id==='rakuten-bank').current,null);
+  s.payroll={ready:false,years:[],syncedAt:null,entries:[]};
+  const missing=homeOverview(s,'2027-01-15');assert.equal(missing.accounts.find(a=>a.id==='rakuten-bank').current,null);assert.equal(missing.accounts.find(a=>a.id==='mizuho-bank').current,20000);
+});

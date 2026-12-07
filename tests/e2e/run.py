@@ -218,9 +218,14 @@ window.financeImportTest={
     const chosen=savedIds.get(active());
     replaceCloudRecords([records[1],records[2],records[0]],false,true);
     const after=savedIds.get(active());
+    const draft={...structuredClone(records[0].statement),cardId:'rakuten-etc'};
+    statements.push(draft);importStaged.add(draft);importedSignatures.set(draft,statementSignature(draft));
+    appendCloudRecordsKeepingDrafts([records[2],records[0],records[1]],false);
+    const withImport=savedIds.get(active()),draftRetained=statements.includes(draft);
+    statements.splice(statements.indexOf(draft),1);
     replaceCloudRecords(records.filter(r=>r.id!==chosen),false,true);
     const deleted=savedIds.get(active());
-    return {chosen,after,deleted};
+    return {chosen,after,withImport,draftRetained,deleted};
   },
   async recoverWithDrafts(mode){
     const original={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-10',paymentDate:'2026-11-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:'2026-10-05',merchant:'SHOP',amount:100}]};
@@ -233,7 +238,7 @@ window.financeImportTest={
     if(mode==='paste')$('paste-input').value='入力途中の明細';
     const vault=liveVault;
     let reads=0;
-    Object.assign(vault,{exists:true,hasSettingsWriteRecovery:true,hasUnconfirmedSettings:true,hasPendingYearBatch:false,payrollCredentialHint:()=>undefined,
+    Object.assign(vault,{exists:true,hasSettingsWriteRecovery:true,hasUnconfirmedSettings:true,hasPendingYearBatch:false,payrollCredentialHint:()=>undefined,displayRevision:()=>vault.hasSettingsWriteRecovery?'before':'after',
       refresh:async()=>{throw Error('unexpected ordinary refresh');},
       refreshSettingsDraft:async(safe,decide,outcome,keep)=>{
         if(!safe()||!keep)throw Error('draft protection missing');reads++;
@@ -276,6 +281,15 @@ window.financeImportTest={
     window.managerScopes=()=>({calls,promotions,active:active()?.billingMonth??null,complete:vault.hasCompleteRecords});
     window.managerScopeTarget=(id,month)=>{targetManagedRecord(id,month);showView('manage');};
     window.managerRejectNext=()=>{rejectNext=true;};window.managerRepaint=()=>render();
+    window.managerBeginCache=async()=>{
+      const {makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js'),{emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyRules}=await import('finance-fixture/cloud/merchant-rules.js'),{emptyDocument}=await import('finance-fixture/cloud/merge.js');
+      const files=years.map(year=>({year,id:'file-'+year,etag:'etag-'+year}));
+      const snapshot=makeDisplayCache({confirmedAt:Date.now(),index:{format:'finance-cloud-index-v1',years},indexRef:{id:'index',etag:'index'},files,years:years.map(year=>({year,document:{...emptyDocument(),records:structuredClone(records.filter(r=>r.statement.billingMonth.startsWith(year)))}})),assets:emptyAssets(),assetsRef:null,rules:emptyRules(),rulesRef:null});
+      statements.splice(0);activeIndex=-1;liveVault.unlocked=false;cloudStartupRunning=true;
+      startupDisplay={snapshot,context:{clientId:'fixture',homeAccountId:'fixture'},guard:()=>{}};
+      manageYear='2020';manageMonth='11';cachedManagerSelection=null;renderManager();
+    };
+    window.managerFinishCache=changed=>{if(changed)records.find(r=>r.id==='2020').statement.rows[0].description='REMOTE EDIT';vault.unlocked=true;cloudStartupRunning=false;discardStartupDisplay(false);renderManager();};
   },
   reportScopeRecovery(records,assets){
     this.prepare(records,false,[],assets);
@@ -363,7 +377,23 @@ window.financeImportTest={
     if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=> 'synthetic-rule-'+String(++n).padStart(6,'0');}
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='rules-view');
     bindMerchantRuleControls();resetRuleEditor();renderRules();
-    window.ruleFixture={dirty:()=>ruleFormHasChanges(),view:v=>showView(v),openFixed:id=>openCardFixedRule({rule:registered.find(r=>r.id===id)}),refreshRule(id,changes){Object.assign(registered.find(r=>r.id===id),changes);renderRules();},removeCategory(id){deletedCategories.push(id);const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);for(const r of registered)if(r.categoryId===id)r.categoryId=null;renderRules();},state:()=>({registered:structuredClone(registered),definitions:structuredClone(definitions),ruleWrites,categoryWrites,lastEditBase:structuredClone(lastEditBase),editBase:ruleRecoveryBase?structuredClone(ruleRecoveryBase.document):null}),failCategory(v){failCategory=v;},categoryAttempt:()=>structuredClone(categoryAttempt),categoryBase:()=>structuredClone(lastCategoryBase),pauseRule(){ruleGate={};},finishRule(fail=false){const gate=ruleGate;ruleGate=null;fail?gate.reject(Error('fixture rejected')):gate.resolve();},rulePending:()=>!!ruleGate?.resolve,candidate(rule,fixed){populateRuleEditor(rule,fixed,fixedRuleKey(rule),true);},presentation(row,cardId){return merchantPresentation()(row,{cardId});}};
+    window.ruleFixture={beginCache(snapshot){liveVault.unlocked=false;startupDisplay={snapshot:snapshot??{rules:documentSnapshot(),assets:{}},guard:()=>{}};renderRules();},
+      async beginHistoryCache(){
+        const {emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyDocument}=await import('finance-fixture/cloud/merge.js'),{describeYear,statementBucket}=await import('finance-fixture/cloud/layout.js'),{makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js');
+        const years=[...new Set(records.map(r=>statementBucket(r.statement.billingMonth)))].map(year=>({year,document:{...emptyDocument(),records:records.filter(r=>statementBucket(r.statement.billingMonth)===year)}}));
+        const files=years.map(y=>({year:y.year,id:'fixture-'+y.year,etag:'revision'}));
+        this.beginCache(makeDisplayCache({confirmedAt:Date.now(),index:{format:'finance-cloud-index-v1',years:files.map(f=>f.year),coverage:files.map((f,i)=>describeYear(f,years[i].document))},indexRef:{id:'index',etag:'revision'},files,years,assets:source?.assets??emptyAssets(),assetsRef:null,rules:documentSnapshot(),rulesRef:null}));
+      },refreshCategory(id,changes){Object.assign(definitions.find(c=>c.id===id),changes);renderRules();},
+      openLegacy(){return openCardFixedRule({legacy:ruleSource().assets.fixedCosts[0]});},changeLegacy(){const item=source.assets.fixedCosts[0];item.amount=1900;item.pricing[0].amount=1900;},finishCache(changes){if(changes)Object.assign(registered[0],changes);liveVault.unlocked=true;startupDisplay=null;renderRules();},dirty:()=>ruleFormHasChanges(),view:v=>showView(v),openFixed:id=>openCardFixedRule({rule:registered.find(r=>r.id===id)}),refreshRule(id,changes){Object.assign(registered.find(r=>r.id===id),changes);renderRules();},removeCategory(id){deletedCategories.push(id);const i=definitions.findIndex(c=>c.id===id);if(i>=0)definitions.splice(i,1);for(const r of registered)if(r.categoryId===id)r.categoryId=null;renderRules();},state:()=>({registered:structuredClone(registered),definitions:structuredClone(definitions),ruleWrites,categoryWrites,lastEditBase:structuredClone(lastEditBase),editBase:ruleRecoveryBase?structuredClone(ruleRecoveryBase.document):null}),failCategory(v){failCategory=v;},categoryAttempt:()=>structuredClone(categoryAttempt),categoryBase:()=>structuredClone(lastCategoryBase),pauseRule(){ruleGate={};},finishRule(fail=false){const gate=ruleGate;ruleGate=null;fail?gate.reject(Error('fixture rejected')):gate.resolve();},rulePending:()=>!!ruleGate?.resolve,candidate(rule,fixed){populateRuleEditor(rule,fixed,fixedRuleKey(rule),true);},presentation(row,cardId){return merchantPresentation()(row,{cardId});}};
+  },
+  beginLocalImport(snapshot){
+    cloudStartupRunning=true;liveVault.unlocked=false;
+    startupDisplay={snapshot,context:{clientId:'fixture',homeAccountId:'fixture'},guard:()=>{}};
+    render();
+  },
+  finishLocalImport(){
+    liveVault.unlocked=true;cloudStartupRunning=false;discardStartupDisplay(false);
+    appendCloudRecordsKeepingDrafts(liveVault.records(),false);render();
   },
   stored(id){return liveVault.readonlyRecords().find(r=>r.id===id)},
   openUploader(){openImportAddDialog();},
@@ -747,7 +777,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const statement={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'synthetic',billingMonth:month,paymentDate:month+'-27',statedTotal:1000,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:month+'-01',merchant:'SAMPLE',amount:1000}]};
                       const source={assets,records:[{id:'bill',statement}],rules:[],categories:[],payroll:{ready:false,entries:[],syncedAt:null}};
                       const freeze=v=>{if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v);}return v;};source.records=freeze(source.records);
-                      const writes=[];const home=initHome({source:()=>source,navigate(){},saveMizuhoFunding:async(month,done,snapshot)=>{writes.push({month,done,snapshot});assets.mizuhoFundingChecks={[month]:{done,updatedAt:new Date().toISOString(),...snapshot}};}});for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='home-view');home.render();window.fundingFixture={home,source,statement,writes,freeze};
+                      const writes=[];let online=true;const home=initHome({source:()=>source,navigate(){},canWrite:()=>online,saveMizuhoFunding:async(month,done,snapshot)=>{writes.push({month,done,snapshot});assets.mizuhoFundingChecks={[month]:{done,updatedAt:new Date().toISOString(),...snapshot}};}});for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='home-view');home.render();window.fundingFixture={home,source,statement,writes,freeze,setOnline(value){online=value;home.syncWriteAvailability();}};
                     }""")
                     button=page.locator('.home-funding-prior .home-funding-save');copy=page.locator('.home-funding-prior .home-funding-copy')
                     for theme in ('light','dark'):
@@ -759,6 +789,11 @@ export function fixtureMicrosoft(instance, user, id){
                         if mobile:
                             # Compute the actual picker fill even while its import page is not selected.
                             self.assertEqual(page.locator('#dropzone').evaluate('e=>getComputedStyle(e).backgroundColor'),colors[0])
+                    page.evaluate("()=>{window.fundingNode=document.querySelector('.home-funding-prior .home-funding-save');fundingFixture.setOnline(false);}")
+                    self.assertTrue(button.is_disabled())
+                    page.evaluate('fundingFixture.setOnline(true)')
+                    self.assertTrue(button.is_enabled())
+                    self.assertTrue(page.evaluate("window.fundingNode===document.querySelector('.home-funding-prior .home-funding-save')"))
                     button.click();dialog=page.locator('.finance-confirm-dialog');self.assertEqual(dialog.locator('h2').inner_text(),'みずほ送金の確認')
                     dialog.get_by_role('button',name='はい',exact=True).click()
                     page.wait_for_function("fundingFixture.writes.length===1 && !document.querySelector('.home-funding-prior')")
@@ -1198,15 +1233,23 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate('''async()=>{
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
                       const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
-                      const data=emptyAssets();let unlocked=true,loading=true;
+                      const data=emptyAssets();let unlocked=false,loading=false;
                       data.snapshots=[{id:'old-fixture',accountId:'rakuten-bank',balance:50000,observedAt:'2025-11-01T12:00:00Z'}, {id:'new-fixture',accountId:'rakuten-bank',balance:46500,observedAt:'2025-11-10T12:00:00Z'}, {id:'nisa-old-fixture',accountId:'nisa',balance:100000,observedAt:'2025-11-01T12:00:00Z'}, {id:'nisa-new-fixture',accountId:'nisa',balance:110000,observedAt:'2025-11-10T12:00:00Z'}];
                       data.oneTime=[{id:'done-fixture',name:'確認日の引落',date:'2025-11-10',kind:'expense',status:'done',amount:2500,fromAccountId:'rakuten-bank',toAccountId:null}, {id:'pending-fixture',name:'未確認の入金',date:'2025-11-10',kind:'income',status:'planned',amount:1000,fromAccountId:null,toAccountId:'rakuten-bank'}];
                       const vault={get unlocked(){return unlocked;},hasCompleteRecords:false,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>{throw Error("unexpected full read");},async acceptBalanceReconciliation(latest,previous,predicted){const item=data.snapshots.find(x=>x.id===latest.id);item.reconciliationAcceptance={previousId:previous.id,predicted,actual:latest.balance};}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
-                      const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{},()=>{},()=>loading?{source:null,status:'年度明細を取得中…'}:{source:{records:[]}});ui.render();
-                      window.reconTest={loaded:()=>{loading=false;ui.render();},render:()=>ui.render(),changeExpense:amount=>{data.oneTime[0].amount=amount;ui.render();},lock:()=>{unlocked=false;ui.reset();}};
+                      const cached={assets:structuredClone(data),rules:{rules:[]},payrollConfigured:false};let showCache=true,reconciliationAvailable=true;
+                      const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{},()=>{},()=>loading?{source:null,status:'年度明細を取得中…'}:{source:{records:[]},reconciliationAvailable},()=>!unlocked&&showCache?cached:null);ui.render();
+                      window.reconTest={partial:()=>{reconciliationAvailable=false;ui.render();},pending:()=>{unlocked=true;loading=true;reconciliationAvailable=true;ui.render();},loaded:()=>{loading=false;ui.render();},render:()=>ui.render(),changeExpense:amount=>{data.oneTime[0].amount=amount;ui.render();},lock:()=>{unlocked=false;showCache=false;ui.reset();}};
                     }''')
-                    card=page.locator('details.assets-reconcile-card');self.assertEqual(card.count(),0)
+                    card=page.locator('details.assets-reconcile-card');self.assertEqual(card.count(),1)
+                    card.locator('summary.assets-reconcile-summary').click()
+                    self.assertTrue(card.get_by_role('button',name='今回の残高で問題なし').is_disabled())
+                    self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank] .assets-latest').inner_text())
+                    before=page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text()
+                    page.evaluate('reconTest.partial()');self.assertEqual(card.count(),0)
+                    self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text(),before)
+                    page.evaluate('reconTest.pending()');self.assertEqual(card.count(),0)
                     self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank] .assets-latest').inner_text())
                     self.assertIn('2件',page.locator('#assets-history-count-rakuten-bank').inner_text())
                     self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text(),'未取得')
@@ -1335,6 +1378,7 @@ export function fixtureMicrosoft(instance, user, id){
                       window.financePhase2.refreshAssets=()=>assets.render();
                       window.financePhase2.showAssets=()=>{show('assets-page');assets.render();};
                       window.financePhase2.showCosts=()=>{show('subscriptions-view');subs.render();};
+                      window.financePhase2.costOnline=online=>{vault.unlocked=online;subs.render();};
                       window.financePhase2.resetCosts=()=>subs.reset();
                       window.financePhase2.resetAssets=()=>assets.reset();
                       window.financePhase2.showRates=()=>{
@@ -1349,7 +1393,7 @@ export function fixtureMicrosoft(instance, user, id){
                     fields=page.locator('.recurring-account-row').evaluate('e=>({tracks:getComputedStyle(e).gridTemplateColumns.split(" ").length,amount:e.querySelector("#assets-recurring-amount").getBoundingClientRect().width,to:e.querySelector("#assets-recurring-to").getBoundingClientRect().width})')
                     self.assertLessEqual(fields['tracks'],2)
                     self.assertGreater(fields['amount'],0);self.assertAlmostEqual(fields['amount'],fields['to'],delta=3)
-                    page.evaluate('window.financePhase2.showCosts()')
+                    page.evaluate('window.financePhase2.showCosts();window.financePhase2.costOnline(false)')
                     page.locator('.fixed-cost-item').filter(has_text='銀行固定費テスト').get_by_role('button',name='詳細・編集').click()
                     detail=page.locator('.fixed-cost-dialog')
                     self.assertTrue(detail.evaluate("d=>d.classList.contains('finance-modal')&&getComputedStyle(d).borderRadius==='14px'&&d.querySelector('.finance-modal-head .finance-modal-x').textContent==='×'"))
@@ -1358,7 +1402,11 @@ export function fixtureMicrosoft(instance, user, id){
                     form=page.locator('.fixed-cost-form');visible=lambda:form.locator('.fixed-cost-field:visible [name]').evaluate_all('xs=>xs.map(x=>x.name)')
                     self.assertEqual(visible(),['name','amount','method','accountId','category','frequency','startOn','day','priceAction','paymentDate','status','note'])
                     self.assertTrue(form.locator('[name="startOn"]').evaluate('e=>e.readOnly'));self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
-                    form.locator('[name="note"]').fill('temporary');self.assertFalse(form.get_by_role('button',name='保存',exact=True).is_disabled())
+                    form.locator('[name="note"]').fill('temporary');self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
+                    page.evaluate('window.financePhase2.costOnline(true)');self.assertEqual(form.locator('[name="note"]').input_value(),'temporary');self.assertFalse(form.get_by_role('button',name='保存',exact=True).is_disabled())
+                    page.evaluate("window.financePhase2.data.recurring[0].note='REMOTE NOTE'");form.get_by_role('button',name='保存',exact=True).click()
+                    self.assertIn('契約が更新されました',form.locator('.fixed-cost-form-error').inner_text());self.assertEqual(page.evaluate('window.financePhase2.writes.length'),0);self.assertEqual(form.locator('[name="note"]').input_value(),'temporary')
+                    page.evaluate("window.financePhase2.data.recurring[0].note='元のメモ'")
                     form.locator('[name="note"]').fill('元のメモ');self.assertTrue(form.get_by_role('button',name='保存',exact=True).is_disabled())
                     form.locator('[name="note"]').fill('更新したメモ')
                     form.get_by_role('button',name='保存',exact=True).click()
@@ -1963,7 +2011,8 @@ export function fixtureMicrosoft(instance, user, id){
                       let filesBusy=false,revisionBusy=false,batchBusy=false,categorySaving=false,lockSequence=0;
                       let clipboardHtml='',importUploadFeedback='',currentUploadFailures=[];
                       const failedImports=['old-error.csv: 解析失敗'];
-                      let categoryDraft=[{id:'demo',name:'変更後'}],categoryBaseline=[];
+                      let categoryDraft=[{id:'demo',name:'変更後'}],categoryBaseline=[],categoryRecoveryBase=undefined;
+                      const cacheOnly=()=>false,canWriteOnline=()=>liveVault.unlocked;
                       const categoryPlan=()=>({}),categoryBatchChanged=()=>true,cardDisplayName=()=> 'テストカード';
                     '''+handlers+'''
                       $('import-add-close').addEventListener('click',dismissImportAdd);
@@ -3058,10 +3107,17 @@ export function fixtureMicrosoft(instance, user, id){
                         self.assertTrue(home.locator('.home-account').evaluate_all('xs=>xs.every(e=>e.scrollWidth<=e.clientWidth+1)'))
                     page.evaluate("window.polish2.show('analysis-view');window.polish2.analysis.render()")
                     analysis=page.locator('#analysis-content')
+                    income_values=lambda: [analysis.locator('.analysis-metric').first.locator('strong').text_content(),summary.locator('.monthly-metric-value').first.text_content()]
+                    before_income=income_values()
                     page.evaluate('polish2.source.payroll.loading=true;polish2.analysis.render();polish2.summary.render()')
+                    self.assertNotIn('給与を読み込み中…',analysis.inner_text())
+                    self.assertNotIn('給与を読み込み中…',summary.text_content())
+                    self.assertEqual(income_values(),before_income)
+                    page.evaluate('polish2.source.payroll.ready=false;polish2.analysis.render();polish2.summary.render()')
                     self.assertEqual(analysis.inner_text().count('給与を読み込み中…'),1)
                     self.assertEqual(summary.text_content().count('給与を読み込み中…'),1)
-                    page.evaluate('delete polish2.source.payroll.loading;polish2.analysis.render();polish2.summary.render()')
+                    page.evaluate('polish2.source.payroll.ready=true;delete polish2.source.payroll.loading;polish2.analysis.render();polish2.summary.render()')
+                    self.assertEqual(income_values(),before_income)
                     self.assertNotIn('給与を読み込み中…',analysis.inner_text())
                     notice='給与：前回取得分を使用中'
                     page.evaluate('polish2.source.payroll.stale=true;polish2.home.render();polish2.analysis.render();polish2.summary.render()')
@@ -3347,17 +3403,20 @@ export function fixtureMicrosoft(instance, user, id){
                       const row=(merchant,usedOn,amount)=>({id:'fixture-row-'+(++rowId),merchant,usedOn:period+usedOn.slice(-3),amount});
                       const records=[record('a','smbc-nl',[row('DEMO SHOP','2026-11-20',1200),row('DEMO SHOP','2026-11-10',1100),row('REGISTERED SHOP','2026-11-20',300),row('PARTIAL SHOP','2026-11-20',900)]),record('b','recruit-jcb',[row('ＤＥＭＯ ＳＨＯＰ','2026-11-15',800),row('PARTIAL SHOP','2026-11-18',650)])];
                       const rule=(id,pattern,cardId)=>({id,pattern,cardId,mode:'exact',displayName:pattern,priority:100,enabled:true,categoryId:null});
-                      const rules=[rule('r1','REGISTERED SHOP',null),rule('r2','PARTIAL SHOP','smbc-nl')];
+                      const rules=[rule('registered-rule','REGISTERED SHOP',null),rule('partial-rule','PARTIAL SHOP','smbc-nl')];
                       // Fixed-cost evidence requires valid confirmed records, not just history rows.
                       financeImportTest.rulesPicker(records,rules,{assets:emptyAssets(),rules,records,categories:listCategories({}),payroll:{ready:false,syncedAt:null,entries:[]}});
                       window.ruleEvidencePeriod=period;
                     }''')
+                    page.evaluate('ruleFixture.beginHistoryCache()')
                     page.locator('#rules-pick-merchant').click();picker=page.locator('#recent-merchants-dialog')
                     picker.locator('input[type=month]').fill(page.evaluate('ruleEvidencePeriod'))
                     items=picker.locator('.recent-merchant-item');self.assertEqual(items.count(),2)
                     self.assertEqual(items.filter(has_text='DEMO SHOP').inner_text(),'DEMO SHOP\n'+picker.locator('#recent-merchants-card option[value="smbc-nl"]').inner_text()+' · '+page.evaluate('ruleEvidencePeriod').replace('-','/')+'/20 · 1,200円 他2件')
                     self.assertEqual(items.filter(has_text='REGISTERED SHOP').count(),0)
                     items.filter(has_text='DEMO SHOP').click();evidence=page.locator('#rule-history-evidence')
+                    self.assertEqual(page.locator('#rule-pattern').input_value(),'DEMO SHOP');self.assertTrue(page.locator('#rule-save').is_disabled())
+                    page.evaluate('ruleFixture.finishCache()');self.assertEqual(page.locator('#rule-pattern').input_value(),'DEMO SHOP')
                     self.assertTrue(evidence.is_visible());self.assertIn('1,200円',evidence.inner_text());self.assertFalse(page.locator('#rule-fixed-cost').is_checked())
                     page.locator('#rule-card').select_option('recruit-jcb');self.assertIn('800円',evidence.inner_text())
                     page.locator('#rule-fixed-cost').check();self.assertTrue(evidence.is_visible());self.assertIn('800円',evidence.inner_text())
@@ -3535,6 +3594,22 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
                     self.assertEqual(page.evaluate('importScopes().writes')[-1],{'batch':2})
                     self.assertEqual(page.evaluate('importScopes().promotions'),1)
+                    # Simulate an existing remembered display and a stalled startup.
+                    # Keep both an actual CSV parse and its selected draft through
+                    # promotion to the confirmed data, without authorizing writes.
+                    page.evaluate("""async()=>{const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
+                      financeImportTest.beginLocalImport({confirmedAt:Date.now(),assets:emptyAssets()});
+                      const csv='架空名義,****0000,三井住友カードＶＩＳＡ（ＮＬ）,,,\\n2026/7/5,架空店舗,1300,1,1,1300\\n,,,,,1300\\n';
+                      await financeImportTest.readFiles([new File([csv],'202608.csv')]);}""")
+                    expect(page.locator('#amount-stated')).to_contain_text('1,300')
+                    expect(page.locator('#import-payment-date')).to_be_enabled()
+                    page.locator('#import-payment-date').fill('2026-08-10')
+                    expect(page.locator('#batch-import')).to_be_disabled()
+                    writes=page.evaluate('importScopes().writes')
+                    page.evaluate('financeImportTest.finishLocalImport()')
+                    expect(page.locator('#import-payment-date')).to_have_value('2026-08-10')
+                    expect(page.locator('#batch-import')).to_be_enabled()
+                    self.assertEqual(page.evaluate('importScopes().writes'),writes)
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -3587,6 +3662,21 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(page.locator('#manage-confirm-statement')).to_be_hidden()
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.confirmation"),'confirmed')
                     self.assertEqual(page.evaluate('managerScopes()'),{'calls':[['2020'],['2020']],'promotions':0,'active':'2020-11','complete':False})
+                    # A cached working copy is not an authenticated save base. The same editor
+                    # is adopted only after the real record is verified, including focused input.
+                    page.evaluate('managerBeginCache()')
+                    expect(field).to_be_enabled();expect(save).to_be_disabled()
+                    field.fill('CACHE EDIT');page.evaluate('managerFinishCache(false)')
+                    expect(field).to_have_value('CACHE EDIT');expect(save).to_be_enabled()
+                    self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchantOverride"),'EDITED SHOP')
+                    save.click();expect(save).to_be_disabled()
+                    self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchantOverride"),'CACHE EDIT')
+                    page.evaluate('managerBeginCache()');field.fill('STALE EDIT');field.press('Tab')
+                    page.evaluate('managerFinishCache(true)');expect(field).to_have_value('STALE EDIT');expect(save).to_be_disabled()
+                    expect(page.locator('#manage-validation')).to_contain_text('別端末で更新')
+                    self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].description"),'REMOTE EDIT')
+                    page.locator('#manage-clear-changes').click();expect(field).to_have_value('CACHE EDIT')
+                    expect(page.locator('#manage-rows input[aria-label="補足"]')).to_have_value('REMOTE EDIT')
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -3817,7 +3907,9 @@ export function fixtureMicrosoft(instance, user, id){
                       await import('finance-fixture/main.js');
                       const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
                       const rule={id:'fixed-rule-demo',pattern:'FIXED SHOP',mode:'exact',displayName:'',cardId:'smbc-nl',categoryId:'food',enabled:true,priority:100,fixedCost:{frequency:'monthly',state:'active',startOn:'2025-01-01'}};
-                      const rules=[rule];financeImportTest.rulesPicker([],rules,{assets:emptyAssets(),rules,records:[],categories:[]});
+                      const rules=[rule],{validateAssets}=await import('finance-fixture/cloud/assets.js');
+                      const assets=validateAssets({...emptyAssets(),fixedCosts:[{id:'legacy-fixture-contract',name:'旧契約',payment:'card',cardId:'smbc-nl',merchantKey:'smbc-nl|legacy fixture shop',frequency:'monthly',dayOfMonth:5,monthOfYear:null,weekday:null,startOn:'2020-01-01',endOn:null,categoryId:null,amount:1000,priceKind:'fixed',pricing:[{effectiveOn:'2020-01-01',amount:1000}],pauses:[],note:'',updatedAt:'2020-01-01T00:00:00Z'}]});
+                      financeImportTest.rulesPicker([],rules,{assets,rules,records:[],categories:[]});
                     }""")
                     checkbox=page.locator('#rule-fixed-cost');state=page.locator('#rule-fixed-state');back=page.locator('#rule-back-fixed-costs');confirm=page.locator('.finance-confirm-dialog')
                     self.assertTrue(back.is_hidden());self.assertTrue(checkbox.is_visible());self.assertTrue(state.is_hidden());self.assertTrue(page.locator('#rules-form .rules-advanced').evaluate('e=>!e.open'));self.assertTrue(page.locator('#rule-priority').is_hidden());self.assertTrue(page.locator('#rules-form .rules-advanced input[name=rule-mode-choice]').first.is_hidden());self.assertTrue(page.locator('#rules-form .rules-pattern-header').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1'));self.assertTrue(page.locator('#rule-pattern-add').evaluate("e=>e.parentElement===document.getElementById('rules-pick-merchant').parentElement&&e.textContent.trim()==='＋'"));self.assertTrue(state.locator('option[value="ended"]').evaluate('e=>e.disabled'))
@@ -3852,7 +3944,14 @@ export function fixtureMicrosoft(instance, user, id){
                     checkbox.check();page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===5')
                     page.locator('.rules-item').filter(has_text='FIXED SHOP').get_by_role('button',name='編集').click()
                     self.assertTrue(checkbox.is_checked());checkbox.uncheck();page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===6')
-                    self.assertEqual(page.evaluate('ruleFixture.state().registered'),[expected]);self.assertEqual(errors,[])
+                    self.assertEqual(page.evaluate('ruleFixture.state().registered'),[expected])
+                    page.evaluate('ruleFixture.beginHistoryCache()');page.evaluate('ruleFixture.openLegacy()')
+                    expect(page.locator('#rule-pattern')).to_have_value('legacy fixture shop');expect(page.locator('#rule-save')).to_be_disabled()
+                    page.locator('#rule-pattern').fill('LEGACY DRAFT');page.evaluate('ruleFixture.changeLegacy()');page.evaluate('ruleFixture.finishCache()')
+                    expect(page.locator('#rule-pattern')).to_have_value('LEGACY DRAFT');expect(page.locator('#rule-save')).to_be_enabled();page.locator('#rule-save').click()
+                    expect(page.locator('#rule-pattern')).to_have_value('LEGACY DRAFT');self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),6)
+                    page.locator('#rule-reset').click();page.evaluate('ruleFixture.openLegacy()');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===7')
+                    self.assertEqual(page.evaluate('ruleFixture.state().registered.find(r=>r.fixedCost?.legacyId)?.fixedCost.legacyId'),'legacy-fixture-contract');self.assertEqual(errors,[])
                 finally:context.close()
 
     @staticmethod
@@ -4106,8 +4205,11 @@ export function fixtureMicrosoft(instance, user, id){
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
                     page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("async()=>{await import('finance-fixture/main.js');financeImportTest.rulesPicker([],[]);}")
+                    page.evaluate('ruleFixture.beginCache()')
                     page.locator('#rules-category-jump').click();dialog=page.locator('#categories-dialog');name=dialog.locator('#rules-category-name');save=dialog.locator('#categories-dialog-save')
-                    expect(save).to_be_disabled();name.fill('新規分類テスト');expect(save).to_be_enabled()
+                    expect(save).to_be_disabled();name.fill('新規分類テスト');expect(save).to_be_disabled()
+                    self.assertEqual(page.evaluate('ruleFixture.state().categoryWrites'),0)
+                    page.evaluate('ruleFixture.finishCache()');expect(name).to_have_value('新規分類テスト');expect(save).to_be_enabled()
                     dialog.locator('#rules-category-color-picker').get_by_role('button',name='桃',exact=True).click()
                     save.click();expect(dialog).not_to_be_visible()
                     state=lambda:page.evaluate('ruleFixture.state()')
@@ -4123,7 +4225,13 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(save).to_be_enabled();page.evaluate('ruleFixture.failCategory(false)');save.click();expect(dialog).not_to_be_visible()
                     self.assertEqual(page.evaluate('ruleFixture.categoryAttempt()'),attempt)
                     self.assertEqual(state()['categoryWrites'],2);self.assertEqual(next(c for c in state()['definitions'] if c['name']=='新規分類テスト')['color'],'green')
-                    self.assertEqual(len([c for c in state()['definitions'] if c['name']=='一括分類テスト']),1);self.assertEqual(errors,[])
+                    self.assertEqual(len([c for c in state()['definitions'] if c['name']=='一括分類テスト']),1)
+                    page.evaluate('ruleFixture.beginCache()');page.locator('#rules-category-jump').click()
+                    field=dialog.get_by_role('textbox',name='新規分類テストの名前');field.fill('保持する分類名');expect(save).to_be_disabled()
+                    page.evaluate("()=>{const id=ruleFixture.state().definitions.find(c=>c.name==='新規分類テスト').id;ruleFixture.refreshCategory(id,{name:'REMOTE CATEGORY'});ruleFixture.finishCache();}")
+                    expect(field).to_have_value('保持する分類名');expect(save).to_be_enabled();save.click()
+                    expect(dialog.locator('#rules-category-status')).to_contain_text('カテゴリーが更新されました');expect(field).to_have_value('保持する分類名');self.assertEqual(state()['categoryWrites'],2)
+                    dialog.locator('#categories-dialog-cancel').click();page.get_by_role('button',name='破棄する',exact=True).click();expect(dialog).not_to_be_visible();self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_merchant_rule_inflight_form_protection(self):
@@ -4136,7 +4244,14 @@ export function fixtureMicrosoft(instance, user, id){
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
                     page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
                     page.evaluate("""async()=>{await import('finance-fixture/main.js');financeImportTest.rulesPicker([],[{id:'rule-demo',pattern:'SHOP',mode:'exact',displayName:'',cardId:null,enabled:true,priority:100,categoryId:null}]);}""")
+                    page.evaluate('ruleFixture.beginCache()')
                     page.locator('.rules-item').get_by_role('button',name='編集').click();field=page.locator('#rule-pattern');field.fill('UPDATED SHOP')
+                    self.assertTrue(page.locator('#rule-save').is_disabled());self.assertTrue(page.evaluate('ruleFixture.dirty()'))
+                    page.evaluate("ruleFixture.finishCache({pattern:'REMOTE SHOP'})")
+                    self.assertEqual(field.input_value(),'UPDATED SHOP');self.assertFalse(page.locator('#rule-save').is_disabled())
+                    page.locator('#rule-save').click()
+                    self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0);self.assertEqual(field.input_value(),'UPDATED SHOP')
+                    page.evaluate("ruleFixture.refreshRule('rule-demo',{pattern:'SHOP'})")
                     page.evaluate('''()=>{window.ruleListRenders=0;const list=document.getElementById('rules-list'),replace=list.replaceChildren.bind(list);list.replaceChildren=(...nodes)=>{window.ruleListRenders++;return replace(...nodes);};}''')
                     for fail in (True,False):
                         page.evaluate('ruleFixture.pauseRule()');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.rulePending()')
@@ -4174,8 +4289,8 @@ export function fixtureMicrosoft(instance, user, id){
                         async upsertOneTime(entry){await wait();(data.oneTime??=[]).push(validateOneTime(entry));writes.push('once');}};
                       const show=id=>{for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!==id);};
                       show('settings-view');document.getElementById('settings-card-disclosure').open=true;
-                      const cards=initCardSettings(()=>vault,()=>{}),assets=initAssetsSettings(()=>vault,()=>[],()=>{});assets.render();
-                      window.saveFixture={data,writes,show,refresh:()=>assets.render(),pending:()=>!!pending,finish(fail){const gate=pending;pending=null;fail?gate.reject(Error('synthetic write failure')):gate.resolve();}};
+                      const cached=structuredClone(data);vault.unlocked=false;const cards=initCardSettings(()=>vault,()=>{},()=>vault.unlocked?null:cached),assets=initAssetsSettings(()=>vault,()=>[],()=>{});assets.render();
+                      window.saveFixture={data,writes,show,refresh:()=>assets.render(),offline(){vault.unlocked=false;cards.render();},online(changed){vault.unlocked=true;if(changed)data.cardPreferences={'rakuten-mizuho':{name:'REMOTE CARD'}};cards.render();assets.render();},restore(){delete data.cardPreferences;cards.render();},pending:()=>!!pending,finish(fail){const gate=pending;pending=null;fail?gate.reject(Error('synthetic write failure')):gate.resolve();}};
                     }""")
                     def check_busy(form,field,save,after_fail=None):
                         original=field.input_value()
@@ -4187,13 +4302,21 @@ export function fixtureMicrosoft(instance, user, id){
                             page.evaluate('fail=>saveFixture.finish(fail)',fail);page.wait_for_function('(id)=>!document.getElementById(id).inert',arg=form.get_attribute('id'))
                             if fail:self.assertEqual(field.input_value(),original)
                     card=page.locator('#settings-card-form');panel=card.locator('.card-setting-item:visible');field=panel.get_by_label('表示名')
-                    card_save=page.locator('#settings-card-save');card_save.click()
+                    card_save=page.locator('#settings-card-save')
+                    expect(field).to_be_enabled();expect(card_save).to_be_disabled();field.fill('CACHE CARD DRAFT')
+                    page.evaluate('saveFixture.online(true)');expect(field).to_have_value('CACHE CARD DRAFT');expect(card_save).to_be_enabled()
+                    card_save.click();expect(page.locator('#toast')).to_contain_text('カード設定が更新されました')
+                    self.assertEqual(page.evaluate('saveFixture.writes'),[]);expect(field).to_have_value('CACHE CARD DRAFT')
+                    page.get_by_role('button',name='編集内容を破棄').click();page.get_by_role('button',name='破棄する',exact=True).click()
+                    page.evaluate('saveFixture.restore()');expect(field).to_have_value('')
+                    card_save.click()
                     expect(page.locator('#toast')).to_contain_text('変更はありません。')
                     self.assertFalse(page.evaluate('saveFixture.pending()'));self.assertEqual(page.evaluate('saveFixture.writes'),[])
                     field.fill('TEMPORARY');field.fill('');card_save.click()
                     expect(page.locator('#toast')).to_contain_text('変更はありません。')
                     self.assertFalse(page.evaluate('saveFixture.pending()'));self.assertEqual(page.evaluate('saveFixture.writes'),[])
-                    field.fill('編集カード')
+                    page.evaluate('saveFixture.offline()');field.fill('編集カード');expect(card_save).to_be_disabled()
+                    page.evaluate('saveFixture.online(false)');expect(field).to_have_value('編集カード')
                     def card_switch_blocked():
                         radios=card.locator('input[name="card-setting-selected"]');self.assertTrue(radios.evaluate_all('xs=>xs.filter(x=>!x.checked).every(x=>{x.focus();return document.activeElement!==x})'))
                     check_busy(card,field,page.locator('#settings-card-save'),card_switch_blocked)
@@ -4276,12 +4399,44 @@ export function fixtureMicrosoft(instance, user, id){
                       const data=emptyAssets();
                       data.recurring=[{id:'synthetic-recurring',name:'既存の定期入金',amount:1000,kind:'income',fromAccountId:null,toAccountId:'mizuho-bank',frequency:'monthly',dayOfMonth:20,monthOfYear:null,weekday:null,startOn:'2025-01-01',endOn:null,categoryId:null,enabled:true}];
                       data.oneTime=[{id:'synthetic-once',name:'既存の入金',amount:1000,kind:'income',fromAccountId:null,toAccountId:'cash-savings',date:new Date().toLocaleDateString('sv-SE'),status:'done',categoryId:null}];
-                      const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async upsertRecurring(entry,base){window.recurringSubmitted={entry,base:base?.document};},async upsertOneTime(entry,_funding,base){window.onceSubmitted={entry,base:base?.document};}};
+                      const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async setBalanceWarningLimits(limits,base){window.warningSubmitted={limits,base:base?.document};},async upsertRecurring(entry,base){window.recurringSubmitted={entry,base:base?.document};},async upsertOneTime(entry,_funding,base){window.onceSubmitted={entry,base:base?.document};}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
-                      const assets=initAssetsSettings(()=>vault,()=>[],()=>{});assets.render();window.assetEditFixture={data,render:()=>assets.render(),preserve:()=>assets.preserveRecoveryDrafts()};
+                      const cached={assets:structuredClone(data),rules:{format:'finance-merchant-rules-v1',rules:[],categories:[],deleted:[],conflicts:[]},payrollConfigured:false};vault.unlocked=false;
+                      const assets=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{},()=>{},undefined,()=>vault.unlocked?null:cached);assets.render();window.assetEditFixture={data,render:()=>assets.render(),preserve:()=>assets.preserveRecoveryDrafts(),online(){vault.unlocked=true;assets.render();}};
                       window.recurringScrollCalls=[];const original=Element.prototype.scrollIntoView;
                       Element.prototype.scrollIntoView=function(options){if(this.id==='assets-recurring-form')recurringScrollCalls.push(options);return original.call(this,options);};
                     }""")
+                    bank=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True)
+                    expect(bank).to_be_enabled();bank.fill('4567')
+                    page.locator('#balance-warning-panel > summary').click()
+                    threshold=page.locator('#balance-warning-rakuten-bank');threshold.fill('30000')
+                    expect(page.locator('#balance-warning-form button[type=submit]')).to_be_disabled()
+                    expect(page.get_by_role('button',name='楽天銀行の残高を保存')).to_be_disabled()
+                    expect(page.locator('#assets-recurring-list').get_by_role('button',name='削除')).to_be_disabled()
+                    page.locator('#assets-recurring-list').get_by_role('button',name='編集').click()
+                    page.locator('#assets-recurring-name').fill('CACHE RECURRING DRAFT')
+                    expect(page.locator('#assets-recurring-save')).to_be_disabled()
+                    page.locator('#assets-once-list').get_by_role('button',name='編集').click()
+                    page.locator('#assets-once-name').fill('CACHE ONCE DRAFT')
+                    expect(page.locator('#assets-once-save')).to_be_disabled()
+                    page.evaluate("assetEditFixture.data.recurring[0].amount=2000;assetEditFixture.data.balanceWarningLimits={'rakuten-bank':10000};assetEditFixture.online();assetEditFixture.preserve()")
+                    expect(page.locator('#assets-once-name')).to_have_value('CACHE ONCE DRAFT')
+                    expect(page.locator('#assets-once-save')).to_be_enabled()
+                    page.locator('#assets-once-save').click();page.wait_for_function('window.onceSubmitted')
+                    self.assertEqual(page.evaluate('onceSubmitted.base.oneTime[0].amount'),1000)
+                    self.assertEqual(page.evaluate('onceSubmitted.entry.name'),'CACHE ONCE DRAFT')
+                    page.evaluate('delete window.onceSubmitted')
+                    expect(bank).to_have_value('4567');expect(page.locator('#assets-recurring-name')).to_have_value('CACHE RECURRING DRAFT')
+                    expect(threshold).to_have_value('30000');page.locator('#balance-warning-form button[type=submit]').click()
+                    expect(page.locator('#toast')).to_contain_text('編集対象が更新されました');self.assertFalse(page.evaluate('!!window.warningSubmitted'))
+                    expect(threshold).to_have_value('30000');threshold.fill('0');page.evaluate('assetEditFixture.render()');expect(threshold).to_have_value('10000')
+                    page.locator('#balance-warning-panel > summary').click()
+                    page.locator('#assets-recurring-save').click()
+                    expect(page.locator('#toast')).to_contain_text('編集対象が更新されました')
+                    self.assertFalse(page.evaluate('!!window.recurringSubmitted'))
+                    expect(page.locator('#assets-recurring-name')).to_have_value('CACHE RECURRING DRAFT')
+                    page.locator('#assets-recurring-clear').click();bank.fill('')
+                    page.evaluate('assetEditFixture.data.recurring[0].amount=1000;assetEditFixture.render();recurringScrollCalls.length=0')
                     kind=page.locator('#assets-recurring-kind');source=page.locator('#assets-recurring-from');destination=page.locator('#assets-recurring-to')
                     self.assertEqual(kind.input_value(),'income');self.assertEqual(destination.input_value(),'rakuten-bank')
                     kind.select_option('transfer');self.assertEqual(source.input_value(),'rakuten-bank');self.assertEqual(destination.input_value(),'cash-savings')
@@ -4443,16 +4598,18 @@ export function fixtureMicrosoft(instance, user, id){
                       const records=[];for(let i=4;i>=1;i--){const p=new Date(d.getFullYear(),d.getMonth()-i,1).toLocaleDateString('sv-SE').slice(0,7);records.push({id:'candidate-'+i,statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:p,paymentDate:p+'-27',statedTotal:1200,confirmation:'confirmed',warnings:[],rows:[{id:'candidate-row-'+i,usedOn:p+'-02',merchant:'SYNTHETIC SERVICE',amount:1200}]}});}
                       const rules=[{id:'synthetic-rule',pattern:'SYNTHETIC SERVICE',mode:'exact',displayName:'合成サービス',cardId:null,enabled:true,priority:100,categoryId:'food'}];
                       const assets=emptyAssets(),source=()=>({assets,records,rules,categories:[{id:'food',name:'食費'},{id:'transport',name:'交通費'}],payroll:{ready:false,entries:[],syncedAt:null}});
-                      const subs=initSubscriptions({source,vault:()=>({unlocked:true}),onSaved:()=>{},openAccountSettings:()=>{},openCardRule:target=>{window.ruleTarget=target??{};if(target?.candidate){const draft=prepareCardFixedRule(source(),today,target);rules[0]={...draft.rule,fixedCost:draft.fixed};subs.render();}}});
+                      let online=false;const subs=initSubscriptions({source,vault:()=>online?{unlocked:true}:null,onSaved:()=>{},openAccountSettings:()=>{},openCardRule:target=>{window.ruleTarget=target??{};if(target?.candidate&&online){const draft=prepareCardFixedRule(source(),today,target);rules[0]={...draft.rule,fixedCost:draft.fixed};subs.render();}}});
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"],#assets-page'))node.classList.toggle('hidden',node.id!=='subscriptions-view');
                       document.getElementById('subscriptions-view').classList.remove('hidden');subs.selectCandidates();subs.render();
-                      window.fixedRuleTest={show:()=>{subs.render();},change:()=>{const last=records.at(-1);last.statement.statedTotal=2500;last.statement.rows[0].amount=2500;subs.render();},switchCard:()=>{const p=today.slice(0,7);rules[0].mode='prefix';rules.push({id:'specific-amazon-rule',pattern:'SYNTHETIC SERVICE NEW',mode:'exact',displayName:'新カード',cardId:'amazon',enabled:true,priority:100,categoryId:'transport'});records.push({id:'card-change',statement:{provider:'smbc',cardId:'amazon',sourceKind:'paste',sourceName:'synthetic',billingMonth:p,paymentDate:p+'-27',statedTotal:3200,confirmation:'confirmed',warnings:[],rows:[{id:'card-change-row',usedOn:today,merchant:'SYNTHETIC SERVICE NEW',amount:3200}]}});subs.render();},usage(){
+                      window.fixedRuleTest={connect:()=>{online=true;subs.render();},show:()=>{subs.render();},change:()=>{const last=records.at(-1);last.statement.statedTotal=2500;last.statement.rows[0].amount=2500;subs.render();},switchCard:()=>{const p=today.slice(0,7);rules[0].mode='prefix';rules.push({id:'specific-amazon-rule',pattern:'SYNTHETIC SERVICE NEW',mode:'exact',displayName:'新カード',cardId:'amazon',enabled:true,priority:100,categoryId:'transport'});records.push({id:'card-change',statement:{provider:'smbc',cardId:'amazon',sourceKind:'paste',sourceName:'synthetic',billingMonth:p,paymentDate:p+'-27',statedTotal:3200,confirmation:'confirmed',warnings:[],rows:[{id:'card-change-row',usedOn:today,merchant:'SYNTHETIC SERVICE NEW',amount:3200}]}});subs.render();},usage(){
                         rules.splice(1);rules[0].fixedCost={...rules[0].fixedCost,aggregation:'usage'};
                         records.splice(0);for(let i=3;i>=1;i--){const p=new Date(d.getFullYear(),d.getMonth()-i,1).toLocaleDateString('sv-SE').slice(0,7);const count=i===3?4:i===2?0:3;const rows=Array.from({length:count},(_,j)=>({id:'usage-'+i+'-'+j,usedOn:p+'-0'+(j+1),merchant:'SYNTHETIC SERVICE '+j,amount:500}));if(!count)rows.push({id:'other-'+i,usedOn:p+'-02',merchant:'OTHER',amount:100});records.push({id:'usage-record-'+i,statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:p,paymentDate:p+'-27',statedTotal:rows.reduce((n,r)=>n+r.amount,0),confirmation:'confirmed',warnings:[],rows}});}subs.render();
                       }};
                     }''')
+                    self.assertTrue(page.get_by_role('button',name='候補から除外',exact=True).is_disabled())
                     page.get_by_role('button',name='登録',exact=True).click()
                     self.assertEqual(page.evaluate('window.ruleTarget.candidate.cardId'),'smbc-nl')
+                    page.evaluate('fixedRuleTest.connect()');page.get_by_role('button',name='登録',exact=True).click()
                     page.get_by_role('button',name='登録済み',exact=False).click()
                     item=page.locator('.fixed-cost-item').filter(has_text='合成サービス')
                     self.assertIn('1,200',item.inner_text());self.assertIn('食費',item.inner_text())
@@ -5091,7 +5248,7 @@ export function fixtureMicrosoft(instance, user, id){
                 files.set('year:'+y,{id:'year:'+y,etag:'1',text:await encryptDocument({format:'finance-cloud-document-v1',records:[{id:'fixture-'+y,statement}],deleted:[],conflicts:[]},key,salt)});}
               const graph={async acquireVaultMutation(){if(locked)throw Error('busy');locked=true;return async()=>{locked=false;};},async inspectVaultMutationLock(){return {state:locked?'present':'absent',createdAt:null};},
                 async readFinanceIndex(){return read('index');},async writeFinanceIndex(t,r){return write('index',t,r);},setVaultDataSet(){},async readMerchantRules(){return null;},async readAssetSettings(){return null;},async readFinanceMetadata(k){return k==='index'?read('index'):null;},
-                async listYearFiles(){return years.map(y=>({year:y,id:read('year:'+y).id,etag:read('year:'+y).etag}));},async readYearVault(y){reads.push(y);return read('year:'+y);}};
+                async listYearFiles(){return years.map(y=>({year:y,id:read('year:'+y).id,etag:read('year:'+y).etag}));},async readYearVault(y){reads.push(y);return read('year:'+y);},async writeYearVault(y,text,ref){return write('year:'+y,text,ref);}};
               const vault=new LiveVault(graph);await vault.unlockBrowserKey({key,salt,dataSetId:null});reads.length=0;
               const selection={years:['2025','2026']};const first=vault.readDisplayYears(selection),same=vault.readDisplayYears(selection);await first;
               const scoped=await vault.readDisplayYears(selection),persisted=await decryptIndex(parseIndexEnvelope(read('index').text),key);
@@ -5100,10 +5257,23 @@ export function fixtureMicrosoft(instance, user, id){
               files.set('index',{id:'index',etag:'2',text:await encryptIndex(selected.index,key,salt,null,true)});
               const home=new LiveVault(graph);await home.openHomeWithBrowserKey({key,salt,dataSetId:null},'2026-12-01');
               const homeYears=home.scopedOpening.loadedYears,homeReads=[...reads];let blocked=false;try{home.records();}catch(e){blocked=true;}
-              reads.length=0;await home.completeScopedOpening();
-              return {shared:first===same,available:scoped.availableYears,loaded:scoped.loadedYears,baseline:vault.records().length,coverage:(persisted.coverage??[]).length,writes,reads:selectedReads,cold:[...selected.documents.keys()],locked,homeYears,homeReads,blocked,promoted:home.records().length,promotionReads:reads};
+              reads.length=0;await home.readDisplayYears({years:['2018']});
+              const cachedYears=home.displayCacheCandidate().snapshot().years.map(y=>y.year).sort(),historyReads=[...reads],stillScoped=!home.hasCompleteRecords;
+              reads.length=0;await home.completeScopedOpening();const promotionReads=[...reads],priorWrites=[...writes],promoted=home.records().length;
+              const storage=await import('finance-fixture/cloud/remembered-browser.js');
+              const account={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-verified-save'};
+              const remembered={key,salt,dataSetId:null},guard=storage.browserLockEpoch(localStorage);
+              await storage.rememberBrowserKey(account,remembered,guard);
+              let candidate=home.displayCacheCandidate();await storage.writeRememberedDisplayCache(account,remembered,candidate.snapshot,candidate.guard);
+              home.setDisplayMutationListener(async()=>{candidate=home.displayCacheCandidate();if(candidate)await storage.writeRememberedDisplayCache(account,remembered,candidate.snapshot,candidate.guard);});
+              const edit=home.records().find(r=>r.id==='fixture-2026');edit.statement.rows[0].merchant='UPDATED';
+              await home.saveBatch([{id:edit.id,statement:edit.statement}]);
+              home.lock();const saved=await storage.readRememberedDisplayCache(account,guard);
+              const immediatelyRestorable=saved?.years.find(y=>y.year==='2026')?.document.records[0].statement.rows[0].merchant==='UPDATED'&&saved?.years.some(y=>y.year==='2018');
+              await storage.forgetBrowserKey(account,guard);
+              return {immediatelyRestorable,shared:first===same,available:scoped.availableYears,loaded:scoped.loadedYears,baseline:vault.records().length,coverage:(persisted.coverage??[]).length,writes:priorWrites,reads:selectedReads,cold:[...selected.documents.keys()],locked,homeYears,homeReads,blocked,cachedYears,historyReads,stillScoped,promoted,promotionReads};
             }""")
-            self.assertEqual(result,{'shared':True,'available':['2018','2025','2026'],'loaded':['2025','2026'],'baseline':3,'coverage':0,'writes':[],'reads':['2018','2025','2026'],'cold':['2018','2025','2026'],'locked':False,'homeYears':['2025','2026'],'homeReads':['2025','2026'],'blocked':True,'promoted':3,'promotionReads':['2018']})
+            self.assertEqual(result,{'immediatelyRestorable':True,'shared':True,'available':['2018','2025','2026'],'loaded':['2025','2026'],'baseline':3,'coverage':0,'writes':[],'reads':['2018','2025','2026'],'cold':['2018','2025','2026'],'locked':False,'homeYears':['2025','2026'],'homeReads':['2025','2026'],'blocked':True,'cachedYears':['2018','2025','2026'],'historyReads':['2018'],'stillScoped':True,'promoted':3,'promotionReads':[]})
             self.assertFalse(errors,errors)
         finally:context.close()
 
@@ -5194,16 +5364,16 @@ export function fixtureMicrosoft(instance, user, id){
                       const {initAssetsSettings}=await import('finance-fixture/ui/assets-settings.js');
                       const {PayrollReadSession}=await import('finance-fixture/cloud/payroll-bridge.js');
                       const data=emptyAssets();data.payrollAutoPassphrase='synthetic-credential-a';
-                      let remote=data.payrollAutoPassphrase,revision=0,pending=null,changes=0;
+                      let remote=data.payrollAutoPassphrase,revision=0,pending=null,changes=0,credentialFailure=null,financeFailures=0;
                       const connects=[];
                       const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
-                        async readPayrollCredential(){return remote;},payrollReadClient(){return {};},loadArchivedReports:async()=>[[],null]};
+                        async readPayrollCredential(){if(credentialFailure)throw credentialFailure;return remote;},payrollReadClient(){return {};},loadArchivedReports:async()=>[[],null]};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
                       PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{connects.push(credential);const session={refresh:()=>new Promise((resolve,reject)=>pending=(fail=false)=>{pending=null;if(fail)reject(new Error('synthetic sync failure'));else resolve([result]);})};const items=await session.refresh();guard();return {session,items};};
                       const {initHome}=await import('finance-fixture/ui/home.js');
                       const {initMonthlyReports}=await import('finance-fixture/ui/monthly-reports.js');
-                      let home,reports;const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{changes++;home?.render();reports?.refreshSource();});ui.render();
+                      let home,reports;const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{changes++;home?.render();reports?.refreshSource();},undefined,undefined,undefined,undefined,undefined,()=>()=>{financeFailures++;});ui.render();
                       const source=()=>({records:[],rules:[],categories:[],assets:data,payroll:ui.payrollSnapshot()});
                       home=initHome({source,navigate(){}});home.render();
                       reports=initMonthlyReports({source:()=>({source:source()}),vault:()=>vault});reports.render();
@@ -5212,7 +5382,7 @@ export function fixtureMicrosoft(instance, user, id){
                       window.payrollRace={start(){task=ui.refreshPayroll();},finish(){pending();},fail(){pending(true);},manual(){document.getElementById('assets-payroll-connect').dispatchEvent(new Event('submit',{cancelable:true}));},waiting:()=>!!pending,settled:()=>task,
                         remote(value){remote=value;},local(value){data.payrollAutoPassphrase=value;ui.render();},
                         lock(){revision++;vault.unlocked=false;ui.reset();vault.unlocked=true;ui.render();},
-                        snapshot:()=>ui.payrollSnapshot(),busy:()=>ui.isBusy(),render:()=>home.render(),connects,changes:()=>changes};
+                        snapshot:()=>ui.payrollSnapshot(),busy:()=>ui.isBusy(),render:()=>home.render(),connects,changes:()=>changes,financeFailures:()=>financeFailures,failCredential(){credentialFailure=new Error('synthetic finance scope loss');}};
                     }''')
                     from playwright.sync_api import expect
                     submit=page.locator('#reports-content button.save-action')
@@ -5263,6 +5433,9 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate('payrollRace.finish()');page.evaluate('payrollRace.settled()')
                     self.assertTrue(page.evaluate('payrollRace.snapshot().ready'))
                     self.assertEqual(page.evaluate('payrollRace.connects'),['synthetic-credential-a','synthetic-credential-b','synthetic-credential-c','synthetic-credential-c'])
+                    self.assertEqual(page.evaluate('payrollRace.financeFailures()'),0)
+                    page.evaluate('payrollRace.failCredential();payrollRace.manual()');page.wait_for_function('!payrollRace.snapshot().loading')
+                    self.assertEqual(page.evaluate('payrollRace.financeFailures()'),1)
                     self.assertFalse(errors,errors)
                 finally:context.close()
 
@@ -5276,7 +5449,7 @@ export function fixtureMicrosoft(instance, user, id){
               const records=[1,2,3].map(i=>({id:'synthetic-'+i,statement:{provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'fixture',billingMonth:'2026-0'+i,paymentDate:'2026-0'+i+'-27',statedTotal:100,confirmation:'confirmed',warnings:[],rows:[{id:'row-'+i,usedOn:'2026-0'+i+'-01',merchant:'SHOP',amount:100}]}}));
               return financeImportTest.selectionRefresh(records);
             }""")
-            self.assertEqual(result,{'chosen':'synthetic-2','after':'synthetic-2','deleted':'synthetic-1'})
+            self.assertEqual(result,{'chosen':'synthetic-2','after':'synthetic-2','withImport':'synthetic-2','draftRetained':True,'deleted':'synthetic-1'})
         finally:context.close()
 
     def test_payroll_writer_busy_retries_without_discarding_income(self):
@@ -5435,6 +5608,356 @@ export function fixtureMicrosoft(instance, user, id){
                 self.assertEqual(size,[int(x) for x in icon['sizes'].split('x')])
         finally:
             context.close()
+
+    def test_display_cache_real_indexeddb_reopen_and_revocation(self):
+        page,context,errors=self.create_page()
+        try:
+            page.evaluate("""async()=>{
+              const m=await import('/dist/src/cloud/remembered-browser.js');
+              const a=await import('/dist/src/cloud/assets.js');
+              const cache=await import('/dist/src/cloud/display-cache.js');
+              const r=await import('/dist/src/cloud/merchant-rules.js');
+              const c={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-display-cache-e2e'};
+              const k={key:await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),salt:btoa(String.fromCharCode(...new Uint8Array(16).fill(6))),dataSetId:null};
+              const bytes=new TextEncoder().encode(`Finance remembered browser v1\\0${c.clientId}\\0${c.homeAccountId}`);
+              const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+              // Exercise an actual pre-existing v1 remembered key, not only a new database.
+              await new Promise((resolve,reject)=>{const q=indexedDB.open('finance-remembered-browser-key-v1',1);q.onupgradeneeded=()=>q.result.createObjectStore('keys',{keyPath:'id'});q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result,tx=db.transaction('keys','readwrite');tx.objectStore('keys').put({id,version:1,...k});tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>reject(tx.error);};});
+              const assets=a.emptyAssets();assets.payrollAutoPassphrase='synthetic cache credential';
+              const input={confirmedAt:Date.now(),index:{format:'finance-cloud-index-v1',years:['2026']},indexRef:{id:'index',etag:'revision'},files:[{year:'2026',id:'year',etag:'revision'}],years:[{year:'2026',document:{format:'finance-cloud-document-v1',records:[],deleted:[],conflicts:[]}}],assets,assetsRef:{id:'assets',etag:'revision'},rules:r.emptyRules(),rulesRef:null};
+              const guard=m.browserLockEpoch(localStorage);
+              if(!await m.writeRememberedDisplayCache(c,k,()=>cache.makeDisplayCache(input),guard))throw Error('cache write failed');
+              const cryptoModule=await import('/dist/src/cloud/cloud-crypto.js');
+              const rawYear={slot:'2026',id:'year',etag:'revision',text:await cryptoModule.encryptDocument(input.years[0].document,k.key,k.salt)};
+              if(!await m.writeRememberedEncryptedFiles(c,k,[rawYear],guard))throw Error('encrypted file cache write failed');
+              const income={confirmedAt:Date.now(),assetsRef:{id:'assets',etag:'revision'},identity:{indexId:'payroll-index',salt:k.salt,generation:null},years:['2026'],entries:[{id:'salary-one',employerId:'main',job:'main',paidOn:'2026-12-01',payPeriod:'2026-11',grossPay:230000,netPay:180000,taxablePay:220000,currency:'JPY',kind:'salary',revision:1}]};
+              if(!await m.writeRememberedPayrollCache(c,k,income,guard))throw Error('payroll cache write failed');
+              const raw=await new Promise((resolve,reject)=>{const q=indexedDB.open('finance-remembered-browser-key-v1',2);q.onsuccess=()=>{const db=q.result,tx=db.transaction('display');const get=tx.objectStore('display').get(id);get.onsuccess=()=>resolve(get.result);get.onerror=()=>reject(get.error);tx.oncomplete=()=>db.close();};q.onerror=()=>reject(q.error);});
+              if(Object.keys(raw).sort().join(',')!=='data,id,iv,keyOperationId,revision'||!(raw.data instanceof ArrayBuffer))throw Error('unexpected plaintext metadata');
+            }""")
+            page.reload()
+            self.assertTrue(page.evaluate("""async()=>{
+              const m=await import('/dist/src/cloud/remembered-browser.js');
+              const c={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-display-cache-e2e'};
+              const guard=m.browserLockEpoch(localStorage),snapshot=await m.readRememberedDisplayCache(c,guard);
+              if(!snapshot||snapshot.years[0].year!=='2026'||snapshot.years[0].document.records.length||!snapshot.payrollConfigured||'payrollAutoPassphrase' in snapshot.assets)return false;
+              if(await m.readRememberedDisplayCache({...c,homeAccountId:'synthetic-other-account'},guard))return false;
+              const key=await m.readBrowserKey(c),files=await m.readRememberedEncryptedFiles(c,key,guard);
+              if(files.length!==1||files[0].id!=='year'||files[0].etag!=='revision')return false;
+              const {OneDriveTestClient}=await import('/dist/src/cloud/onedrive-api.js');
+              const client=new OneDriveTestClient('synthetic token',async()=>{throw Error('unexpected remote body download');});
+              client.restoreVerifiedEncryptedReads(key.dataSetId,files);
+              if((await client.readListedYearVault({year:'2026',id:'year',etag:'revision'})).text!==files[0].text)return false;
+              const income=await m.readRememberedPayrollCache(c,guard);
+              if(income?.entries[0]?.netPay!==180000||await m.readRememberedPayrollCache({...c,homeAccountId:'synthetic-other-account'},guard))return false;
+              // A confirmed mutation hides the persisted old view, not its key.
+              if(!await m.invalidateRememberedDisplayCache(c,key,guard)||await m.readRememberedDisplayCache(c,guard))return false;
+              if(await m.writeRememberedDisplayCache(c,key,()=>snapshot,guard))return false;
+              const fresh={...snapshot,confirmedAt:Date.now()+1000,assetsRef:{id:'assets',etag:'revision-two'}};
+              if(!await m.writeRememberedDisplayCache(c,key,()=>fresh,guard,{from:income.assetsRef,to:fresh.assetsRef})||(await m.readRememberedDisplayCache(c,guard))?.confirmedAt!==fresh.confirmedAt)return false;
+              const rebound=await m.readRememberedPayrollCache(c,guard);
+              if(rebound?.assetsRef.etag!=='revision-two'||rebound.confirmedAt!==income.confirmedAt||rebound.entries[0].netPay!==180000)return false;
+              await m.invalidateRememberedPayrollCache(c,key,guard);
+              if(await m.readRememberedPayrollCache(c,guard)||!await m.readRememberedDisplayCache(c,guard)||await m.writeRememberedPayrollCache(c,key,income,guard))return false;
+              if(!await m.writeRememberedPayrollCache(c,key,{...income,confirmedAt:Date.now()+1000},guard))return false;
+              m.setManualLock(localStorage);
+              if(await m.readRememberedDisplayCache(c,guard)||(await m.readRememberedEncryptedFiles(c,key,guard)).length||await m.readRememberedPayrollCache(c,guard))return false;
+              await m.forgetBrowserKey(c);
+              const count=await new Promise((resolve,reject)=>{const q=indexedDB.open('finance-remembered-browser-key-v1',2);q.onsuccess=()=>{const db=q.result,tx=db.transaction('display'),get=tx.objectStore('display').count();get.onsuccess=()=>resolve(get.result);get.onerror=()=>reject(get.error);tx.oncomplete=()=>db.close();};q.onerror=()=>reject(q.error);});
+              return count===0&&await m.readBrowserKey(c)===null;
+            }"""))
+            self.assertFalse(errors,errors)
+        finally:context.close()
+
+    def test_startup_display_precedes_auth_and_lock_revokes_it(self):
+        # Normal Graph-backed startup generates the real IndexedDB caches; a
+        # later cold page deliberately stalls Microsoft authentication.
+        import mimetypes, re, json
+        from urllib.parse import unquote
+        from playwright.sync_api import expect
+        context=self.browser.new_context(viewport={'width':1100,'height':850},service_workers='block')
+        base=self.base+'/'
+        stalled=False
+        errors=[]
+        remote={}
+        folders=['','finance','finance/statements','finance/settings','finance/rules','payroll','payroll/statements']
+        for number,path in enumerate(folders):
+            remote[path]={'id':f'fixture-folder-{number}','name':path.rsplit('/',1)[-1],'folder':{'childCount':0}}
+        def item(path):
+            value=remote[path]
+            result={k:v for k,v in value.items() if k!='text'}
+            if 'text' in value:
+                result.update(size=len(value['text'].encode('utf-8')),**{'@microsoft.graph.downloadUrl':'https://fixture.1drv.com/'+value['id']})
+            return result
+        cors={'access-control-allow-origin':'*','access-control-allow-methods':'GET, OPTIONS','access-control-allow-headers':'authorization,content-type,if-none-match,cache-control,pragma,accept'}
+        def serve(route):
+            url=route.request.url;parsed=urlsplit(url)
+            if parsed.hostname=='graph.microsoft.com':
+                def reply(value,status=200):
+                    route.fulfill(status=status,headers=cors,content_type='application/json',body=json.dumps(value))
+                if route.request.method=='OPTIONS':return route.fulfill(status=204,headers=cors)
+                if route.request.method!='GET':
+                    errors.append('Unexpected fixture Graph write');return reply({},405)
+                if parsed.path=='/v1.0/me/drive/special/approot':return reply(item(''))
+                prefix='/v1.0/me/drive/items/'
+                if not parsed.path.startswith(prefix):
+                    errors.append('Unexpected fixture Graph path');return reply({},404)
+                tail=unquote(parsed.path[len(prefix):]);listing=tail.endswith('/children')
+                if listing:tail=tail[:-len('/children')].removesuffix(':')
+                parent,_,child=tail.partition(':/')
+                paths={v['id']:k for k,v in remote.items()}
+                path='/'.join(filter(None,[paths[parent],child])) if parent in paths else None
+                if path not in remote:return reply({'error':{'code':'itemNotFound'}},404)
+                if listing:
+                    return reply({'value':[item(p) for p in remote if p!=path and p.rpartition('/')[0]==path]})
+                return reply(item(path))
+            if parsed.hostname=='fixture.1drv.com':
+                value=next((v for v in remote.values() if v['id']==parsed.path.lstrip('/') and 'text' in v),None)
+                if value is None:return route.fulfill(status=404,headers=cors,body='')
+                return route.fulfill(status=200,headers=cors,content_type='application/octet-stream',body=value['text'])
+            if not url.startswith(base):return route.abort()
+            name=parsed.path.lstrip('/')
+            if name=='seed.html':return route.fulfill(status=200,content_type='text/html',body='<!doctype html><title>Fixture</title>')
+            if name=='vendor/msal/msal-browser.bundle.js':
+                init=("return new Promise((resolve,reject)=>{window.resolveFinanceAuth=resolve;window.rejectFinanceAuth=()=>reject(Object.assign(new Error('synthetic offline'),{errorCode:'network_error'}));const root=document.documentElement;root.dataset.fixtureAuthCount=String(Number(root.dataset.fixtureAuthCount||0)+1);root.dataset.fixtureAuthStalled='true';});" if stalled else 'return Promise.resolve();')
+                sdk="export class PublicClientApplication {initialize(){"+init+"} async handleRedirectPromise(){return null;} getAllAccounts(){return [{homeAccountId:'synthetic-startup-e2e'}];} getActiveAccount(){return this.active??null;} setActiveAccount(account){this.active=account;} async acquireTokenSilent(){return {account:this.active,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};}}"
+                return route.fulfill(status=200,content_type='text/javascript',body=sdk)
+            path=(ROOT/'dist'/(name or 'index.html')).resolve()
+            if not path.is_relative_to((ROOT/'dist').resolve()) or not path.is_file():return route.abort()
+            route.fulfill(status=200,content_type=mimetypes.guess_type(str(path))[0] or 'application/octet-stream',body=path.read_bytes())
+        context.route('**/*',serve)
+        try:
+            seed=context.new_page();seed.goto(base+'seed.html')
+            fixture=seed.evaluate('''async()=>{
+              const m=await import('/src/cloud/remembered-browser.js'),c=await import('/src/cloud/cloud-crypto.js'),a=await import('/src/cloud/assets.js'),r=await import('/src/cloud/merchant-rules.js'),mrg=await import('/src/cloud/merge.js'),layout=await import('/src/cloud/layout.js');
+              const account={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-startup-e2e'};
+              localStorage.setItem('finance-onedrive-public-client-id-v1',account.clientId);
+              localStorage.setItem('finance-msal-selected-account-v1:'+account.clientId,account.homeAccountId);
+              const key={key:await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),salt:btoa(String.fromCharCode(...new Uint8Array(16).fill(8))),dataSetId:null};
+              const op=m.beginBrowserRetention(localStorage);await m.rememberBrowserKey(account,key,op.check);op.resume();
+              const day=new Date().toLocaleDateString('sv-SE'),period=day.slice(0,7),year=day.slice(0,4),historic=String(Number(year)-8),oldMonth=historic+'-02';
+              const statement=month=>({provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'paste',sourceName:'synthetic startup',billingMonth:month,paymentDate:month+'-27',statedTotal:12345,confirmation:'confirmed',warnings:[],rows:[{id:'row',usedOn:month+'-01',merchant:'synthetic merchant',amount:12345}]});
+              const current={...mrg.emptyDocument(),records:[{id:'current',statement:statement(period)}]},past={...mrg.emptyDocument(),records:[{id:'past',statement:statement(oldMonth)}]};
+              const files=[{year:historic,id:'old-file',etag:'old-revision'},{year,id:'new-file',etag:'new-revision'}];
+              const assets=a.emptyAssets();assets.payrollAutoPassphrase='synthetic payroll credential';assets.birthMonth='2001-01';assets.cardPreferences={'rakuten-mizuho':{name:'SAMPLE CACHE CARD'}};
+              assets.snapshots=[{id:'synthetic-balance',accountId:'rakuten-bank',balance:987654,observedAt:new Date().toISOString()},{id:'synthetic-cash',accountId:'cash-savings',balance:100000,observedAt:new Date().toISOString()},{id:'synthetic-nisa',accountId:'nisa',balance:200000,observedAt:new Date().toISOString()}];
+              assets.oneTime=[{id:'cached-movement',name:'SAMPLE CACHE MOVEMENT',date:day,kind:'transfer',status:'planned',amount:1234,fromAccountId:'rakuten-bank',toAccountId:'cash-savings'}];
+              assets.recurring=[{id:'cached-cost',name:'SAMPLE CACHE CONTRACT',kind:'expense',fromAccountId:'rakuten-bank',toAccountId:null,frequency:'monthly',dayOfMonth:15,monthOfYear:null,weekday:null,startOn:year+'-01-01',endOn:null,categoryId:null,enabled:true,amount:1300}];
+              const index={format:'finance-cloud-index-v1',years:files.map(f=>f.year),coverage:[layout.describeYear(files[0],past),layout.describeYear(files[1],current)]};
+              const rules={...r.emptyRules(),rules:[{id:'cache-rule',pattern:'synthetic merchant',displayName:'SAMPLE CACHE SHOP',cardId:null,mode:'exact',enabled:true,priority:0}]};
+              const enc=new TextEncoder(),payrollSalt=c.freshSalt(),payrollKey=await c.deriveCloudKey(assets.payrollAutoPassphrase,payrollSalt);
+              const b64=bytes=>btoa(String.fromCharCode(...bytes));
+              async function payroll(kind,body){const iv=crypto.getRandomValues(new Uint8Array(12)),data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(kind==='index'?'Payroll OneDrive index v1':'Payroll OneDrive annual records v1')},payrollKey,enc.encode(JSON.stringify(body)));return JSON.stringify({format:'payroll-cloud-envelope-v1',kind,salt:payrollSalt,iterations:310000,iv:b64(iv),data:b64(new Uint8Array(data))});}
+              const fiscal=String(Number(year)-(Number(period.slice(5))<4?1:0));
+              const salary={id:101,revision:1,form:{targetMonth:period,paymentDate:period+'-01',job:'main',kind:'salary',net:'186543',gross:'230000',taxable:'220000'},originalId:'11111111-2222-4333-8444-555555555555',originalMonth:period,pdfSize:100,fileName:'synthetic-payroll.pdf'};
+              const graphFiles={};
+              function add(path,id,eTag,text){graphFiles[path]={id,eTag,name:path.split('/').at(-1),text};}
+              add('finance/index.enc','index','index-revision',await c.encryptIndex(index,key.key,key.salt,null,'v4'));
+              add('finance/statements/'+historic+'.enc','old-file','old-revision',await c.encryptDocument(past,key.key,key.salt));
+              add('finance/statements/'+year+'.enc','new-file','new-revision',await c.encryptDocument(current,key.key,key.salt));
+              add('finance/settings/assets.enc','assets','asset-revision',await c.encryptAssets(assets,key.key,key.salt));
+              add('finance/rules/merchants.enc','rules','rules-revision',await c.encryptRules(rules,key.key,key.salt));
+              add('payroll/index.enc','payroll-index','payroll-index-revision',await payroll('index',{format:'payroll-index-v2',years:[fiscal]}));
+              add('payroll/statements/'+fiscal+'.enc','payroll-year','payroll-year-revision',await payroll('year',{format:'payroll-annual-v1',records:[salary],deleted:[]}));
+              if(await m.readRememberedDisplayCache(account,()=>{})||await m.readRememberedPayrollCache(account,()=>{}))throw Error('unexpected pre-existing cache');
+              return {period:{current:period,historic:oldMonth},graphFiles};
+            }''')
+            remote.update(fixture['graphFiles']);period=fixture['period'];seed.close()
+            first=context.new_page();first.on('pageerror',lambda exc:errors.append(str(exc)))
+            first.goto(base,wait_until='domcontentloaded')
+            expect(first.locator('#home-content')).to_contain_text('987,654',timeout=20000)
+            expect(first.locator('#home-content')).to_contain_text('186,543',timeout=20000)
+            # Wait for the actual committed cache transactions, not a sleep or a
+            # manually injected display snapshot.
+            cached=first.evaluate('''async()=>{
+              const m=await import('/src/cloud/remembered-browser.js');
+              const account={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-startup-e2e'},guard=m.browserLockEpoch(localStorage);
+              for(let i=0;i<150;i++){
+                const display=await m.readRememberedDisplayCache(account,guard),payroll=await m.readRememberedPayrollCache(account,guard);
+                if(display&&payroll)return {income:payroll.entries.some(e=>e.netPay===186543),milestones:window.financePerformanceReport().startupMilestonesMs};
+                await new Promise(r=>setTimeout(r,100));
+              }
+              return null;
+            }''')
+            self.assertIsNotNone(cached,'ordinary synchronization must generate both caches')
+            self.assertTrue(cached['income']);self.assertIsNone(cached['milestones']['homeCache'])
+            for milestone in ['homeOnline','oneDriveVerified','payrollVerified']:
+                self.assertIsInstance(cached['milestones'][milestone],(int,float))
+            # A successful unchanged online refresh must retain the actual Home DOM.
+            expect(first.locator('#cloud-live-refresh')).to_be_enabled(timeout=15000)
+            before_refresh=first.evaluate('window.financePerformanceReport().requests["graph.get"]')
+            # This success is a transient info toast, not a persisted activity row.
+            # Observe the actual notification before clicking, even if Payroll
+            # immediately replaces it. Require new Graph traffic as well.
+            first.evaluate("""()=>{window.initialHomeMetrics=document.querySelector('#home-content .home-metrics');
+              const message=document.querySelector('#toast .activity-message');
+              const observer=new MutationObserver(()=>{if(message.textContent==='OneDriveから最新データを読み込みました。'){
+                document.documentElement.dataset.fixtureRefreshDone='true';observer.disconnect();}});
+              observer.observe(message,{childList:true,characterData:true,subtree:true});
+              document.getElementById('cloud-live-refresh').click();}""")
+            expect(first.locator('html')).to_have_attribute('data-fixture-refresh-done','true',timeout=20000)
+            self.assertGreater(first.evaluate('window.financePerformanceReport().requests["graph.get"]'),before_refresh)
+            self.assertTrue(first.evaluate("!!window.initialHomeMetrics && window.initialHomeMetrics===document.querySelector('#home-content .home-metrics')"))
+            first.close();stalled=True
+            page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)))
+            page.goto(base+'?v=2.8.0#home',wait_until='domcontentloaded')
+            expect(page.locator('html')).to_have_attribute('data-fixture-auth-stalled','true',timeout=15000)
+            expect(page.locator('#home-content')).to_contain_text('987,654',timeout=15000)
+            self.assertIn('12,345',page.locator('#home-content').inner_text())
+            expect(page.locator('#home-content')).to_contain_text('186,543',timeout=15000)
+            expect(page.locator('#home-content')).to_contain_text('給与：前回取得分を使用中')
+            self.assertIn('最新確認中',page.locator('#home-view .display-cache-notice').inner_text())
+            milestones=page.evaluate('()=>window.financePerformanceReport().startupMilestonesMs')
+            self.assertIsInstance(milestones['homeCache'],(int,float))
+            self.assertIsNone(milestones['homeOnline'])
+            self.assertIsNone(milestones['oneDriveVerified'])
+            self.assertIsNone(milestones['payrollVerified'])
+            missing_balance=page.evaluate('''async()=>{
+              const {homeOverview}=await import('/src/home/overview.js'),{emptyAssets}=await import('/src/cloud/assets.js');
+              const assets=emptyAssets();assets.payrollDepositAccount='rakuten-bank';
+              assets.snapshots=[{id:'r',accountId:'rakuten-bank',balance:100000,observedAt:'2026-12-20T00:00:00Z'},{id:'m',accountId:'mizuho-bank',balance:20000,observedAt:'2026-12-20T00:00:00Z'}];
+              const source={records:[],rules:[],categories:[],assets,payroll:{ready:true,stale:true,syncedAt:Date.parse('2026-12-25T00:00:00Z'),years:['2026'],entries:[]}};
+              const model=homeOverview(source,'2027-01-15');
+              return {rakuten:model.accounts.find(a=>a.id==='rakuten-bank').current,mizuho:model.accounts.find(a=>a.id==='mizuho-bank').current,monthEnd:model.monthEnd.rakuten};
+            }''')
+            self.assertEqual(missing_balance,{'rakuten':None,'mizuho':20000,'monthEnd':None})
+            page.evaluate("()=>{window.dispatchEvent(new Event('online'));window.dispatchEvent(new Event('focus'));window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));document.dispatchEvent(new Event('visibilitychange'));}")
+            expect(page.locator('html')).to_have_attribute('data-fixture-auth-count','1')
+            self.assertFalse(page.locator('#home-view').evaluate("el=>el.classList.contains('finance-cloud-gated')"))
+            self.assertFalse(page.locator('#manage-view').evaluate("el=>el.classList.contains('finance-cloud-gated')"))
+            self.assertFalse(page.locator('#import-view').evaluate("el=>el.classList.contains('finance-cloud-gated')"))
+            page.locator('#nav-import').evaluate('el=>el.click()')
+            csv='架空名義,****0000,三井住友カードＶＩＳＡ（ＮＬ）,,,\n2026/7/5,架空店舗,1300,1,1,1300\n,,,,,1300\n'
+            page.locator('#file-input').set_input_files({'name':'202608.csv','mimeType':'text/csv','buffer':csv.encode('utf-8')})
+            expect(page.locator('#amount-stated')).to_contain_text('1,300')
+            expect(page.locator('#import-payment-date')).to_be_enabled()
+            page.locator('#import-payment-date').fill('2026-08-10')
+            expect(page.locator('#import-payment-date')).to_have_value('2026-08-10')
+            expect(page.locator('#batch-import')).to_be_disabled()
+            self.assertTrue(page.locator('#reports-view').evaluate("el=>el.classList.contains('finance-cloud-gated')"))
+            page.locator('#nav-manage').evaluate('el=>el.click()')
+            expect(page.locator('#manage-list')).to_contain_text('SAMPLE CACHE CARD')
+            expect(page.locator('#manage-rows input[aria-label="利用先"]')).to_have_value('SAMPLE CACHE SHOP')
+            for selector in ['#manage-delete','#manage-save','#manage-manual-zero-open']:
+                expect(page.locator(selector)).to_be_disabled()
+            for selector in ['#manage-add-row','#manage-rows input[aria-label="利用先"]','#manage-payment']:
+                expect(page.locator(selector)).to_be_enabled()
+            manager_field=page.locator('#manage-rows input[aria-label="利用先"]')
+            manager_field.fill('CACHE STATEMENT DRAFT');manager_field.press('Tab')
+            expect(page.locator('#manage-save')).to_be_disabled()
+            expect(page.locator('#manage-clear-changes')).to_be_enabled()
+            page.locator('#manage-clear-changes').click();expect(manager_field).to_have_value('SAMPLE CACHE SHOP')
+            page.locator('#manage-period').evaluate("(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));}",period['historic'])
+            expect(page.locator('#manage-list')).to_contain_text('この期間の明細は未取得です')
+            expect(page.locator('#manage-rows input')).to_have_count(0)
+            page.locator('#manage-period').evaluate("(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));}",period['current'])
+            expect(page.locator('#manage-list')).to_contain_text('SAMPLE CACHE CARD')
+            page.locator('#nav-rules').evaluate('el=>el.click()')
+            expect(page.locator('#rules-list')).to_contain_text('SAMPLE CACHE SHOP')
+            self.assertFalse(page.locator('#rules-form').evaluate('el=>el.inert'))
+            expect(page.locator('#rules-list .rules-item-actions button').first).to_be_enabled()
+            page.locator('#rules-list .rules-item-actions button').first.click()
+            page.locator('#rule-pattern').fill('CACHE RULE DRAFT')
+            expect(page.locator('#rule-save')).to_be_disabled()
+            page.locator('#rules-search').fill('not-present')
+            expect(page.locator('#rules-list')).not_to_contain_text('SAMPLE CACHE SHOP')
+            page.locator('#rules-search').fill('')
+            page.locator('#rules-category-jump').click();expect(page.locator('#categories-dialog')).to_be_visible()
+            page.locator('#rules-category-name').fill('CACHE CATEGORY DRAFT');expect(page.locator('#categories-dialog-save')).to_be_disabled()
+            page.locator('#categories-dialog-cancel').click();page.get_by_role('button',name='破棄する',exact=True).click()
+            page.locator('#rules-pick-merchant').click();expect(page.locator('#recent-merchants-dialog')).to_be_visible()
+            page.locator('#recent-merchants-period').fill(period['historic']);expect(page.locator('#recent-merchants-list')).to_contain_text('この期間の明細は未取得です')
+            page.locator('#recent-merchants-close').click()
+            page.locator('#nav-settings').evaluate('el=>el.click()')
+            page.locator('#settings-card-disclosure > summary').click()
+            expect(page.locator('#settings-card-list')).to_contain_text('SAMPLE CACHE CARD')
+            expect(page.locator('#settings-card-save')).to_be_disabled()
+            card_field=page.locator('#settings-card-list .card-setting-item:visible').get_by_label('表示名')
+            expect(card_field).to_be_enabled();card_field.fill('CACHE CARD DRAFT')
+            expect(page.locator('#assets-birth-month')).to_have_value('2001-01')
+            page.locator('#nav-assets').evaluate('el=>el.click()')
+            expect(page.locator('#assets-page .display-cache-notice')).to_be_visible()
+            expect(page.locator('#assets-account-main')).to_contain_text('987,654')
+            expect(page.locator('#assets-once-list')).to_contain_text('SAMPLE CACHE MOVEMENT')
+            expect(page.locator('#assets-once-add')).to_be_enabled()
+            self.assertFalse(page.locator('#assets-account-main .assets-balance-form').first.evaluate('el=>el.inert'))
+            bank=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True)
+            bank.fill('12345');expect(page.get_by_role('button',name='楽天銀行の残高を保存')).to_be_disabled()
+            page.locator('#assets-once-add').click();expect(page.locator('#assets-once-dialog')).to_be_visible()
+            page.locator('#assets-once-name').fill('CACHE MOVEMENT DRAFT')
+            expect(page.locator('#assets-once-save')).to_be_disabled()
+            page.locator('#assets-once-cancel').click();page.get_by_role('button',name='破棄する',exact=True).click()
+            expect(page.locator('#assets-once-dialog')).not_to_be_visible()
+            page.locator('#nav-future').evaluate('el=>el.click()')
+            expect(page.locator('#future-results .future-chart-svg')).to_be_visible(timeout=15000)
+            page.locator('#nav-subscriptions').evaluate('el=>el.click()')
+            expect(page.locator('#subscriptions-content')).to_contain_text('SAMPLE CACHE CONTRACT')
+            expect(page.locator('#subscriptions-content .fixed-cost-registration-actions button').first).to_be_enabled()
+            expect(page.locator('#subscriptions-content .fixed-cost-item-actions button').first).to_be_enabled()
+            page.locator('#subscriptions-content .fixed-cost-item-actions button').first.click()
+            expect(page.locator('.fixed-cost-dialog')).to_be_visible()
+            page.locator('.fixed-cost-dialog [name="note"]').fill('CACHE COST DRAFT')
+            expect(page.locator('.fixed-cost-dialog').get_by_role('button',name='保存',exact=True)).to_be_disabled()
+            page.locator('.fixed-cost-dialog').get_by_role('button',name='閉じる',exact=True).click()
+            page.get_by_role('button',name='破棄する',exact=True).click()
+            page.locator('#nav-summary').evaluate('el=>el.click()')
+            expect(page.locator('#monthly-content')).to_contain_text('12,345',timeout=15000)
+            expect(page.locator('#monthly-content')).to_contain_text('186,543',timeout=15000)
+            page.locator('#monthly-period').evaluate("(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));}",period['historic'])
+            expect(page.locator('#monthly-content')).to_contain_text('この期間の明細は未取得です',timeout=15000)
+            self.assertNotIn('12,345',page.locator('#monthly-content').inner_text())
+            page.locator('#nav-home').evaluate('el=>el.click()')
+            page.evaluate("window.initialHomeMetrics=document.querySelector('#home-content .home-metrics')")
+            page.evaluate('window.rejectFinanceAuth()')
+            expect(page.locator('#home-view .display-cache-notice')).to_contain_text('最新未確認',timeout=15000)
+            self.assertIn('987,654',page.locator('#home-content').inner_text())
+            self.assertTrue(page.evaluate("!!window.initialHomeMetrics && window.initialHomeMetrics===document.querySelector('#home-content .home-metrics')"))
+            self.assertFalse(page.locator('#cloud-connect-dialog').evaluate('el=>el.open'))
+            page.locator('#nav-import').evaluate('el=>el.click()')
+            expect(page.locator('#amount-stated')).to_contain_text('1,300')
+            expect(page.locator('#import-payment-date')).to_have_value('2026-08-10')
+            expect(page.locator('#batch-import')).to_be_disabled()
+            page.locator('#nav-rules').evaluate('el=>el.click()');expect(page.locator('#rule-pattern')).to_have_value('CACHE RULE DRAFT')
+            page.locator('#nav-settings').evaluate('el=>el.click()');expect(card_field).to_have_value('CACHE CARD DRAFT')
+            # Close/reopen, then lock from another tab while auth is stalled.
+            page.close();page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)))
+            page.goto(base,wait_until='domcontentloaded')
+            expect(page.locator('#home-content')).to_contain_text('987,654',timeout=15000)
+            page.locator('#nav-manage').evaluate('el=>el.click()')
+            expect(page.locator('#manage-list')).to_contain_text('SAMPLE CACHE CARD')
+            page.locator('#manage-rows input[aria-label="利用先"]').fill('LOCKED STATEMENT DRAFT')
+            page.locator('#manage-rows input[aria-label="利用先"]').press('Tab')
+            page.locator('#nav-rules').evaluate('el=>el.click()')
+            expect(page.locator('#rules-list')).to_contain_text('SAMPLE CACHE SHOP')
+            page.locator('#nav-settings').evaluate('el=>el.click()')
+            expect(page.locator('#settings-card-list')).to_contain_text('SAMPLE CACHE CARD')
+            page.locator('#settings-card-disclosure > summary').click();page.locator('#settings-card-list .card-setting-item:visible').get_by_label('表示名').fill('LOCKED CARD DRAFT')
+            page.locator('#nav-rules').evaluate('el=>el.click()');page.locator('#rules-list .rules-item-actions button').first.click();page.locator('#rule-pattern').fill('LOCKED RULE DRAFT')
+            page.locator('#rules-category-jump').click();page.locator('#rules-category-name').fill('LOCKED CATEGORY DRAFT')
+            page.locator('#nav-home').evaluate('el=>el.click()')
+            other=context.new_page();other.goto(base+'seed.html')
+            other.evaluate("async()=>{const m=await import('/src/cloud/remembered-browser.js');m.setManualLock(localStorage);m.notifyOtherFinanceTabs(localStorage);}")
+            expect(page.locator('#home-view')).to_have_class(re.compile(r'\bfinance-cloud-gated\b'),timeout=15000)
+            expect(page.locator('#home-content')).not_to_contain_text('987,654',timeout=15000)
+            expect(page.locator('#monthly-content')).not_to_contain_text('12,345',timeout=15000)
+            expect(page.locator('#assets-account-main')).not_to_contain_text('987,654')
+            expect(page.locator('#assets-once-list')).not_to_contain_text('SAMPLE CACHE MOVEMENT')
+            expect(page.locator('#subscriptions-content')).not_to_contain_text('SAMPLE CACHE CONTRACT')
+            expect(page.locator('#future-results .future-chart-svg')).to_have_count(0)
+            expect(page.locator('#manage-list')).not_to_contain_text('SAMPLE CACHE CARD')
+            expect(page.locator('#manage-rows input')).to_have_count(0)
+            expect(page.locator('#rules-list')).not_to_contain_text('SAMPLE CACHE SHOP')
+            expect(page.locator('#settings-card-list')).not_to_contain_text('SAMPLE CACHE CARD')
+            expect(page.locator('#rule-pattern')).to_have_value('')
+            expect(page.locator('#categories-dialog')).not_to_be_visible();expect(page.locator('#rules-category-name')).to_have_value('')
+            self.assertNotIn('LOCKED CARD DRAFT',page.locator('#settings-card-list input').evaluate_all('xs=>xs.map(x=>x.value)'))
+            expect(page.locator('#assets-birth-month')).to_have_value('')
+            page.reload(wait_until='domcontentloaded')
+            expect(page.locator('html')).to_have_attribute('data-finance-ready','true',timeout=15000)
+            self.assertTrue(page.locator('#home-view').evaluate("el=>el.classList.contains('finance-cloud-gated')"))
+            expect(page.locator('#home-content')).not_to_contain_text('987,654',timeout=15000)
+            self.assertFalse(errors,errors)
+        finally:context.close()
 
     def test_remembered_browser_cross_tab_lock_after_commit(self):
         # Same-origin secure-context IndexedDB and storage events; no account or Finance data.

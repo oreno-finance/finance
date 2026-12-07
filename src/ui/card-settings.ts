@@ -4,7 +4,7 @@ import {requestConfirmation,cancelConfirmation,confirmationPending} from './moda
  * Card preference writes remain a single encrypted OneDrive assets update. */
 import {CARDS} from '../models/types.js';
 import {DEFAULT_POINT_RATES,editPointRate,type PointRateEditMode} from '../summary/point-benefits.js';
-import {validateCardPreferences,type CardPreference,type AssetAccountId} from '../cloud/assets.js';
+import {validateCardPreferences,type CardPreference,type AssetAccountId,type AssetsDocument} from '../cloud/assets.js';
 import {editCardPaymentTiming,paymentTimingForMonth,type CardPaymentTiming,type PaymentTimingEditMode} from '../importers/payment-date.js';
 import {CloudWriteUncertainError,type LiveVault,type AssetEditBase} from '../cloud/live-vault.js';
 import { showActivity, simpleActivity } from './activity-feedback.js';
@@ -26,7 +26,7 @@ function dayInput(value:string):HTMLInputElement{
 }
 interface Controls {name:HTMLInputElement;mode:HTMLSelectElement;month:HTMLSelectElement;day:HTMLInputElement;
  paymentMonth:HTMLSelectElement;paymentDay:HTMLInputElement;paymentEffective:HTMLInputElement;initialPayment:string;paymentMode?:HTMLSelectElement;expectedPaymentFuture?:string;rate:HTMLInputElement;effectiveOn:HTMLInputElement;debit:HTMLSelectElement;panel:HTMLElement;rateMode?:HTMLSelectElement;expectedFuture?:string;initialRate:string;initialDay:string}
-export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):CardSettingsUi{
+export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void,getDisplayAssets:()=>Omit<AssetsDocument,'payrollAutoPassphrase'>|null=()=>null):CardSettingsUi{
   const form=document.getElementById('settings-card-form') as HTMLFormElement;
   const list=document.getElementById('settings-card-list')!;
   const save=document.getElementById('settings-card-save') as HTMLButtonElement;
@@ -34,6 +34,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
   if(!form||!list||!save||!status)throw new Error('カード設定画面を表示できません。');
   let owner:LiveVault|null=null,busy=false,dirty=false,selectedCardId=CARDS[0]!.id;
   let configurationBaseline='',draftBaseline='',epoch=0,recoveryBase:AssetEditBase|undefined;
+  let draftFromCache=false;
   const confirmationOwner={};
   const discard=make('button','secondary-action','編集内容を破棄');discard.type='button';discard.hidden=true;save.after(discard);
   const fields=(row:Controls)=>({name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,paymentEffective:row.paymentEffective,paymentMode:row.paymentMode,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
@@ -46,16 +47,18 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
   const updateDirty=()=>{dirty=draftSnapshot()!==draftBaseline;discard.hidden=!dirty;};
   discard.addEventListener('click',async()=>{
     const vault=getVault(),revision=epoch,draft=fingerprint();
-    if(!vault?.unlocked||busy||!dirty||confirmationPending())return;
+    if((!vault?.unlocked&&!getDisplayAssets())||busy||!dirty||confirmationPending())return;
     if(!await requestConfirmation({owner:confirmationOwner,title:'カード設定の編集を破棄しますか？',message:'未保存のカード設定を破棄し、最新の設定を表示します。',acceptLabel:'破棄する',cancelLabel:'編集を続ける',destructive:true}))return;
-    if(revision!==epoch||getVault()!==vault||!vault.unlocked||busy||!dirty||fingerprint()!==draft)return;
+    if(revision!==epoch||getVault()!==vault||(!vault?.unlocked&&!getDisplayAssets())||busy||!dirty||fingerprint()!==draft)return;
     dirty=false;status.textContent='';render();
   });
   const rows=new Map<string,Controls>();
   function render(base?:AssetEditBase):void {
-    const vault=getVault();if(owner===vault&&dirty)return;
-    owner=vault;dirty=false;recoveryBase=base;discard.hidden=true;
-    const settings=vault?.unlocked?(base?.document??vault.assetSettings()):undefined;
+    const vault=getVault(),cached=vault?.unlocked?null:getDisplayAssets();
+    // Retain the actual form and its original comparison baseline across startup.
+    if(dirty&&(vault?.unlocked||cached)&&(owner===vault||draftFromCache)){owner=vault;save.disabled=!vault?.unlocked||busy;return;}
+    owner=vault;dirty=false;recoveryBase=base;discard.hidden=true;draftFromCache=!!cached;
+    const settings=vault?.unlocked?(base?.document??vault.assetSettings()):cached??undefined;
     const prefs=settings?.cardPreferences??{},debitAccounts=settings?.cardDebitAccounts??{};
     configurationBaseline=JSON.stringify([prefs,debitAccounts,settings?.cardDebitAccountHistory??{}]);
     list.replaceChildren();rows.clear();
@@ -119,7 +122,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
         for(const change of pref.paymentHistory){
           const label=change.timing?`${change.timing.monthOffset?'請求翌月':'請求月'} ${change.timing.day}日`:'未設定';
           const entry=make('button','secondary-action',`${change.effectiveMonth}〜 ${label}`);entry.type='button';
-          entry.addEventListener('click',()=>{if(paymentMode){paymentMode.value=change.effectiveMonth===expectedPaymentFuture?'replace':'change';paymentMode.dispatchEvent(new Event('change'));}paymentEffective.value=change.effectiveMonth;paymentMonth.value=String(change.timing?.monthOffset??0);paymentDay.value=change.timing?String(change.timing.day):'';updateDirty();});history.append(entry);
+          entry.disabled=!settings;entry.addEventListener('click',()=>{if(!getVault()?.unlocked&&!getDisplayAssets())return;if(paymentMode){paymentMode.value=change.effectiveMonth===expectedPaymentFuture?'replace':'change';paymentMode.dispatchEvent(new Event('change'));}paymentEffective.value=change.effectiveMonth;paymentMonth.value=String(change.timing?.monthOffset??0);paymentDay.value=change.timing?String(change.timing.day):'';updateDirty();});history.append(entry);
         }payment.append(history);
       }
       panel.append(payment);
@@ -137,7 +140,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
       effectiveOn.min=effectiveOn.value;
       rateEdit.append(field('適用日',effectiveOn));
       let rateMode:HTMLSelectElement|undefined,expectedFuture:string|undefined;
-      if(vault?.unlocked){
+      if(settings){
         const day=effectiveOn.value,history=pref?.pointRateHistory??[];
         const disclosure=make('details','card-setting-rate-history-list');disclosure.append(make('summary','','還元率の変更履歴'));
         const active=history.length?Math.max(0,history.reduce((last,x,i)=>x.effectiveOn<=day?i:last,-1)):-1;
@@ -179,12 +182,13 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
     list.append(picker,panels);if(!CARDS.some(c=>c.id===selectedCardId))selectedCardId=CARDS[0]!.id;
     activate(selectedCardId);
     for(const control of panels.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')){
-      if(!vault?.unlocked)control.disabled=true;
+      if(!settings)control.disabled=true;
     }
     draftBaseline=draftSnapshot();
     save.disabled=!vault?.unlocked||busy;
   }
   const markDirty=(event:Event)=>{
+    if(!getVault()?.unlocked&&!getDisplayAssets())return;
     if(event.target instanceof HTMLInputElement&&event.target.matches('.card-setting-choice input[type="radio"]'))return;
     updateDirty();status.textContent='';
   };
@@ -197,6 +201,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
       try{
         const settings=recoveryBase?.document??vault.assetSettings(),prior=settings.cardPreferences??{};
         if(JSON.stringify([prior,settings.cardDebitAccounts??{},settings.cardDebitAccountHistory??{}])!==configurationBaseline)throw new Error('カード設定が更新されました。最新情報を確認して編集し直してください。');
+        if(draftFromCache){recoveryBase=vault.captureAssetEditBase();draftFromCache=false;}
         // An untouched local draft is not a request to confirm remote state.
         // Recovery and explicit schedule changes must still use the save path.
         if(draftSnapshot()===draftBaseline&&!recoveryBase&&!vault.hasUnconfirmedSettings){
@@ -267,5 +272,5 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void):C
       finally{busy=false;form.inert=false;save.disabled=!getVault()?.unlocked;}
     })();
   });
-  render();return{render,preserveRecoveryDrafts:()=>{const vault=getVault();if(dirty&&vault?.unlocked&&!recoveryBase)recoveryBase=vault.captureAssetEditBase();},reset:()=>{epoch++;cancelConfirmation(confirmationOwner);dirty=false;status.textContent='';render();},isDirty:()=>dirty,isBusy:()=>busy||confirmationPending(confirmationOwner)};
+  render();return{render,preserveRecoveryDrafts:()=>{const vault=getVault();if(dirty&&vault?.unlocked&&!recoveryBase&&!draftFromCache)recoveryBase=vault.captureAssetEditBase();},reset:()=>{epoch++;cancelConfirmation(confirmationOwner);dirty=false;status.textContent='';render();},isDirty:()=>dirty,isBusy:()=>busy||confirmationPending(confirmationOwner)};
 }

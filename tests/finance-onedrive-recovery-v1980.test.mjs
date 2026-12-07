@@ -43,7 +43,7 @@ test('every data menu delegates to a shared connection gate while settings stays
   for(const id of IDs)assert.match(gate,new RegExp(`id:'${id}'`));
   assert.match(source,/syncFinanceCloudGates\(\{/);
   assert.match(source,/const notice=cloudConnectionNotice\(\)/);
-  assert.match(gate,/view\.classList\.toggle\('finance-cloud-gated',state\.blocked\)/);
+  assert.match(gate,/view\.classList\.toggle\('finance-cloud-gated',blocked\)/);
   assert.match(gate,/appendAction\(actions,'設定を開く',state\.onSettings\)/);
   assert.match(gate,/appendAction\(actions,'保管庫を解除',state\.onUnlock,true\)/);
   assert.match(gate,/appendAction\(actions,'Microsoft認証をやり直す',state\.onReauthenticate\)/);

@@ -62,16 +62,18 @@ test('利用先ルール削除は確認後の同一内容と編集中の入力�
   }
 });
 test('カテゴリーの変更破棄は元の下書きだけを対象とし、キャンセルと再編集を保持する',async()=>{
-  for(const scenario of ['cancel','edit','lock','ok','typed']){
+  for(const scenario of ['cancel','edit','lock','ok','typed','cached','promoted']){
     const draft=[{id:'category-a',name:'テスト'}];const vault={unlocked:true};
     const h=harness(extract('async function closeCategoryDialog(', 'async function saveCategoryDialog('),{
-      categorySaving:false,categoryDraft:draft,categoryBaseline:[],categoryBatchChanged:()=>scenario!=='typed',categoryPlan:()=>({}),liveVault:vault,
+      categorySaving:false,categoryDraft:draft,categoryBaseline:[],categoryBatchChanged:()=>scenario!=='typed',categoryPlan:()=>({}),liveVault:vault,canWriteOnline:()=>vault.unlocked,cacheOnly:()=>!vault.unlocked,
     });
     if(scenario==='typed')h.$('rules-category-name').value='未追加';
+    if(scenario==='cached'||scenario==='promoted')vault.unlocked=false;
     const pending=h.context.closeCategoryDialog();assert.equal(h.prompts.length,1);
     if(scenario==='edit')draft[0].name='新しい入力';if(scenario==='lock')h.env.lockSequence++;
+    if(scenario==='promoted')vault.unlocked=true;
     h.answer(scenario!=='cancel');await pending;
-    const closed=scenario==='ok'||scenario==='typed';assert.equal(h.$('categories-dialog').open,!closed);assert.equal(h.env.categoryDraft,closed?null:draft);
+    const closed=['ok','typed','cached','promoted'].includes(scenario);assert.equal(h.$('categories-dialog').open,!closed);assert.equal(h.env.categoryDraft,closed?null:draft);
   }
 });
 test('一括破棄の承認は下書きと解析失敗の同じ集合にだけ適用する',async()=>{

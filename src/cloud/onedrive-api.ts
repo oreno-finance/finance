@@ -1,12 +1,13 @@
 /** Microsoft Graph API client for the encrypted Finance vault and connectivity checks. */
-import { traceFinanceOperation, countFinanceRequest, countFinanceStatus, countFinanceRetry, measureFinancePhase } from './performance-diagnostics.js';
+import { traceFinanceOperation, countFinanceRequest, countFinanceStatus, countFinanceRetry, countFinanceCacheState, measureFinancePhase } from './performance-diagnostics.js';
 import { FINANCE_DIR, PAYROLL_DIR, checkBucket, checkOriginalMonth, originalParts } from './layout.js';
 import { asSnapshots, isSnapshotName, MAX_SNAPSHOT_BYTES, snapshotName, validateBackupText, type VaultSnapshot } from './vault-snapshots.js';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 /** MSAL owns token caching and refreshing. Only Graph requests may ask for tokens. */
-export type GraphTokenSource = string | ((forceRefresh?:boolean)=>Promise<string>);
+export type GraphTokenSource = string | ((forceRefresh?:boolean,rejectedToken?:string)=>Promise<string>);
 
 interface DriveItem { id: string; name?: string; size?: number; eTag?: string; folder?: {childCount?:number}; createdDateTime?: string; '@microsoft.graph.downloadUrl'?: string }
+export interface VerifiedEncryptedFile {slot:string;id:string;etag:string;text:string}
 export interface CleanupFile { id:string; name:string; etag:string }
 export interface DatedOriginalFile extends CleanupFile { year:string; month:string }
 export interface CleanupSnapshot extends CleanupFile { size:number; createdDateTime:string }
@@ -241,8 +242,9 @@ export class OneDriveTestClient {
   private readonly encryptedReadCache=new Map<string,{text:string;id:string;etag:string}>();
   private readonly encryptedReadJobs=new Map<string,Promise<{text:string;id:string;etag:string}|null>>();
   private encryptedReadEpoch=0;
+  private readonly restoredReadKeys=new Set<string>();
   private rememberEncrypted(key:string,value:{text:string;id:string;etag:string}):void {
-    this.encryptedReadCache.delete(key);
+    this.encryptedReadCache.delete(key);this.restoredReadKeys.delete(key);
     const limit=OneDriveTestClient.MAX_ENCRYPTED_CACHE_BYTES;
     if(value.text.length*2>limit)return;
     this.encryptedReadCache.set(key,value);
@@ -251,13 +253,31 @@ export class OneDriveTestClient {
       const oldest=this.encryptedReadCache.keys().next().value;
       if(oldest===undefined)break;
       total-=this.encryptedReadCache.get(oldest)!.text.length*2;
-      this.encryptedReadCache.delete(oldest);
+      this.encryptedReadCache.delete(oldest);this.restoredReadKeys.delete(oldest);
     }
   }
+  /** Only Finance year shards and merchant rules may persist. Assets can
+   * contain Payroll credentials; PDF, reports and other namespaces stay out. */
+  private verifiedReadKey(slot:string):string|null {
+    if(slot==='rules')return JSON.stringify([this.financeDataPath('rules'),'merchants.enc',2_000_000]);
+    if(/^(?:19|20|21)\d{2}$|^undated$/.test(slot))return JSON.stringify([this.financeDataPath('statements'),`${slot}.enc`,25_000_000]);
+    return null;
+  }
+  restoreVerifiedEncryptedReads(dataSetId:string|null,files:readonly VerifiedEncryptedFile[]):void {
+    this.setVaultDataSet(dataSetId);
+    for(const {slot,id,etag,text} of files){const key=this.verifiedReadKey(slot);if(key){this.rememberEncrypted(key,{id,etag,text});if(this.encryptedReadCache.has(key))this.restoredReadKeys.add(key);}}
+  }
+  captureVerifiedEncryptedReads(refs:readonly {slot:string;id:string;etag:string;verified?:boolean}[]):VerifiedEncryptedFile[] {
+    return refs.flatMap(ref=>{
+      const key=this.verifiedReadKey(ref.slot),entry=key?this.encryptedReadCache.get(key):undefined;
+      return entry&&entry.id===ref.id&&entry.etag===ref.etag&&(ref.verified!==false||this.restoredReadKeys.has(key!))?[{slot:ref.slot,...entry}]:[];
+    });
+  }
+  clearVerifiedEncryptedReads():void {this.encryptedReadCache.clear();this.encryptedReadJobs.clear();this.restoredReadKeys.clear();this.encryptedReadEpoch++;}
   /** v2 data sets are isolated; only index.enc remains at the stable root. */
   setVaultDataSet(id:string|null):void {
     if(id!==null&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))throw new Error('保管庫世代IDが不正です。');
-    if(this.dataSetId!==id){this.encryptedReadCache.clear();this.encryptedReadJobs.clear();this.encryptedReadEpoch++;}
+    if(this.dataSetId!==id)this.clearVerifiedEncryptedReads();
     this.dataSetId=id;
   }
   forVaultDataSet(id:string):OneDriveTestClient {
@@ -348,16 +368,16 @@ export class OneDriveTestClient {
   private async graph(path: string, init: RequestInit = {}, allowNotModified = false,lockRequest=false,nonCommitting=false,requestGuard:()=>void=()=>{}): Promise<Response> {
     return traceFinanceOperation('onedrive',async()=>{
     const method=(init.method??'GET').toUpperCase();
-    let sent=false;
-    const request=async(forceRefresh=false):Promise<Response>=>{
+    let sent=false,sentToken:string|undefined;
+    const request=async(forceRefresh=false,rejectedToken?:string):Promise<Response>=>{
       // An old client remains usable after the access token expires; MSAL owns
       // every token's lifetime. Never hold a bearer token inside this client.
       sent=false;requestGuard();
       if(method!=='GET'&&!lockRequest)this.checkMutationGuard();
       const token=typeof this.tokenSource==='string'
-        ? this.tokenSource : await this.tokenSource(forceRefresh);
+        ? this.tokenSource : await this.tokenSource(forceRefresh,rejectedToken);
       requestGuard();if(method!=='GET'&&!lockRequest)this.checkMutationGuard();
-      sent=true;
+      sent=true;sentToken=token;
       countFinanceRequest(method==='GET'?'graph.get':'graph.write');
       const result=await measureFinancePhase('graph.request',()=>this.httpWithReadTimeout(GRAPH + path, {
         ...init,
@@ -382,7 +402,7 @@ export class OneDriveTestClient {
     // One read-only 401 recovery is safe. Never replay writes, upload-session
     // creation, chunk uploads, or any uncertain operation after a 401.
     if(response.status===401&&method==='GET'&&typeof this.tokenSource!=='string'){
-      countFinanceRetry();response=await request(true);
+      countFinanceRetry();response=await request(true,sentToken);
     }
     if(response.status===401)this.onUnauthorized?.();
     if (!response.ok && !(allowNotModified && response.status === 304)) {
@@ -829,6 +849,7 @@ export class OneDriveTestClient {
       const useCache=!parts.includes('originals')&&name.endsWith('.enc');
       const cached=(!fresh||reuseVerified)&&useCache&&ownsRead()?this.encryptedReadCache.get(key):undefined;
       if(cached&&cached.id===item.id&&cached.etag===item.eTag){
+        if(this.restoredReadKeys.has(key))countFinanceCacheState('raw-reuse-hit');
         // Simple LRU: ETag-verified hits move to the end of the bounded map.
         this.encryptedReadCache.delete(key);this.encryptedReadCache.set(key,cached);
         return {...cached};
@@ -1025,10 +1046,17 @@ export class OneDriveTestClient {
   async readListedYearVault(file:{year:string;id:string;etag:string;download?:DriveItem}):Promise<{text:string;id:string;etag:string}> {
     checkBucket(file.year);
     if(!file.id)throw new Error('年別ファイルの識別子が不正です。');
+    const key=this.verifiedReadKey(file.year)!,epoch=this.encryptedReadEpoch;
+    const cached=this.encryptedReadCache.get(key);
+    // The fresh listing identifies the exact revision. Closing metadata and
+    // mutation fences still run in LiveVault before adopting these bytes.
+    if(this.restoredReadKeys.has(key)&&file.etag&&cached?.id===file.id&&cached.etag===file.etag){countFinanceCacheState('raw-reuse-hit');return {...cached};}
     const supplied=file.download?.id===file.id&&file.download.eTag===file.etag?file.download:undefined;
     const value=await this.downloadItemInfo(file.id,25_000_000,supplied,true);
     if(value.item.id!==file.id||!value.item.eTag)throw new Error('年別ファイルのETagを取得できません。');
-    return {text:value.text,id:file.id,etag:value.item.eTag};
+    const result={text:value.text,id:file.id,etag:value.item.eTag};
+    if(epoch===this.encryptedReadEpoch&&result.etag===file.etag)this.rememberEncrypted(key,result);
+    return result;
   }
   /** PDF originals are immutable; only the encrypted original bytes are uploaded. */
   async uploadDatedOriginal(id:string,encrypted:string,billingMonth:string|null|undefined):Promise<{id:string;etag:string}|null> {

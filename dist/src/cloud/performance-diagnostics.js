@@ -1,4 +1,6 @@
 const samples = new Map();
+const cacheStates = {};
+export function countFinanceCacheState(state) { cacheStates[state] = (cacheStates[state] ?? 0) + 1; }
 const requests = { 'graph.get': 0, 'graph.write': 0, 'graph.download': 0, 'graph.upload-chunk': 0 };
 const httpStatuses = {};
 let retries = 0;
@@ -8,6 +10,11 @@ export function countFinanceStatus(status) {
 }
 export function countFinanceRetry() { retries++; }
 const origin = typeof performance === 'undefined' ? 0 : performance.now();
+const startupMilestones = { homeCache: null, homeOnline: null, oneDriveVerified: null, payrollVerified: null };
+export function markFinanceStartup(name) {
+    if (startupMilestones[name] === null)
+        startupMilestones[name] = Math.round(ms() * 10) / 10;
+}
 const ms = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 export async function measureFinancePhase(phase, run) {
     const started = ms();
@@ -57,9 +64,11 @@ export function financePerformanceReport() {
     const phases = {};
     for (const [name, s] of samples)
         phases[name] = { count: s.count, failures: s.failures, totalMs: round(s.totalMs), averageMs: round(s.totalMs / s.count), minMs: round(s.minMs), maxMs: round(s.maxMs) };
-    return { elapsedMs: round(ms() - origin), requests: { ...requests }, httpStatuses: { ...httpStatuses }, retries, phases };
+    return { elapsedMs: round(ms() - origin), cacheStates: { ...cacheStates }, startupMilestonesMs: { ...startupMilestones }, requests: { ...requests }, httpStatuses: { ...httpStatuses }, retries, phases };
 }
-export function clearFinancePerformance() { activeTrace = null; samples.clear(); retries = 0; for (const key of Object.keys(httpStatuses))
+export function clearFinancePerformance() { activeTrace = null; samples.clear(); for (const key of Object.keys(cacheStates))
+    delete cacheStates[key]; for (const key of Object.keys(startupMilestones))
+    startupMilestones[key] = null; retries = 0; for (const key of Object.keys(httpStatuses))
     delete httpStatuses[key]; for (const key of Object.keys(requests))
     requests[key] = 0; }
 // Local, read-only diagnostics from browser DevTools: financePerformanceReport()

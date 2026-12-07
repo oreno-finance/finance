@@ -1,4 +1,3 @@
-/** Read only Payroll annual records; project income in memory, never persist payroll detail. */
 import { measureFinancePhase } from './performance-diagnostics.js';
 import { combinePayrollIncome, validatePayrollIncome } from './payroll-income.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true });
@@ -192,8 +191,20 @@ export class PayrollReadSession {
     static async connect(client, passphrase) {
         return (await this.open(client, passphrase)).session;
     }
-    static async connectAndRefresh(client, passphrase, guard) {
+    cacheIdentity() { return { indexId: this.indexId, salt: this.salt, generation: this.generation ?? null }; }
+    verifiedIncomeYears(entries) {
+        // Annual files are fiscal-year buckets of targetMonth; the display cache
+        // groups the authenticated projection by the calendar year of payment.
+        // A payment across New Year must not invalidate the whole cached projection.
+        const years = new Set(this.verifiedYears.keys());
+        for (const entry of entries)
+            years.add(entry.paidOn.slice(0, 4));
+        return [...years].sort();
+    }
+    static async connectAndRefresh(client, passphrase, guard, onIdentity) {
         const { session, file, ix } = await this.open(client, passphrase);
+        guard();
+        await onIdentity?.(session.cacheIdentity());
         guard();
         const items = await session.readIncome(file, ix);
         guard();

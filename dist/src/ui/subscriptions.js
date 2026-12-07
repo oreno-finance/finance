@@ -148,13 +148,14 @@ export function initSubscriptions(deps) {
     form.append(buttons);
     dialog.append(form);
     document.body.append(dialog);
-    function openDetails(item) { if (deps.openCardRule && item.rule) {
+    function openDetails(item) { const source = currentSource(); if (!source)
+        return; if (deps.openCardRule && item.rule) {
         deps.openCardRule({ rule: item.rule });
         return;
     } if (deps.openCardRule && item.contract && migratableCardCost(item.contract)) {
         deps.openCardRule({ legacy: item.contract });
         return;
-    } startEdit(item); }
+    } startEdit(item, source); }
     const editorOpen = () => dialog.open;
     function renderHistories(item) {
         histories.replaceChildren();
@@ -356,7 +357,8 @@ export function initSubscriptions(deps) {
         clear.hidden = creating;
         remove.hidden = creating;
         clear.disabled = !isDirty();
-        save.disabled = busy || (!creating && !isDirty());
+        remove.disabled = busy || !deps.vault()?.unlocked;
+        save.disabled = busy || !deps.vault()?.unlocked || (!creating && !isDirty());
     }
     form.addEventListener('input', event => { const target = event.target; if (target instanceof HTMLInputElement && target.name === 'priceKindChoice' && target.checked)
         set('priceKind', target.value); updateConditional(); });
@@ -387,7 +389,7 @@ export function initSubscriptions(deps) {
     }
     bindModalDismiss(dialog, () => { void closeDialog(); });
     function clearDraft() {
-        if (busy || confirming() || !editing || !dialog.open || !isDirty() || !deps.vault()?.unlocked)
+        if (busy || confirming() || !editing || !dialog.open || !isDirty())
             return;
         for (const [name, value] of JSON.parse(rawBaseline))
             set(name, value);
@@ -552,6 +554,8 @@ export function initSubscriptions(deps) {
                 if (JSON.stringify(current) !== JSON.stringify(existing))
                     throw new Error('契約が更新されました。閉じて最新情報から編集してください。');
             }
+            if (editing?.decision && JSON.stringify(vault.assetSettings().cardRecurringDecisions?.[editing.decisionKey]) !== JSON.stringify(editing.decision))
+                throw new Error('登録元が更新されました。閉じて最新情報から編集してください。');
             if (!name || name.length > 80)
                 throw new Error('名称を正しく入力してください。');
             if (!Number.isSafeInteger(amount) || amount <= 0)
@@ -615,7 +619,7 @@ export function initSubscriptions(deps) {
                     const contract = { ...shared, id: (newContractId ??= original?.id ?? crypto.randomUUID()), payment: method, cardId: method === 'card' ? get('cardId') : null,
                         merchantKey, updatedAt: new Date().toISOString() };
                     const decision = contract.payment === 'card' && contract.merchantKey && candidate ? subscriptionDecision(candidate, contract.cardId === candidate.cardId ? 'registered' : 'ignored') : undefined;
-                    await vault.upsertFixedCost(contract, decision);
+                    await vault.upsertFixedCost(contract, decision, editing?.decision ? { key: editing.decisionKey, decision: editing.decision } : undefined);
                 }
                 else
                     throw new Error('支払方法が不正です。');
@@ -681,8 +685,7 @@ export function initSubscriptions(deps) {
     }
     form.addEventListener('submit', event => { void persist(event); });
     async function markCandidate(candidate, ignore) {
-        const vault = deps.vault();
-        if (!vault?.unlocked || busy)
+        if (busy)
             return;
         if (!ignore) {
             if (deps.openCardRule) {
@@ -695,6 +698,8 @@ export function initSubscriptions(deps) {
                 frequency: candidate.frequency, payment: candidate.cardName, status: 'active', priceKind: 'fixed', candidate });
             return;
         }
+        if (!deps.vault()?.unlocked)
+            return;
         await changeCandidateDecision(candidate.key, subscriptionDecision(candidate, 'ignored'));
     }
     async function changeCandidateDecision(key, decision) {
@@ -729,6 +734,11 @@ export function initSubscriptions(deps) {
         }
     }
     function render() {
+        const online = !!deps.vault()?.unlocked;
+        if (editorOpen()) {
+            save.disabled = busy || !online || !!origin() && !isDirty();
+            remove.disabled = busy || !online;
+        }
         root.replaceChildren();
         const scoped = deps.scopedSource?.(), source = scoped ? scoped.source : deps.source();
         if (!source && scoped?.status) {
@@ -737,7 +747,7 @@ export function initSubscriptions(deps) {
                 root.append(btn('再試行', scoped.retry));
             return;
         }
-        if (!source || !deps.vault()?.unlocked) {
+        if (!source) {
             root.append(el('p', 'subscriptions-muted', 'OneDriveに接続してください。'));
             return;
         }
@@ -815,6 +825,7 @@ export function initSubscriptions(deps) {
                 right.append(el('strong', '', yen(candidate.amount)));
                 const actions = el('div', 'fixed-cost-item-actions');
                 actions.append(btn('登録', () => { void markCandidate(candidate, false); }, 'save-action'), btn('候補から除外', () => { void markCandidate(candidate, true); }));
+                actions.querySelector('button').dataset.localEdit = 'true';
                 card.append(left, right, actions);
                 list.append(card);
             }
@@ -900,6 +911,7 @@ export function initSubscriptions(deps) {
                 edit.append(svg);
                 edit.setAttribute('aria-label', item.automatic ? 'ルールを編集' : '詳細・編集');
                 edit.title = item.automatic ? 'ルールを編集' : '詳細・編集';
+                edit.disabled = busy;
                 actions.append(edit);
                 if (item.lastDifference !== undefined && item.lastDifference !== 0)
                     info.append(el('small', '', `${item.priceKind === 'variable' ? '請求時の予算' : '請求時の契約額'}との差額 ${item.lastDifference > 0 ? '+' : ''}${yen(item.lastDifference)}`));
@@ -932,8 +944,8 @@ export function initSubscriptions(deps) {
             }
         }
         root.append(list);
-        for (const button of root.querySelectorAll('.fixed-cost-registration-actions button,.fixed-cost-item-actions button'))
-            button.disabled = busy;
+        for (const button of root.querySelectorAll('.fixed-cost-registration-actions button,.fixed-cost-item-actions button:not(.fixed-cost-edit-icon)'))
+            button.disabled = busy || (!online && !button.closest('.fixed-cost-registration-actions') && !button.dataset.localEdit);
     }
     function reset() { pendingFixedCost = null; epoch++; newContractId = null; cancelConfirmation(confirmationOwner); tab = 'registered'; busy = false; form.inert = false; notice = ''; if (dialog.open)
         dialog.close(); editing = null; initialTerms = null; initialAmount = ''; futurePaymentDate = null; futurePriceDate = null; baseline = rawBaseline = ''; save.disabled = false; form.reset(); input('category').replaceChildren(); input('cardId').replaceChildren(); input('paymentDate').removeAttribute('min'); input('statusDate').removeAttribute('min'); context.textContent = ''; equivalent.textContent = ''; error.textContent = ''; histories.replaceChildren(); root.replaceChildren(); }

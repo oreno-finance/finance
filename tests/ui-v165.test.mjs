@@ -49,7 +49,7 @@ test('every cloud-named save button becomes 保存 without changing save handler
   assert.doesNotMatch(main,/['"](?:変更を)?OneDriveに(?:ルールを)?保存['"]/);
   assert.doesNotMatch(assets,/textContent='(?:変更を)?OneDrive(?:に|へ)(?:登録|保存)'/);
   assert.match(main,/saveEditedStatement\(s,true\)/);
-  assert.match(assets,/await requireVault\(\)\.upsertRecurring\(entry,recoveryBases.get\(\x27recurring\x27\)\)/);
+  assert.match(assets,/await requireVault\(\)\.upsertRecurring\(entry,editBase\('recurring'\)\)/);
 });
 
 test('Payroll sync summary has just count and last sync without a scroll history',()=>{

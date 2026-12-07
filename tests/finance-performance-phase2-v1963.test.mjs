@@ -97,10 +97,25 @@ test('ordinary rules save uses one generation read; changed generation rejects b
   let ruleWrites=0,ruleFile=null;driver.readMerchantRules=async()=>ruleFile;driver.writeMerchantRules=async text=>{ruleWrites++;ruleFile={text,id:'rule-id',etag:'"1"'};return ruleFile;};
   const rule={id:'rule-a',pattern:'SHOP',displayName:'SHOP',mode:'exact',priority:100,cardId:null,enabled:true,categoryId:null};
   state.indexReads=0;await vault.upsertMerchantRule(rule);assert.equal(state.indexReads,1);assert.equal(ruleWrites,1);
+  // The scope hook is notified for a confirmed index change, never a write-only refusal or a transient read.
+  const losses=[];vault.setScopeInvalidationListener(()=>async error=>{losses.push(error instanceof GraphError?`Graph:${error.status}`:error.name);});
+  const readIndex=driver.readFinanceIndex;
+  driver.readFinanceIndex=async()=>{throw new GraphError(503,'temporary');};
+  await assert.rejects(vault.setBirthMonth('2000-01'),/現行世代/);assert.deepEqual(losses,[]);
+  driver.readFinanceIndex=readIndex;
+  const writeAsset=driver.writeAssetSettings;driver.writeAssetSettings=async()=>{throw new GraphError(403,'writeDenied');};
+  await assert.rejects(vault.setBirthMonth('2000-01'));assert.deepEqual(losses,[]);driver.writeAssetSettings=writeAsset;
   state.index=await encryptIndex(emptyIndex(),key,freshSalt());
   await assert.rejects(vault.upsertMerchantRule({...rule,id:'rule-b',pattern:'OTHER'}),/現行世代|パスフレーズ/);
   await assert.rejects(vault.setBirthMonth('2000-01'),/現行世代|パスフレーズ/);
   assert.equal(ruleWrites,1);assert.equal(state.writes,0);
+  assert.deepEqual(losses,['BrowserKeyGenerationChangedError','BrowserKeyGenerationChangedError']);
+  driver.readFinanceIndex=async()=>null;
+  await assert.rejects(vault.setBirthMonth('2000-01'),/現行世代/);
+  assert.equal(losses.at(-1),'VaultIndexMissingError');
+  driver.readFinanceIndex=async()=>{throw new GraphError(403,'accessDenied');};
+  await assert.rejects(vault.setBirthMonth('2000-01'),/現行世代/);
+  assert.equal(losses.at(-1),'Graph:403');
 });
 
 test('changed ETag always triggers remote decrypt and conflict-aware merge',async()=>{

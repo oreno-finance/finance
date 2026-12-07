@@ -56,11 +56,15 @@ export class MicrosoftTokenRequests<T extends TokenResult> {
   invalidate():void {this.epoch++;this.context='';this.pending=null;this.cached=null;this.refreshRequired=false;}
   rejectToken(context:string):void {this.invalidate();this.context=context;this.refreshRequired=true;}
   generation():number{return this.epoch;}
-  async acquire(context:string,force:boolean,run:(forceRefresh:boolean)=>Promise<T>,guard:()=>void):Promise<T> {
+  async acquire(context:string,force:boolean,run:(forceRefresh:boolean)=>Promise<T>,guard:()=>void,rejectedToken?:string):Promise<T> {
     guard();
     if(this.context!==context){this.invalidate();this.context=context;}
     const epoch=this.epoch;
     const check=()=>{if(epoch!==this.epoch)throw new Error('Microsoftの認証状態が変更されました。再試行してください。');guard();};
+    // A late 401 for the previous bearer must not force another SDK renewal
+    // if a parallel request has already obtained a different, valid token.
+    // Explicit user reauthentication has no rejected-token hint and is unchanged.
+    if(force&&rejectedToken&&!this.refreshRequired&&!this.pending&&this.cached&&this.cached.until>this.now()&&this.cached.result.accessToken!==rejectedToken){check();return this.cached.result;}
     force=force||this.refreshRequired;
     if(force){this.cached=null;this.refreshRequired=true;}
     let job=this.pending;

@@ -65,7 +65,7 @@ function fileHarness(oldFailures=[]) {
     updateImportUploadFeedback(){},updateBatchStatus(){},showActivity(){},finishActivity(){},render(){},
     closeImportAddDialog(){env.closed++},toast(){},closed:0,
     decodeCardCsv:()=>'',identifyCardCsv:()=>({cardId:'smbc-nl',billingMonth:'2026-11'}),
-    managerScoped:()=>false,csvPaymentDate:()=>null,parseCardCsv:(_text,name)=>({name}),parsePdfFile:()=>({}),
+    managerScoped:()=>false,canWriteOnline:()=>true,cloudStartupRunning:false,cloudRefreshing:false,csvPaymentDate:()=>null,parseCardCsv:(_text,name)=>({name}),parsePdfFile:()=>({}),
     acceptStatement:async()=>true,Uint8Array,Error,Array,
   };
   const context=vm.createContext(env);
