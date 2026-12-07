@@ -12,6 +12,12 @@ test('SMBC: Amazon purchases do not identify the Vpass card', () => {
   assert.equal(statement.paymentDate, '2026-12-28'); assert.equal(statement.billingMonth, '2026-12');
   assert.equal(statement.confirmation, 'provisional'); assert.equal(statement.statedTotal, 643);
   assert.equal(statement.rows.length, 2); assert.equal(total(statement), 643);
+  // Browser table copies use plain text with tab-separated columns. Literal
+  // markup in merchant names remains data, and no HTML-only input is used.
+  const tsv = run('三井住友カード\n2026年12月28日お支払い分\nご利用明細合計 643円\n26/11/10\t架空<b>商店</b>\tご本人\t1回払い\t26/12\t258\n26/11/02\tテスト店\tご本人\t1回払い\t26/12\t385');
+  assert.equal(tsv.provider, 'smbc'); assert.equal(tsv.cardId, null);
+  assert.equal(tsv.statedTotal,643); assert.equal(total(tsv),643);
+  assert.deepEqual(tsv.rows.map(row=>row.merchant),['架空<b>商店</b>','テスト店']);
 });
 
 test('GOLD POINT: shifted Markdown row and final amount', () => {
@@ -20,6 +26,9 @@ test('GOLD POINT: shifted Markdown row and final amount', () => {
   assert.equal(statement.paymentDate, '2026-10-27'); assert.equal(statement.statedTotal, 213950);
   assert.equal(statement.rows.length, 1); assert.equal(statement.rows[0].merchant, 'テスト家電店');
   assert.equal(total(statement), 213950);
+  const tsv = run('GOLD POINT CARD +\n2026年10月27日のお支払い明細\nお支払い合計額 213,950円\n26/09/05\tテスト家電店\t213,950\t1');
+  assert.equal(tsv.cardId,'goldpoint'); assert.equal(tsv.statedTotal,213950); assert.equal(total(tsv),213950);
+  assert.equal(tsv.rows[0].merchant,'テスト家電店');
 });
 
 test('Rakuten: header is split over two lines, ETC memo belongs to preceding row', () => {

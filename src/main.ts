@@ -166,7 +166,6 @@ let cleanupBusy=false;
 let vaultDiscoveryCompleted = false;
 let modalResolve: ((success: boolean) => void) | null = null;
 let activeIndex = -1;
-let clipboardHtml = '';
 let batchBusy = false;
 let filesBusy = false;
 let importAbort:AbortController|null=null;
@@ -353,7 +352,7 @@ function confirmationContext():()=>boolean {
 let draftInputRevision=0;
 function interruptionDraftFingerprint():string {
   return JSON.stringify([draftInputRevision,pending(),cachedManagerDraft?.statement,failedImports,categoryDraft,categoryBaseline,ruleFormFingerprint(),
-    $<HTMLTextAreaElement>('paste-input').value,clipboardHtml]);
+    $<HTMLTextAreaElement>('paste-input').value]);
 }
 async function confirmInterruption(label:string,always=false):Promise<boolean> {
   const state=interruptionState();
@@ -538,7 +537,7 @@ function clearUnlockedFinanceViews():void {
   if(currentModal!==null)modalClose(false);
   closeImportAddDialog();
   closeManualZeroDialog();
-  $<HTMLTextAreaElement>('paste-input').value='';clipboardHtml='';
+  $<HTMLTextAreaElement>('paste-input').value='';
   for(const id of ['cloud-current-secret','cloud-next-secret','cloud-next-confirm'])clearPasswordField(id);
   resetRuleEditor();clearCategoryAndHistoryDialogs();
   currentUploadFailures.splice(0);importUploadFeedback='';
@@ -735,7 +734,6 @@ function releaseImportAddDialog():void {
   $<HTMLTextAreaElement>('paste-input').value='';
   $<HTMLInputElement>('file-input').value='';
   $<HTMLDetailsElement>('paste-pane').open=false;
-  clipboardHtml='';
   importUploadFeedback='';
   currentUploadFailures.splice(0);
   updateImportUploadFeedback();
@@ -3863,6 +3861,37 @@ function bindManagerControls():void{
   $('manage-add-row').addEventListener('click', () => { const s = managerWorkingStatement(); if (batchBusy||filesBusy||(!cacheOnly()&&!canWriteOnline())||(!cacheOnly()&&cloudRefreshing)||!s||$('manage-add-row').matches(':disabled')||isZeroUsage(s)||conflictStorageYears.has(s)) return; s.rows.push({id: crypto.randomUUID(), usedOn: new Date().toISOString().slice(0,10),merchant:'',amount:0}); markDirty(s); });
 }
 
+function bindPasteImport(): void {
+  const pasteInput = $<HTMLTextAreaElement>('paste-input');
+  $('parse-paste').addEventListener('click', () => {
+    if(filesBusy||batchBusy||revisionBusy)return;
+    if (!pasteInput.value.trim()) {
+      importUploadFeedback='明細を貼り付けてください。';
+      updateImportUploadFeedback();return;
+    }
+    importUploadFeedback='';currentUploadFailures.splice(0);updateImportUploadFeedback();
+    const recordPasteFailure=(error:unknown)=>{
+      importUploadFeedback=error instanceof Error?error.message:'解析できませんでした。';
+      updateImportUploadFeedback();
+    };
+    try{
+      const s=parseStatementText(pasteInput.value,'paste','Web明細の貼り付け');
+      const epoch=lockSequence;
+      void acceptStatement(s).then(added=>{
+        if(epoch!==lockSequence)return;
+        if(added && importBatchIsClean(1,0,0))closeImportAddDialog();
+      }).catch(error=>{
+        if(epoch!==lockSequence)return;
+        recordPasteFailure(error);
+      });
+      // Only the parsed draft lives in memory.
+      pasteInput.value='';
+    }catch(error){
+      recordPasteFailure(error);
+    }
+  });
+}
+
 function init(): void {
   purgeLegacyTabKey();
   // Register navigation before complex initializers. A failure later must not
@@ -4237,11 +4266,11 @@ function init(): void {
   const dismissImportAdd=async()=>{
     const dialog=$<HTMLDialogElement>('import-add-dialog');
     if(filesBusy||revisionBusy||batchBusy||confirmationPending()||!dialog.open)return;
-    const epoch=lockSequence,vault=liveVault,input=$<HTMLTextAreaElement>('paste-input'),text=input.value,html=clipboardHtml;
+    const epoch=lockSequence,vault=liveVault,input=$<HTMLTextAreaElement>('paste-input'),text=input.value;
     if(text.trim()){
       if(!await requestConfirmation({owner:ordinaryConfirmationOwner,parent:dialog,title:'未解析の明細を破棄しますか？',
         message:'貼り付けた内容は解析されていません。',acceptLabel:'破棄する',cancelLabel:'編集を続ける',destructive:true}))return;
-      if(epoch!==lockSequence||liveVault!==vault||filesBusy||revisionBusy||batchBusy||!dialog.open||input.value!==text||clipboardHtml!==html)return;
+      if(epoch!==lockSequence||liveVault!==vault||filesBusy||revisionBusy||batchBusy||!dialog.open||input.value!==text)return;
     }
     closeImportAddDialog();
   };
@@ -4270,36 +4299,7 @@ function init(): void {
     event.preventDefault(); dropzone.classList.remove('dragover');
     if (event.dataTransfer?.files) void handleFiles(event.dataTransfer.files);
   });
-  const pasteInput = $<HTMLTextAreaElement>('paste-input');
-  pasteInput.addEventListener('paste', event => { clipboardHtml = event.clipboardData?.getData('text/html') ?? ''; });
-  bindImportCardChoices();bindStatementPaymentDates();
-  $('parse-paste').addEventListener('click', () => {
-    if(filesBusy||batchBusy||revisionBusy)return;
-    if (!pasteInput.value.trim()) {
-      importUploadFeedback='明細を貼り付けてください。';
-      updateImportUploadFeedback();return;
-    }
-    importUploadFeedback='';currentUploadFailures.splice(0);updateImportUploadFeedback();
-    const recordPasteFailure=(error:unknown)=>{
-      importUploadFeedback=error instanceof Error?error.message:'解析できませんでした。';
-      updateImportUploadFeedback();
-    };
-    try{
-      const s=parseStatementText(pasteInput.value,'paste','Web明細の貼り付け',clipboardHtml);
-      const epoch=lockSequence;
-      void acceptStatement(s).then(added=>{
-        if(epoch!==lockSequence)return;
-        if(added && importBatchIsClean(1,0,0))closeImportAddDialog();
-      }).catch(error=>{
-        if(epoch!==lockSequence)return;
-        recordPasteFailure(error);
-      });
-      // Only the parsed draft lives in memory; raw HTML is discarded.
-      pasteInput.value='';clipboardHtml='';
-    }catch(error){
-      recordPasteFailure(error);
-    }
-  });
+  bindImportCardChoices();bindStatementPaymentDates();bindPasteImport();
   $<HTMLSelectElement>('manage-card').addEventListener('change', event => {
     const s = managerWorkingStatement(); if (batchBusy||filesBusy||(!cacheOnly()&&!canWriteOnline())||(!cacheOnly()&&cloudRefreshing)||!s||$('manage-card').matches(':disabled')||s.sourceKind==='manual'||conflictStorageYears.has(s)) return;
     s.cardId = (event.target as HTMLSelectElement).value || null;

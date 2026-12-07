@@ -261,7 +261,6 @@ let cleanupBusy = false;
 let vaultDiscoveryCompleted = false;
 let modalResolve = null;
 let activeIndex = -1;
-let clipboardHtml = '';
 let batchBusy = false;
 let filesBusy = false;
 let importAbort = null;
@@ -526,7 +525,7 @@ function confirmationContext() {
 let draftInputRevision = 0;
 function interruptionDraftFingerprint() {
     return JSON.stringify([draftInputRevision, pending(), cachedManagerDraft?.statement, failedImports, categoryDraft, categoryBaseline, ruleFormFingerprint(),
-        $('paste-input').value, clipboardHtml]);
+        $('paste-input').value]);
 }
 async function confirmInterruption(label, always = false) {
     const state = interruptionState();
@@ -771,7 +770,6 @@ function clearUnlockedFinanceViews() {
     closeImportAddDialog();
     closeManualZeroDialog();
     $('paste-input').value = '';
-    clipboardHtml = '';
     for (const id of ['cloud-current-secret', 'cloud-next-secret', 'cloud-next-confirm'])
         clearPasswordField(id);
     resetRuleEditor();
@@ -1055,7 +1053,6 @@ function releaseImportAddDialog() {
     $('paste-input').value = '';
     $('file-input').value = '';
     $('paste-pane').open = false;
-    clipboardHtml = '';
     importUploadFeedback = '';
     currentUploadFailures.splice(0);
     updateImportUploadFeedback();
@@ -5595,6 +5592,44 @@ function bindManagerControls() {
     $('manage-add-row').addEventListener('click', () => { const s = managerWorkingStatement(); if (batchBusy || filesBusy || (!cacheOnly() && !canWriteOnline()) || (!cacheOnly() && cloudRefreshing) || !s || $('manage-add-row').matches(':disabled') || isZeroUsage(s) || conflictStorageYears.has(s))
         return; s.rows.push({ id: crypto.randomUUID(), usedOn: new Date().toISOString().slice(0, 10), merchant: '', amount: 0 }); markDirty(s); });
 }
+function bindPasteImport() {
+    const pasteInput = $('paste-input');
+    $('parse-paste').addEventListener('click', () => {
+        if (filesBusy || batchBusy || revisionBusy)
+            return;
+        if (!pasteInput.value.trim()) {
+            importUploadFeedback = '明細を貼り付けてください。';
+            updateImportUploadFeedback();
+            return;
+        }
+        importUploadFeedback = '';
+        currentUploadFailures.splice(0);
+        updateImportUploadFeedback();
+        const recordPasteFailure = (error) => {
+            importUploadFeedback = error instanceof Error ? error.message : '解析できませんでした。';
+            updateImportUploadFeedback();
+        };
+        try {
+            const s = parseStatementText(pasteInput.value, 'paste', 'Web明細の貼り付け');
+            const epoch = lockSequence;
+            void acceptStatement(s).then(added => {
+                if (epoch !== lockSequence)
+                    return;
+                if (added && importBatchIsClean(1, 0, 0))
+                    closeImportAddDialog();
+            }).catch(error => {
+                if (epoch !== lockSequence)
+                    return;
+                recordPasteFailure(error);
+            });
+            // Only the parsed draft lives in memory.
+            pasteInput.value = '';
+        }
+        catch (error) {
+            recordPasteFailure(error);
+        }
+    });
+}
 function init() {
     purgeLegacyTabKey();
     // Register navigation before complex initializers. A failure later must not
@@ -6138,12 +6173,12 @@ function init() {
         const dialog = $('import-add-dialog');
         if (filesBusy || revisionBusy || batchBusy || confirmationPending() || !dialog.open)
             return;
-        const epoch = lockSequence, vault = liveVault, input = $('paste-input'), text = input.value, html = clipboardHtml;
+        const epoch = lockSequence, vault = liveVault, input = $('paste-input'), text = input.value;
         if (text.trim()) {
             if (!await requestConfirmation({ owner: ordinaryConfirmationOwner, parent: dialog, title: '未解析の明細を破棄しますか？',
                 message: '貼り付けた内容は解析されていません。', acceptLabel: '破棄する', cancelLabel: '編集を続ける', destructive: true }))
                 return;
-            if (epoch !== lockSequence || liveVault !== vault || filesBusy || revisionBusy || batchBusy || !dialog.open || input.value !== text || clipboardHtml !== html)
+            if (epoch !== lockSequence || liveVault !== vault || filesBusy || revisionBusy || batchBusy || !dialog.open || input.value !== text)
                 return;
         }
         closeImportAddDialog();
@@ -6185,46 +6220,9 @@ function init() {
         if (event.dataTransfer?.files)
             void handleFiles(event.dataTransfer.files);
     });
-    const pasteInput = $('paste-input');
-    pasteInput.addEventListener('paste', event => { clipboardHtml = event.clipboardData?.getData('text/html') ?? ''; });
     bindImportCardChoices();
     bindStatementPaymentDates();
-    $('parse-paste').addEventListener('click', () => {
-        if (filesBusy || batchBusy || revisionBusy)
-            return;
-        if (!pasteInput.value.trim()) {
-            importUploadFeedback = '明細を貼り付けてください。';
-            updateImportUploadFeedback();
-            return;
-        }
-        importUploadFeedback = '';
-        currentUploadFailures.splice(0);
-        updateImportUploadFeedback();
-        const recordPasteFailure = (error) => {
-            importUploadFeedback = error instanceof Error ? error.message : '解析できませんでした。';
-            updateImportUploadFeedback();
-        };
-        try {
-            const s = parseStatementText(pasteInput.value, 'paste', 'Web明細の貼り付け', clipboardHtml);
-            const epoch = lockSequence;
-            void acceptStatement(s).then(added => {
-                if (epoch !== lockSequence)
-                    return;
-                if (added && importBatchIsClean(1, 0, 0))
-                    closeImportAddDialog();
-            }).catch(error => {
-                if (epoch !== lockSequence)
-                    return;
-                recordPasteFailure(error);
-            });
-            // Only the parsed draft lives in memory; raw HTML is discarded.
-            pasteInput.value = '';
-            clipboardHtml = '';
-        }
-        catch (error) {
-            recordPasteFailure(error);
-        }
-    });
+    bindPasteImport();
     $('manage-card').addEventListener('change', event => {
         const s = managerWorkingStatement();
         if (batchBusy || filesBusy || (!cacheOnly() && !canWriteOnline()) || (!cacheOnly() && cloudRefreshing) || !s || $('manage-card').matches(':disabled') || s.sourceKind === 'manual' || conflictStorageYears.has(s))

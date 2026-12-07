@@ -10,7 +10,7 @@ function fixture(){
  let decide,prompts=0;
  const draft=[{amount:1000}],state={busy:[],unsaved:['カード明細']},input={value:'synthetic draft'};
  const env={JSON,lockSequence:0,liveVault:{unlocked:true},account:'test-account',client:'test-client',currentModal:null,
-  cachedManagerDraft:null,failedImports:[],categoryDraft:null,categoryBaseline:[],clipboardHtml:'',pending:()=>draft,ruleFormFingerprint:()=>'',
+  cachedManagerDraft:null,failedImports:[],categoryDraft:null,categoryBaseline:[],pending:()=>draft,ruleFormFingerprint:()=>'',
   $:id=>id==='paste-input'?input:{open:false},operationResult(){},interruptionState:()=>structuredClone(state),
   requestConfirmation(options){prompts++;assert.ok(options.destructive);return new Promise(resolve=>{decide=resolve;});}};
  env.activeMicrosoftAccountId=()=>env.account;env.clientIdForTab=()=>env.client;

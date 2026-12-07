@@ -397,6 +397,7 @@ window.financeImportTest={
   },
   stored(id){return liveVault.readonlyRecords().find(r=>r.id===id)},
   openUploader(){openImportAddDialog();},
+  bindPaste(){bindPasteImport();},
   readFiles(files){return handleFiles(files);},
   add(raw){return acceptStatement(parseStatementText(raw,'pdf','synthetic.pdf'),{bytes:new Uint8Array([1,2,3]),mime:'application/pdf'});},
   state(){return importQueue().map(s=>({card:s.cardId,status:s.confirmation,collision:importCollision(s),source:pendingSources.has(s),id:savedIds.get(s)??null}));}
@@ -485,6 +486,25 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertIn('架空商店',page.locator('#transaction-rows').inner_text())
                     page.locator('#statement-list .statement-remove').click()
                     self.assertEqual(state(),[])
+                    # Real paste handler: the textarea contains plain TSV. A rich
+                    # clipboard representation must not override it or be parsed.
+                    page.evaluate("financeImportTest.bindPaste();document.getElementById('paste-pane').open=true")
+                    paste=page.locator('#paste-input')
+                    tsv='三井住友カード\n2024年05月28日お支払い分\nご利用明細合計 258円\n24/04/10\t架空<b>商店</b>\tご本人\t1回払い\t24/05\t258'
+                    paste.evaluate("""(el,text)=>{
+                      const data=new DataTransfer();data.setData('text/plain',text);
+                      data.setData('text/html','<table><tr><td>24/04/10</td><td>別の利用先</td><td>999</td></tr></table>');
+                      el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+                    }""",tsv)
+                    # Synthetic paste events do not insert text by default.
+                    paste.fill(tsv);page.locator('#parse-paste').click()
+                    page.wait_for_function('financeImportTest.state().length===1')
+                    from playwright.sync_api import expect
+                    expect(page.locator('#transaction-rows')).to_contain_text('架空<b>商店</b>')
+                    self.assertNotIn('別の利用先',page.locator('#transaction-rows').inner_text())
+                    self.assertEqual(page.locator('#transaction-rows .preview-merchant-name b').count(),0)
+                    self.assertEqual(state()[0]['source'],False)
+                    self.assertEqual(paste.input_value(),'')
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -2009,7 +2029,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const {formatYen:yen,formatMonth}=await import('finance-fixture/ui/formatters.js');
                       const $=id=>document.getElementById(id),ordinaryConfirmationOwner={},liveVault={unlocked:true};
                       let filesBusy=false,revisionBusy=false,batchBusy=false,categorySaving=false,lockSequence=0;
-                      let clipboardHtml='',importUploadFeedback='',currentUploadFailures=[];
+                      let importUploadFeedback='',currentUploadFailures=[];
                       const failedImports=['old-error.csv: 解析失敗'];
                       let categoryDraft=[{id:'demo',name:'変更後'}],categoryBaseline=[],categoryRecoveryBase=undefined;
                       const cacheOnly=()=>false,canWriteOnline=()=>liveVault.unlocked;
