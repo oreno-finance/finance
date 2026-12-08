@@ -1,6 +1,6 @@
 import { samePayrollIdentity } from '../cloud/display-cache.js';
 import { listCategories } from '../cloud/merchant-rules.js';
-import { traceFinanceOperation, markFinanceStartup } from '../cloud/performance-diagnostics.js';
+import { traceFinanceOperation, markFinanceStartup, measureFinancePhase } from '../cloud/performance-diagnostics.js';
 import { fixedCostCalculationAssets } from '../fixed-costs/rule-fixed-costs.js';
 import { bindModalDismiss, requestConfirmation, confirmationPending, cancelConfirmation } from './modal.js';
 import { DATA_STATUS, formatYen as sharedYen, formatDate, formatDateTime } from './formatters.js';
@@ -1351,7 +1351,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             const readFinanceCredential = async (verifiedHint) => {
                 const onFailure = beginFinanceCredentialRead(vault);
                 try {
-                    return await vault.readPayrollCredential(verifiedHint);
+                    return await measureFinancePhase('payroll.credential', () => vault.readPayrollCredential(verifiedHint));
                 }
                 catch (error) {
                     if (current())
@@ -1408,7 +1408,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                     projectionInvalidated = true;
                     onPayrollChange(true);
                     await invalidation;
-                } });
+                } }, !entered && saved === vault.assetSettings().payrollAutoPassphrase ? getCachedPayroll() : null);
                 const { session, items } = await (async () => {
                     // Only a confirmed Payroll writer is retryable here. Keep the last
                     // verified projection until this bounded read succeeds or finally fails.
@@ -1494,7 +1494,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 // Only a successful, configured read may become a persistent projection.
                 const assetsRef = vault.payrollCacheRef?.();
                 if (credentialError === undefined && assetsRef && secret === vault.assetSettings().payrollAutoPassphrase && session.cacheIdentity && session.verifiedIncomeYears) {
-                    await onPayrollCacheChange(vault, { confirmedAt: payrollSyncedAt, assetsRef, identity: session.cacheIdentity(), years: session.verifiedIncomeYears(items), entries: items }, guard);
+                    void measureFinancePhase('payroll.cache-save', async () => onPayrollCacheChange(vault, { confirmedAt: payrollSyncedAt, assetsRef, identity: session.cacheIdentity(), years: session.verifiedIncomeYears(items), entries: items, shards: session.verifiedAnnualCache() }, guard)).catch(() => { }); // Optional cache must not fail an online read.
                 }
                 guard();
                 notify = true;

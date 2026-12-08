@@ -290,6 +290,14 @@ test('Payroll new generation statements uses listed versions folder and never ca
   assert.deepEqual(await api.readPayrollPublishedMetadata(['versions',generation,'statements'],'2026.enc'),{id:'statements-file',etag:'etag-statements'});
   assert.equal(calls.length,before+1,'metadata check must not download ciphertext');
   assert.equal(calls.at(-1).cache,'no-store');
+  const beforeChanged=calls.length;
+  const changed=await api.readPayrollPublishedIfChanged(['versions',generation,'statements'],'2026.enc',1024,{id:'statements-file',etag:'previous'});
+  assert.equal(changed.kind,'remote');assert.equal(changed.file.text,'test-encrypted-file');
+  assert.equal(calls.length,beforeChanged+1,'reuse the named-path metadata and authenticated body cache');
+  const beforeSame=calls.length;
+  assert.deepEqual(await api.readPayrollPublishedIfChanged(['versions',generation,'statements'],'2026.enc',1024,{id:'statements-file',etag:'etag-statements'}),{kind:'unchanged'});
+  assert.equal(calls.length,beforeSame+1);
+  await assert.rejects(api.readPayrollPublishedIfChanged(['originals'],'2026.enc',1024,{id:'x',etag:'y'}),/限定/);
   await assert.rejects(api.readPayrollPublishedMetadata(['originals'],'2026.enc'),/限定/);
   await assert.rejects(api.readPayrollPublishedMetadata(['versions','-'.repeat(36),'statements'],'2026.enc'),/限定/);
   await assert.rejects(api.readPayrollPublishedMetadata(['year-end-assist'],'2026.enc'),/限定/);

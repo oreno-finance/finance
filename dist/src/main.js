@@ -221,6 +221,7 @@ async function restoreStartupDisplay() {
         const shared = browserLockEpoch(local);
         const guard = () => { shared(); if (epoch !== displayEpoch || lock !== lockSequence || !sameDisplayContext(localDisplayAccountContext(), context))
             throw new Error('表示キャッシュの接続先が変更されました。'); };
+        void restorePayrollDisplay(context, shared, lock);
         const snapshot = await measureFinancePhase('startup.cache', () => readRememberedDisplayCache(context, guard));
         guard();
         if (!snapshot) {
@@ -236,7 +237,6 @@ async function restoreStartupDisplay() {
         refreshCardOptionLabels();
         render();
         void updateBrowserRememberStatus();
-        void restorePayrollDisplay(context, shared, lock);
     }
     catch {
         countFinanceCacheState('restore-error'); /* Fall through to online. */
@@ -1022,6 +1022,7 @@ function updateImportUploadFeedback() {
     node.classList.toggle('hidden', messages.length === 0);
     $('import-clear-errors').classList.toggle('hidden', failedImports.length === 0);
 }
+let pasteAttempt = 0;
 function openImportAddDialog() {
     if (filesBusy || revisionBusy || batchBusy)
         return;
@@ -1036,6 +1037,7 @@ function openImportAddDialog() {
     importUploadFeedback = '';
     updateImportUploadFeedback();
     $('import-dialog-content').append($('import-upload-panel'));
+    pasteAttempt++;
     dialog.showModal();
     updateImportUploadFeedback();
     $('dropzone').focus();
@@ -1049,6 +1051,7 @@ function closeImportAddDialog() {
     releaseImportAddDialog();
 }
 function releaseImportAddDialog() {
+    pasteAttempt++;
     $('import-inline-entry').append($('import-upload-panel'));
     $('paste-input').value = '';
     $('file-input').value = '';
@@ -5594,8 +5597,10 @@ function bindManagerControls() {
 }
 function bindPasteImport() {
     const pasteInput = $('paste-input');
+    let accepting = null;
+    pasteInput.addEventListener('input', () => { pasteAttempt++; });
     $('parse-paste').addEventListener('click', () => {
-        if (filesBusy || batchBusy || revisionBusy)
+        if (accepting === pasteAttempt || filesBusy || batchBusy || revisionBusy)
             return;
         if (!pasteInput.value.trim()) {
             importUploadFeedback = '明細を貼り付けてください。';
@@ -5610,20 +5615,23 @@ function bindPasteImport() {
             updateImportUploadFeedback();
         };
         try {
-            const s = parseStatementText(pasteInput.value, 'paste', 'Web明細の貼り付け');
+            const text = pasteInput.value, attempt = ++pasteAttempt;
+            const s = parseStatementText(text, 'paste', 'Web明細の貼り付け');
             const epoch = lockSequence;
+            const current = () => epoch === lockSequence && attempt === pasteAttempt && pasteInput.value === text;
+            accepting = attempt;
             void acceptStatement(s).then(added => {
-                if (epoch !== lockSequence)
+                if (!current() || !added)
                     return;
-                if (added && importBatchIsClean(1, 0, 0))
+                pasteInput.value = '';
+                if (importBatchIsClean(1, 0, 0))
                     closeImportAddDialog();
             }).catch(error => {
-                if (epoch !== lockSequence)
+                if (!current())
                     return;
                 recordPasteFailure(error);
-            });
-            // Only the parsed draft lives in memory.
-            pasteInput.value = '';
+            }).finally(() => { if (accepting === attempt)
+                accepting = null; });
         }
         catch (error) {
             recordPasteFailure(error);

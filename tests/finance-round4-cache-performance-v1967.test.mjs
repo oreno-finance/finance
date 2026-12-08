@@ -209,7 +209,9 @@ test('Payroll ciphertext reuses the bounded cache only after fresh ID/ETag metad
   assert.equal(f.stats.gets,cold.gets+1,'warm read still observes metadata');
   assert.equal(f.stats.downloads,cold.downloads,'warm body download avoided');
   file.etag='"2"';file.text='changed ciphertext';
-  assert.equal((await read()).text,file.text);assert.equal(f.stats.downloads,cold.downloads+1);
+  const beforeChanged={...f.stats};
+  const result=await f.api.readPayrollPublishedIfChanged(['statements'],'2026.enc',30_000_000,{id:file.id,etag:'\"1\"'});
+  assert.equal(result.kind,'remote');assert.equal(result.file.text,file.text);assert.equal(f.stats.gets,beforeChanged.gets+1);assert.equal(f.stats.downloads,cold.downloads+1);
   f.api.setVaultDataSet(crypto.randomUUID());
   assert.equal((await read()).text,file.text);assert.equal(f.stats.downloads,cold.downloads+2);
   file.etag='"3"';file.text='x'.repeat(5*1024*1024);

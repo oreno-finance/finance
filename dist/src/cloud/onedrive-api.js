@@ -1091,7 +1091,7 @@ export class OneDriveTestClient {
             throw new Error('OneDriveの更新情報を取得できません。');
         return item;
     }
-    async readNamedFile(parts, name, maxBytes, fresh = false, reuseVerified = false, relative = false) {
+    async readNamedFile(parts, name, maxBytes, fresh = false, reuseVerified = false, relative = false, observed) {
         const key = JSON.stringify([parts, name, maxBytes]);
         const epoch = this.encryptedReadEpoch;
         const waiting = this.encryptedReadJobs.get(key);
@@ -1101,7 +1101,7 @@ export class OneDriveTestClient {
         // Older callers may finish, but cannot publish over the newer observation.
         const ownsRead = () => epoch === this.encryptedReadEpoch && this.encryptedReadJobs.get(key) === job;
         const job = (async () => {
-            const item = await this.findNamedFile(parts, name, fresh, relative);
+            const item = await (observed ?? this.findNamedFile(parts, name, fresh, relative));
             if (!item) {
                 if (ownsRead())
                     this.encryptedReadCache.delete(key);
@@ -1120,6 +1120,8 @@ export class OneDriveTestClient {
                 return { ...cached };
             }
             const downloaded = await this.downloadItemInfo(item.id, maxBytes, item, fresh);
+            if (observed && (downloaded.item.id !== item.id || !downloaded.item.eTag))
+                throw new Error('Payrollの年度明細の更新情報を取得できません。');
             const value = { text: downloaded.text, id: item.id, etag: downloaded.item.eTag ?? item.eTag };
             if (ownsRead()) {
                 this.encryptedReadCache.delete(key);
@@ -1405,6 +1407,21 @@ export class OneDriveTestClient {
         if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 30_000_000)
             throw new Error('Payroll参照パスが不正です。');
         return this.readNamedFile(this.payrollPublishedPath(folder, name), name, maxBytes, true, true, true);
+    }
+    /** Reuse the fresh named-path observation for a changed annual file. The
+     * observed DriveItem never leaves this client, and closing checks still run. */
+    async readPayrollPublishedIfChanged(folder, name, maxBytes, known) {
+        if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 30_000_000)
+            throw new Error('Payroll参照パスが不正です。');
+        const parts = this.payrollPublishedPath(folder, name);
+        const item = await this.findNamedFile(parts, name, true, true);
+        if (!item)
+            return { kind: 'remote', file: null };
+        if (item.folder)
+            throw new Error('Payrollの年度明細の参照先が不正です。');
+        if (item.id === known.id && item.eTag === known.etag)
+            return { kind: 'unchanged' };
+        return { kind: 'remote', file: await this.readNamedFile(parts, name, maxBytes, true, true, true, item) };
     }
     /** Revalidate identity/version without downloading encrypted annual records again. */
     async readPayrollPublishedMetadata(folder, name) {

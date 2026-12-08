@@ -398,6 +398,7 @@ window.financeImportTest={
   stored(id){return liveVault.readonlyRecords().find(r=>r.id===id)},
   openUploader(){openImportAddDialog();},
   bindPaste(){bindPasteImport();},
+  pendingYearBatch(value){liveVault.hasPendingYearBatch=value;},
   readFiles(files){return handleFiles(files);},
   add(raw){return acceptStatement(parseStatementText(raw,'pdf','synthetic.pdf'),{bytes:new Uint8Array([1,2,3]),mime:'application/pdf'});},
   state(){return importQueue().map(s=>({card:s.cardId,status:s.confirmation,collision:importCollision(s),source:pendingSources.has(s),id:savedIds.get(s)??null}));}
@@ -497,7 +498,11 @@ export function fixtureMicrosoft(instance, user, id){
                       el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
                     }""",tsv)
                     # Synthetic paste events do not insert text by default.
-                    paste.fill(tsv);page.locator('#parse-paste').click()
+                    paste.fill('   ');page.locator('#parse-paste').click()
+                    self.assertEqual(paste.input_value(),'   ');self.assertEqual(state(),[])
+                    paste.fill(tsv);page.evaluate('financeImportTest.pendingYearBatch(true)');page.locator('#parse-paste').click()
+                    self.assertEqual(paste.input_value(),tsv);self.assertEqual(state(),[])
+                    page.evaluate('financeImportTest.pendingYearBatch(false)');page.locator('#parse-paste').click()
                     page.wait_for_function('financeImportTest.state().length===1')
                     from playwright.sync_api import expect
                     expect(page.locator('#transaction-rows')).to_contain_text('架空<b>商店</b>')
@@ -1846,16 +1851,25 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(earlier.locator('.home-debit-info')).to_have_count(0)
                     info=later.get_by_role('button',name='引落後残高の理由')
                     if not mobile:
-                        page.mouse.move(0,0);page.wait_for_timeout(200)
+                        page.mouse.move(0,0)
+                        # Wait for the actual idle/hover styles, rather than assuming
+                        # that a fixed delay completes Chromium's CSS transitions.
+                        expect(later).to_have_css('background-color',later.evaluate("n=>{const probe=document.createElement('span');probe.style.color='var(--panel)';n.append(probe);try{return getComputedStyle(probe).color;}finally{probe.remove();}}"))
                         idle=later.evaluate('n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n).borderColor]')
                         normal=info.evaluate('n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]')
-                        later.locator('.home-debit-link').hover();page.wait_for_timeout(200)
-                        self.assertNotEqual(later.evaluate('n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n).borderColor]'),idle)
-                        info.hover();page.wait_for_timeout(200)
-                        self.assertEqual(later.evaluate('n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n).borderColor]'),idle)
-                        hovered=info.evaluate('n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]')
-                        self.assertNotEqual(hovered[0],normal[0]);self.assertNotEqual(hovered[1],normal[1])
-                        self.assertNotEqual(hovered[1],'rgba(0, 0, 0, 0)')
+                        later.locator('.home-debit-link').hover()
+                        expect(later).not_to_have_css('background-color',idle[0])
+                        expect(later).not_to_have_css('border-top-color',idle[1])
+                        info.hover()
+                        expect(later).to_have_css('background-color',idle[0])
+                        expect(later).to_have_css('border-top-color',idle[1])
+                        expect(info).not_to_have_css('color',normal[0])
+                        expect(info).not_to_have_css('background-color',normal[1])
+                        expect(info).not_to_have_css('background-color','rgba(0, 0, 0, 0)')
+                        # Finish the hover scenario before the independent real click.
+                        page.mouse.move(0,0)
+                        expect(info).to_have_css('color',normal[0])
+                        expect(info).to_have_css('background-color',normal[1])
                     visits=page.evaluate('checklist.visits.length')
                     info.click();dialog=page.get_by_role('dialog',name='引落後残高の確認事項');expect(dialog).to_be_visible()
                     expect(dialog).to_contain_text('明細の不備');expect(dialog.get_by_role('button',name='明細を確認')).to_be_visible()
@@ -5696,10 +5710,14 @@ export function fixtureMicrosoft(instance, user, id){
         from urllib.parse import unquote
         from playwright.sync_api import expect
         context=self.browser.new_context(viewport={'width':1100,'height':850},service_workers='block')
+        # This scenario simulates a reachable network with stalled/rejected auth;
+        # its routed Graph responses must not depend on the host's online state.
+        context.add_init_script("Object.defineProperty(Navigator.prototype,'onLine',{configurable:true,get:()=>true});")
         base=self.base+'/'
         stalled=False
         errors=[]
         remote={}
+        payroll_body_reads=[]
         folders=['','finance','finance/statements','finance/settings','finance/rules','payroll','payroll/statements']
         for number,path in enumerate(folders):
             remote[path]={'id':f'fixture-folder-{number}','name':path.rsplit('/',1)[-1],'folder':{'childCount':0}}
@@ -5734,6 +5752,7 @@ export function fixtureMicrosoft(instance, user, id){
             if parsed.hostname=='fixture.1drv.com':
                 value=next((v for v in remote.values() if v['id']==parsed.path.lstrip('/') and 'text' in v),None)
                 if value is None:return route.fulfill(status=404,headers=cors,body='')
+                if value['id']=='payroll-year':payroll_body_reads.append(value['id'])
                 return route.fulfill(status=200,headers=cors,content_type='application/octet-stream',body=value['text'])
             if not url.startswith(base):return route.abort()
             name=parsed.path.lstrip('/')
@@ -5794,7 +5813,7 @@ export function fixtureMicrosoft(instance, user, id){
               const account={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-startup-e2e'},guard=m.browserLockEpoch(localStorage);
               for(let i=0;i<150;i++){
                 const display=await m.readRememberedDisplayCache(account,guard),payroll=await m.readRememberedPayrollCache(account,guard);
-                if(display&&payroll)return {income:payroll.entries.some(e=>e.netPay===186543),milestones:window.financePerformanceReport().startupMilestonesMs};
+                if(display&&payroll?.shards?.length===1)return {income:payroll.entries.some(e=>e.netPay===186543),milestones:window.financePerformanceReport().startupMilestonesMs};
                 await new Promise(r=>setTimeout(r,100));
               }
               return null;
@@ -5818,10 +5837,19 @@ export function fixtureMicrosoft(instance, user, id){
             expect(first.locator('html')).to_have_attribute('data-fixture-refresh-done','true',timeout=20000)
             self.assertGreater(first.evaluate('window.financePerformanceReport().requests["graph.get"]'),before_refresh)
             self.assertTrue(first.evaluate("!!window.initialHomeMetrics && window.initialHomeMetrics===document.querySelector('#home-content .home-metrics')"))
-            first.close();stalled=True
+            first.close()
+            self.assertEqual(len(payroll_body_reads),1)
+            warm=context.new_page();warm.on('pageerror',lambda exc:errors.append(str(exc)))
+            warm.goto(base,wait_until='domcontentloaded')
+            warm.wait_for_function('() => window.financePerformanceReport?.().startupMilestonesMs.payrollVerified != null',timeout=20000)
+            expect(warm.locator('#home-content')).to_contain_text('186,543')
+            self.assertEqual(len(payroll_body_reads),1,'unchanged annual body must not be downloaded after navigation')
+            self.assertEqual(warm.evaluate("window.financePerformanceReport().phases['payroll.year-decode']?.count ?? 0"),0)
+            warm.close();stalled=True
             page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)))
             page.goto(base+'?v=2.8.0#home',wait_until='domcontentloaded')
             expect(page.locator('html')).to_have_attribute('data-fixture-auth-stalled','true',timeout=15000)
+            self.assertTrue(page.evaluate('()=>navigator.onLine'),'mocked authentication requires an online browser')
             expect(page.locator('#home-content')).to_contain_text('987,654',timeout=15000)
             self.assertIn('12,345',page.locator('#home-content').inner_text())
             expect(page.locator('#home-content')).to_contain_text('186,543',timeout=15000)
