@@ -47,7 +47,7 @@ test('only accepted, error-free file and paste batches auto-close after parsing'
   assert.equal(run(1,0,0,1),false);
   assert.equal(run(1,0,0,0,'重複しています'),false);
   assert.match(source,/if\(importBatchIsClean\(accepted,rejected,failed\)\)closeImportAddDialog\(\)/);
-  assert.match(source,/if\(added && importBatchIsClean\(1,0,0\)\)closeImportAddDialog\(\)/);
+  assert.match(source,/if\(!current\(\)\|\|!added\)return;\s*pasteInput\.value='';\s*if\(importBatchIsClean\(1,0,0\)\)closeImportAddDialog\(\)/);
   assert.match(source,/for\(const file of chosen\)/);
   assert.match(source,/finally\{\s*if\(importAbort===controller\)importAbort=null;\s*filesBusy=false;render\(\)/);
 });

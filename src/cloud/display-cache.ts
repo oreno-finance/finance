@@ -6,6 +6,7 @@ import {checkBucket,validateIndex,selectYearBuckets,latestEvidenceYears,statemen
 import {statementPeriod} from '../models/types.js';
 import {confirmedRecords} from '../importers/batch-policy.js';
 import {combinePayrollIncome,type PayrollIncomeEntry} from './payroll-income.js';
+import {combineAnnualProjections,validatePayrollAnnualCache,type PayrollAnnualCache} from './payroll-bridge.js';
 import type {CloudRecord} from './merge.js';
 import type {RememberedBrowserKey} from './remembered-browser.js';
 
@@ -136,7 +137,7 @@ export function cachedDisplayRecords(snapshot:DisplayCacheSnapshot,selection:Yea
 
 /** Independent verified Payroll projection. No source documents or credentials. */
 export interface PayrollCacheIdentity {indexId:string;salt:string;generation:string|null}
-export interface PayrollCacheSnapshot {confirmedAt:number;assetsRef:Ref;identity:PayrollCacheIdentity;years:string[];entries:PayrollIncomeEntry[]}
+export interface PayrollCacheSnapshot {confirmedAt:number;assetsRef:Ref;identity:PayrollCacheIdentity;years:string[];entries:PayrollIncomeEntry[];shards?:PayrollAnnualCache[]}
 export function samePayrollIdentity(a:PayrollCacheIdentity,b:PayrollCacheIdentity):boolean {
   return a.indexId===b.indexId&&a.salt===b.salt&&a.generation===b.generation;
 }
@@ -152,7 +153,15 @@ export function validatePayrollCache(raw:unknown):PayrollCacheSnapshot {
   const groups=new Map(s.years.map(y=>[y,[] as PayrollIncomeEntry[]]));
   for(const entry of s.entries){const list=groups.get(entry?.paidOn?.slice(0,4));if(!list)throw Error('給与キャッシュの取得範囲が不正です。');list.push(entry);}
   const entries=combinePayrollIncome([...groups].map(([y,entries])=>({format:'payroll-income-v1',year:Number(y),updatedAt:new Date(0).toISOString(),entries,deletedIds:[]})));
-  return {confirmedAt:s.confirmedAt,assetsRef:ref(s.assetsRef),identity:{indexId:s.identity.indexId,salt:s.identity.salt,generation:s.identity.generation},years:[...s.years],entries};
+  // Legacy or unusable shard metadata never prevents the authenticated display
+  // projection from being used; the next online read rebuilds the shard cache.
+  let shards:PayrollAnnualCache[]|undefined;
+  if(s.shards!==undefined)try{
+    const candidate=validatePayrollAnnualCache(s.shards);
+    const covered=new Set([...candidate.map(x=>x.year),...entries.map(x=>x.paidOn.slice(0,4))]);
+    if(covered.size===s.years.length&&s.years.every(y=>covered.has(y))&&JSON.stringify(combineAnnualProjections(candidate.map(x=>x.projected)))===JSON.stringify(entries))shards=candidate;
+  }catch{/* Fall back to downloading the authoritative annual files. */}
+  return {confirmedAt:s.confirmedAt,assetsRef:ref(s.assetsRef),identity:{indexId:s.identity.indexId,salt:s.identity.salt,generation:s.identity.generation},years:[...s.years],entries,...(shards?{shards}:{})};
 }
 const payrollAAD=(scope:string,record:RememberedBrowserKey)=>encoder.encode(JSON.stringify(['Finance payroll projection cache v1',scope,record.salt,record.dataSetId]));
 export async function sealPayrollCache(snapshot:PayrollCacheSnapshot,scope:string,record:RememberedBrowserKey):Promise<DisplayCacheCiphertext>{

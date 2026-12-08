@@ -33,7 +33,7 @@ test('Payroll連携はカードに保存されたパスフレーズで常時自�
   assert.equal(payrollPassphraseUpdate('EXISTING PASSWORD 2026','EXISTING PASSWORD 2026'),undefined);
   assert.match(payroll,/if\(action!==undefined\)\{await vault\.setPayrollAutoPassphrase\(action,saved\);guard\(\)/);
   assert.match(payroll,/const saved=await readFinanceCredential\(automatic\?hint:undefined\);guard\(\)/);
-  assert.match(payroll,/try\{return await vault\.readPayrollCredential\(verifiedHint\);\}/);
+  assert.match(payroll,/try\{return await measureFinancePhase\('payroll\.credential',\(\)=>vault\.readPayrollCredential\(verifiedHint\)\);\}/);
   assert.match(payroll,/window\.setInterval\(\(\)=>\{if\(!document\.hidden\)void refreshPayroll\(\);\},10\*60\*1000\)/);
   assert.match(html,/id="assets-payroll-forget"[^>]*>連携を解除<\/button>/);
 });

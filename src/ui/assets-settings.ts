@@ -1,7 +1,7 @@
 import {samePayrollIdentity,type DisplayCacheSnapshot,type PayrollCacheSnapshot} from '../cloud/display-cache.js';
 import {listCategories} from '../cloud/merchant-rules.js';
 import type {MonthlySource} from '../summary/monthly-summary.js';
-import { traceFinanceOperation, markFinanceStartup } from '../cloud/performance-diagnostics.js';
+import { traceFinanceOperation, markFinanceStartup, measureFinancePhase } from '../cloud/performance-diagnostics.js';
 import {fixedCostCalculationAssets} from '../fixed-costs/rule-fixed-costs.js';
 import {bindModalDismiss,requestConfirmation,confirmationPending,cancelConfirmation} from './modal.js';
 import {DATA_STATUS,formatYen as sharedYen,formatDate,formatDateTime} from './formatters.js';
@@ -985,7 +985,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     const prior=projection();
     const readFinanceCredential=async(verifiedHint?:PayrollCredentialHint)=>{
       const onFailure=beginFinanceCredentialRead(vault);
-      try{return await vault.readPayrollCredential(verifiedHint);}
+      try{return await measureFinancePhase('payroll.credential',()=>vault.readPayrollCredential(verifiedHint));}
       catch(error){if(current())await onFailure(error);throw error;}
     };
     payrollBusy=automatic?'automatic':'manual';lastPayrollAttemptAt=Date.now();
@@ -1010,7 +1010,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       const secret=entered||saved!;
       status($('assets-payroll-status'),automatic?'Payrollの収入を自動同期しています…':'Payrollの給与明細から収入を取得・検証しています…');
       const existing=!entered&&payrollOwner===vault?payrollSession:null;
-      const read=async()=>existing?{session:existing,items:await existing.refresh()}:PayrollReadSession.connectAndRefresh(vault.payrollReadClient(),secret,guard,async identity=>{const old=getCachedPayroll();if(old&&!samePayrollIdentity(old.identity,identity)){const invalidation=onPayrollCacheChange(vault,null,guard);projectionInvalidated=true;onPayrollChange(true);await invalidation;}});
+      const read=async()=>existing?{session:existing,items:await existing.refresh()}:PayrollReadSession.connectAndRefresh(vault.payrollReadClient(),secret,guard,async identity=>{const old=getCachedPayroll();if(old&&!samePayrollIdentity(old.identity,identity)){const invalidation=onPayrollCacheChange(vault,null,guard);projectionInvalidated=true;onPayrollChange(true);await invalidation;}},!entered&&saved===vault.assetSettings().payrollAutoPassphrase?getCachedPayroll():null);
       const {session,items}=await (async()=>{
         // Only a confirmed Payroll writer is retryable here. Keep the last
         // verified projection until this bounded read succeeds or finally fails.
@@ -1052,7 +1052,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       // Only a successful, configured read may become a persistent projection.
       const assetsRef=vault.payrollCacheRef?.();
       if(credentialError===undefined&&assetsRef&&secret===vault.assetSettings().payrollAutoPassphrase&&session.cacheIdentity&&session.verifiedIncomeYears){
-        await onPayrollCacheChange(vault,{confirmedAt:payrollSyncedAt,assetsRef,identity:session.cacheIdentity(),years:session.verifiedIncomeYears(items),entries:items},guard);
+        void measureFinancePhase('payroll.cache-save',async()=>onPayrollCacheChange(vault,{confirmedAt:payrollSyncedAt,assetsRef,identity:session.cacheIdentity(),years:session.verifiedIncomeYears(items),entries:items,shards:session.verifiedAnnualCache()},guard)).catch(()=>{}); // Optional cache must not fail an online read.
       }
       guard();notify=true;
       const message=`Payrollから${items.length}件の給与実績を${automatic?'自動取得':'取得'}しました。`;

@@ -6,6 +6,7 @@ import { checkBucket, validateIndex, selectYearBuckets, latestEvidenceYears, sta
 import { statementPeriod } from '../models/types.js';
 import { confirmedRecords } from '../importers/batch-policy.js';
 import { combinePayrollIncome } from './payroll-income.js';
+import { combineAnnualProjections, validatePayrollAnnualCache } from './payroll-bridge.js';
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true });
 // A cache exceeding the budget is optional; the ordinary online path remains available.
 const maxBytes = 64 * 1024 * 1024;
@@ -151,7 +152,18 @@ export function validatePayrollCache(raw) {
         list.push(entry);
     }
     const entries = combinePayrollIncome([...groups].map(([y, entries]) => ({ format: 'payroll-income-v1', year: Number(y), updatedAt: new Date(0).toISOString(), entries, deletedIds: [] })));
-    return { confirmedAt: s.confirmedAt, assetsRef: ref(s.assetsRef), identity: { indexId: s.identity.indexId, salt: s.identity.salt, generation: s.identity.generation }, years: [...s.years], entries };
+    // Legacy or unusable shard metadata never prevents the authenticated display
+    // projection from being used; the next online read rebuilds the shard cache.
+    let shards;
+    if (s.shards !== undefined)
+        try {
+            const candidate = validatePayrollAnnualCache(s.shards);
+            const covered = new Set([...candidate.map(x => x.year), ...entries.map(x => x.paidOn.slice(0, 4))]);
+            if (covered.size === s.years.length && s.years.every(y => covered.has(y)) && JSON.stringify(combineAnnualProjections(candidate.map(x => x.projected))) === JSON.stringify(entries))
+                shards = candidate;
+        }
+        catch { /* Fall back to downloading the authoritative annual files. */ }
+    return { confirmedAt: s.confirmedAt, assetsRef: ref(s.assetsRef), identity: { indexId: s.identity.indexId, salt: s.identity.salt, generation: s.identity.generation }, years: [...s.years], entries, ...(shards ? { shards } : {}) };
 }
 const payrollAAD = (scope, record) => encoder.encode(JSON.stringify(['Finance payroll projection cache v1', scope, record.salt, record.dataSetId]));
 export async function sealPayrollCache(snapshot, scope, record) {

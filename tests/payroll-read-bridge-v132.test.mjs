@@ -9,6 +9,15 @@ const passphrase='test-payroll-secret-1234';
 const salt=Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
 const rand=()=>crypto.getRandomValues(new Uint8Array(12));
 let key;
+function revisionReads(graph){
+ graph.readPayrollPublishedIfChanged=async(path,name,maxBytes,known)=>{
+  const remote=await graph.readPayrollPublishedMetadata(path,name);
+  if(!remote)return {kind:'remote',file:null};
+  if(remote.id===known.id&&remote.etag===known.etag)return {kind:'unchanged'};
+  return {kind:'remote',file:await graph.readPayrollPublishedFile(path,name,maxBytes)};
+ };
+ return graph;
+}
 async function setup(){
  const base=await crypto.subtle.importKey('raw',enc.encode(passphrase),'PBKDF2',false,['deriveKey']);
  key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:Buffer.from(salt,'base64'),iterations:310000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -32,7 +41,7 @@ async function client(opts={}){
    if(opts.metadataMissing===name)return null;
    return {id:opts.changedId===name?'replacement':name,etag:opts.changed===name?'updated':'etag'};
   }};
- return adapter;
+ return revisionReads(adapter);
 }
 test('Payroll年度正本を直接読める: 手取り・額面を維持する',async()=>{
  const graph=await client(),session=await PayrollReadSession.connect(graph,passphrase),entries=await session.refresh();
@@ -197,6 +206,7 @@ test('Payroll更新は変更年度だけ復号し、競合時に未検証の年�
  const calls=[];let checks=0,race=false;
  const graph={async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){calls.push(name);return name==='index.enc'?{id:'index',etag:'ix',text:index}:files.get(name)??null;},
   async readPayrollPublishedMetadata(_path,name){if(name==='index.enc')return {id:'index',etag:'ix'};const f=files.get(name);if(!f)return null;if(name==='2026.enc'&&race&&++checks===2)return {id:f.id,etag:'raced'};return {id:f.id,etag:f.etag};}};
+ revisionReads(graph);
  const {session,items}=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
  calls.length=0;const first=session.refresh(),second=session.refresh();assert.equal(first,second);assert.deepEqual(await first,items);assert.deepEqual(calls,['index.enc']);
  files.set('2026.enc',{id:'2026',etag:'b',text:await encrypted('year',annual([record(101,'2026-11-27',300000)]))});
@@ -204,4 +214,33 @@ test('Payroll更新は変更年度だけ復号し、競合時に未検証の年�
  race=false;calls.length=0;const updated=await session.refresh();assert.deepEqual(calls,['index.enc','2026.enc']);assert.deepEqual(updated.map(x=>x.netPay),[180000,300000]);
  calls.length=0;assert.deepEqual(await session.refresh(),updated);assert.deepEqual(calls,['index.enc']);
  files.delete('2025.enc');await assert.rejects(session.refresh(),/見つかりません/);
+});
+
+// Persist the fiscal buckets, including losing revisions, not the aggregated payment years.
+test('再起動時は暗号化年度投影を再利用し、訂正・削除・旧キャッシュに追従する',async()=>{
+ await setup();
+ const moved=record(301,'2027-01-25',500,{targetMonth:'2026-12',revision:2});
+ const older={...moved,targetMonth:'2026-03',revision:1,netPaymentYen:400};
+ let index=await encrypted('index',{format:'payroll-index-v2',years:['2025','2026']}),indexETag='a';
+ const files=new Map([['2025.enc',{id:'old',etag:'a',text:await encrypted('year',annual([older]))}],['2026.enc',{id:'new',etag:'a',text:await encrypted('year',annual([moved]))}]]);
+ const calls=[];
+ const graph=revisionReads({async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){calls.push(name);return name==='index.enc'?{id:'index',etag:indexETag,text:index}:files.get(name)??null;},async readPayrollPublishedMetadata(_path,name){return name==='index.enc'?{id:'index',etag:indexETag}:files.get(name)??null;}});
+ const first=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
+ const snapshot=validatePayrollCache({confirmedAt:1,assetsRef:{id:'assets',etag:'a'},identity:first.session.cacheIdentity(),years:first.session.verifiedIncomeYears(first.items),entries:first.items,shards:first.session.verifiedAnnualCache()});
+ const {sealPayrollCache,openPayrollCache}=await import('../dist/src/cloud/display-cache.js');
+ const remembered={key:await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),salt,dataSetId:null};
+ const cipher=await sealPayrollCache(snapshot,'account',remembered),restored=await openPayrollCache(cipher,'account',remembered);
+ assert.deepEqual(restored,snapshot);assert.deepEqual(restored.years,['2025','2026','2027']);assert.equal(restored.shards.length,2);
+ assert.doesNotMatch(JSON.stringify(restored),/fileName|originalId|pdfSize|fixture.pdf/);
+ calls.length=0;const same=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{},undefined,restored);
+ assert.deepEqual(same.items,first.items);assert.deepEqual(calls,['index.enc']);
+ files.set('2026.enc',{id:'new',etag:'b',text:await encrypted('year',annual([{...moved,revision:3,netPaymentYen:600}]))});
+ calls.length=0;const changed=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{},undefined,restored);
+ assert.equal(changed.items[0].netPay,600);assert.deepEqual(calls,['index.enc','2026.enc']);
+ index=await encrypted('index',{format:'payroll-index-v2',years:['2025']});indexETag='b';files.delete('2026.enc');
+ calls.length=0;const removed=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{},undefined,restored);
+ assert.equal(removed.items[0].netPay,400);assert.deepEqual(calls,['index.enc']);assert.deepEqual(removed.session.verifiedIncomeYears(removed.items),['2025','2027']);
+ const old=validatePayrollCache({...restored,shards:undefined});calls.length=0;await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{},undefined,old);assert.deepEqual(calls,['index.enc','2025.enc']);
+ const bad=validatePayrollCache({...restored,shards:[{...restored.shards[0],etag:''}]});assert.equal(bad.shards,undefined);assert.deepEqual(bad.entries,restored.entries);
+ calls.length=0;await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{},undefined,{...restored,identity:{...restored.identity,indexId:'another'}});assert.deepEqual(calls,['index.enc','2025.enc']);
 });
