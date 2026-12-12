@@ -57,7 +57,11 @@
 
 /* Billing month remains a fact; the statement payment date can be corrected. */
 #manage-view .manage-fields{grid-template-columns:repeat(4,minmax(0,1fr))}
-#import-payment-date{width:100%;min-width:0}
+#import-payment-date{box-sizing:border-box;max-width:100%;min-width:0;min-height:32px;padding:5px 7px;font-size:12px;font-weight:650;cursor:pointer;color-scheme:light}
+[data-theme="dark"] #import-payment-date{color-scheme:dark}
+#import-payment-date::-webkit-calendar-picker-indicator{margin:0;padding:0;cursor:pointer}
+#import-payment-date:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#import-payment-date:disabled{cursor:default}
 #manage-payment[hidden],#manage-no-payment[hidden],#import-payment-date[hidden],#detail-date[hidden]{display:none!important}
 #manage-view .manage-fields .manage-fixed-field{
   display:flex;flex-direction:column;gap:7px;min-width:0;

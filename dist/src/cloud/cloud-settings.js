@@ -119,11 +119,12 @@ function rememberAccount(clientId, selected) {
     catch { /* storage denied */ }
 }
 function authStateText() { return cloudConnectionNotice().message; }
+export const MICROSOFT_AUTH_TIMEOUT_MESSAGE = 'Microsoft認証が時間内に完了しませんでした。通信を再試行してください。';
 function authErrorMessage(kind) {
     switch (kind) {
         case 'interaction': return 'Microsoftアカウントの再認証が必要です。「再認証」を押してください。';
         case 'network': return 'ネットワークに接続できません。接続を確認して再試行してください。';
-        case 'timeout': return 'Microsoft認証が時間内に完了しませんでした。通信を再試行してください。';
+        case 'timeout': return MICROSOFT_AUTH_TIMEOUT_MESSAGE;
         case 'server': return 'Microsoft認証サービスに一時的な障害があります。再試行してください。';
         default: return 'Microsoft認証を確認できませんでした。接続状態を確認してください。';
     }

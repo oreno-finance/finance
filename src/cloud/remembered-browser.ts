@@ -8,7 +8,7 @@
 import {countFinanceCacheState} from './performance-diagnostics.js';
 import type {VerifiedEncryptedFile} from './onedrive-api.js';
 import { validDataSetId } from './cloud-crypto.js';
-import {mergeDisplayCache,openDisplayCache,sealDisplayCache,openPayrollCache,sealPayrollCache,type PayrollCacheSnapshot,type DisplayCacheSnapshot,type DisplayCacheCiphertext} from './display-cache.js';
+import {displayRevision,mergeDisplayCache,openDisplayCache,sealDisplayCache,openPayrollCache,sealPayrollCache,type PayrollCacheSnapshot,type DisplayCacheSnapshot,type DisplayCacheCiphertext} from './display-cache.js';
 
 const DATABASE = 'finance-remembered-browser-key-v1';
 const STORE = 'keys';
@@ -158,15 +158,22 @@ async function withCachePair<T>(id:string,mode:IDBTransactionMode,guard:()=>void
 }
 /** Optional cache writes never grant a new key or change the remote vault.
  * The caller supplies the existing account/lock/vault guard. */
-export async function writeRememberedDisplayCache(context:BrowserKeyContext,record:RememberedBrowserKey,createSnapshot:()=>DisplayCacheSnapshot,guard:()=>void,payrollRebind?:{from:PayrollCacheSnapshot['assetsRef'];to:PayrollCacheSnapshot['assetsRef']}):Promise<boolean> {
+export async function writeRememberedDisplayCache(context:BrowserKeyContext,record:RememberedBrowserKey,createSnapshot:()=>DisplayCacheSnapshot,guard:()=>void,payrollRebind?:{from:PayrollCacheSnapshot['assetsRef'];to:PayrollCacheSnapshot['assetsRef']},verifiedRevision?:string):Promise<boolean> {
   const id=await keyId(context);guard();
   const previous=await withCachePair(id,'readonly',guard,pair=>pair,id,!!payrollRebind);
   if(!validCacheKey(previous.key,id)||previous.key.salt!==record.salt||previous.key.dataSetId!==record.dataSetId)return false;
+  let old:DisplayCacheSnapshot|undefined;
+  if(previous.display?.keyOperationId===(previous.key.operationId??null)){
+    try{old=await openDisplayCache(previous.display,id,previous.key);}catch{/* Corrupt cache is replaceable; the remembered key is not. */}
+  }
+  // Compare authenticated refs and exact loaded coverage, not plaintext storage
+  // metadata. An invalidated entry must be replaced even if the refs match.
+  if(old&&verifiedRevision&&!payrollRebind&&previous.display?.invalidatedAt===undefined&&displayRevision(old)===verifiedRevision){
+    return withCachePair(id,'readonly',guard,pair=>sameKeyEntry(pair.key,previous.key)&&pair.display?.revision===previous.display?.revision&&pair.display?.invalidatedAt===undefined);
+  }
   let snapshot=createSnapshot();
   if(previous.display?.invalidatedAt!==undefined&&snapshot.confirmedAt<=previous.display.invalidatedAt)return false;
-  if(previous.display?.keyOperationId===(previous.key.operationId??null)){
-    try{const old=await openDisplayCache(previous.display,id,previous.key);snapshot=mergeDisplayCache(snapshot,old);}catch{/* Corrupt cache is replaceable; the remembered key is not. */}
-  }
+  if(old)snapshot=mergeDisplayCache(snapshot,old);
   guard();
   // A confirmed unchanged Payroll credential may advance the assets binding,
   // but never its actual verification time or income contents. Both envelopes

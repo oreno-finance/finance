@@ -154,3 +154,18 @@ test('Payroll連携設定の読み取り中の世代切替・ロックを検出�
   await assert.rejects(b.readPayrollCredential(),/保管庫が変更/);
   assert.deepEqual(order,['assets']);
 });
+
+
+test('Payroll credential metadata fast path skips matching bodies and detects remote changes',async()=>{
+ const store=new Map(),a=new LiveVault(new FakeGraph(store)),client=new FakeGraph(store),b=new LiveVault(client);
+ await a.create(financeSecret);await a.setPayrollAutoPassphrase(payrollSecret);await b.unlock(financeSecret);
+ const calls=[],index=client.readFinanceIndex.bind(client),assets=client.readAssetSettings.bind(client);
+ client.readFinanceIndex=async()=>{calls.push('body:index');return index();};
+ client.readAssetSettings=async()=>{calls.push('body:assets');return assets();};
+ client.readFinanceMetadata=async kind=>{calls.push('meta:'+kind);const file=kind==='index'?await index():kind==='assets'?await assets():await client.readMerchantRules();return file&&{id:file.id,etag:file.etag};};
+ assert.equal(await b.readPayrollCredential(),payrollSecret);assert.deepEqual(calls,['meta:assets','meta:index']);
+ await a.setPayrollAutoPassphrase(null);calls.length=0;assert.equal(await b.readPayrollCredential(),null);assert.ok(calls.includes('body:assets'));
+ await b.refresh();calls.length=0;assert.equal(await b.readPayrollCredential(),null);assert.deepEqual(calls,['meta:assets','meta:index']);
+ await a.changePassphrase(financeSecret,changedSecret);calls.length=0;await assert.rejects(b.readPayrollCredential(),/パスフレーズが変更/);
+ assert.ok(calls.includes('body:index'));
+});

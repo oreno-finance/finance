@@ -9,7 +9,13 @@ const passphrase='test-payroll-secret-1234';
 const salt=Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');
 const rand=()=>crypto.getRandomValues(new Uint8Array(12));
 let key;
-function revisionReads(graph){
+function revisionReads(graph,files){
+ if(files)graph.listPayrollYears=async(path)=>{
+  const entries=await Promise.all([...files.keys()].map(async name=>{
+   const ref=await graph.readPayrollPublishedMetadata(path,name);
+   return ref&&{year:name.slice(0,-4),...ref,read:()=>graph.readPayrollPublishedFile(path,name,30_000_000)};
+  }));return entries.filter(Boolean);
+ };
  graph.readPayrollPublishedIfChanged=async(path,name,maxBytes,known)=>{
   const remote=await graph.readPayrollPublishedMetadata(path,name);
   if(!remote)return {kind:'remote',file:null};
@@ -102,26 +108,27 @@ test('複数年度をすべて取得した後で、先に取得した年度の�
  const second=await encrypted('year',annual(fixture().records));
  const calls=[];let secondRead=false;
  const graph={async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(path,name){calls.push('read:'+name);if(name==='2026.enc')secondRead=true;return {id:name,etag:'old',text:name==='index.enc'?index:name==='2025.enc'?first:second};},
-  async readPayrollPublishedMetadata(path,name){calls.push('check:'+name);return {id:name,etag:name==='2025.enc'&&secondRead?'new':'old'};}};
+  async listPayrollYears(path){calls.push('list');return ['2025','2026'].map(year=>({year,id:year+'.enc',etag:year==='2025'&&secondRead?'new':'old',read:()=>this.readPayrollPublishedFile(path,year+'.enc')}));},
+  async readPayrollPublishedMetadata(path,name){calls.push('check:'+name);return {id:name,etag:'old'};}};
  const session=await PayrollReadSession.connect(graph,passphrase);
  await assert.rejects(session.refresh(),/年度明細が取得中に更新/);
- assert.deepEqual(calls,['read:index.enc','read:index.enc','read:2025.enc','read:2026.enc','check:2025.enc','check:2026.enc']); // The parallel group may finish; the index is never accepted after a mismatch.
+ assert.deepEqual(calls,['read:index.enc','read:index.enc','list','read:2025.enc','read:2026.enc','list']); // The parallel group may finish; the index is never accepted after a mismatch.
 });
 
 
-test('v2.2.1: Payroll reads and rechecks years in bounded groups, then checks index last',async()=>{
+test('Payroll lists years twice, reads bodies in bounded groups and checks index last',async()=>{
  await setup();
  const years=['2020','2021','2022','2023','2024','2025'];
  const index=await encrypted('index',{format:'payroll-index-v1',years,incomeYears:years});
  const files=new Map();for(const [i,y] of years.entries())files.set(`${y}.enc`,await encrypted('year',annual([record(i+1,`${y}-05-25`,100)])));
- let active=0,peak=0,checked=0,activeChecks=0,peakChecks=0,readCount=0;
+ let active=0,peak=0,lists=0,readCount=0;
  const pause=()=>new Promise(resolve=>setImmediate(resolve));
  const graph={async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){if(name==='index.enc')return {id:name,etag:'same',text:index};
    active++;peak=Math.max(peak,active);await pause();active--;readCount++;return {id:name,etag:'same',text:files.get(name)};},
-  async readPayrollPublishedMetadata(_path,name){assert.equal(readCount,years.length);if(name==='index.enc'){assert.equal(checked,years.length);assert.equal(activeChecks,0);return {id:name,etag:'same'};}
-   activeChecks++;peakChecks=Math.max(peakChecks,activeChecks);await pause();activeChecks--;checked++;return {id:name,etag:'same'};}};
+  async listPayrollYears(path){lists++;assert.equal(readCount,lists===1?0:years.length);return years.map(year=>({year,id:year+'.enc',etag:'same',read:()=>this.readPayrollPublishedFile(path,year+'.enc')}));},
+  async readPayrollPublishedMetadata(_path,name){assert.equal(name,'index.enc');assert.equal(readCount,years.length);assert.equal(lists,2);return {id:name,etag:'same'};}};
  const session=await PayrollReadSession.connect(graph,passphrase),entries=await session.refresh();
- assert.equal(entries.length,years.length);assert.ok(peak>1&&peak<=4);assert.ok(peakChecks>1&&peakChecks<=4);
+ assert.equal(entries.length,years.length);assert.ok(peak>1&&peak<=4);assert.equal(lists,2);
 });
 
 test('v2.2.1: immediate connect and refresh share the decrypted index, later refresh reads a new index',async()=>{
@@ -206,7 +213,7 @@ test('Payroll更新は変更年度だけ復号し、競合時に未検証の年�
  const calls=[];let checks=0,race=false;
  const graph={async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){calls.push(name);return name==='index.enc'?{id:'index',etag:'ix',text:index}:files.get(name)??null;},
   async readPayrollPublishedMetadata(_path,name){if(name==='index.enc')return {id:'index',etag:'ix'};const f=files.get(name);if(!f)return null;if(name==='2026.enc'&&race&&++checks===2)return {id:f.id,etag:'raced'};return {id:f.id,etag:f.etag};}};
- revisionReads(graph);
+ revisionReads(graph,files);
  const {session,items}=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
  calls.length=0;const first=session.refresh(),second=session.refresh();assert.equal(first,second);assert.deepEqual(await first,items);assert.deepEqual(calls,['index.enc']);
  files.set('2026.enc',{id:'2026',etag:'b',text:await encrypted('year',annual([record(101,'2026-11-27',300000)]))});
@@ -224,7 +231,7 @@ test('再起動時は暗号化年度投影を再利用し、訂正・削除・�
  let index=await encrypted('index',{format:'payroll-index-v2',years:['2025','2026']}),indexETag='a';
  const files=new Map([['2025.enc',{id:'old',etag:'a',text:await encrypted('year',annual([older]))}],['2026.enc',{id:'new',etag:'a',text:await encrypted('year',annual([moved]))}]]);
  const calls=[];
- const graph=revisionReads({async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){calls.push(name);return name==='index.enc'?{id:'index',etag:indexETag,text:index}:files.get(name)??null;},async readPayrollPublishedMetadata(_path,name){return name==='index.enc'?{id:'index',etag:indexETag}:files.get(name)??null;}});
+ const graph=revisionReads({async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){calls.push(name);return name==='index.enc'?{id:'index',etag:indexETag,text:index}:files.get(name)??null;},async readPayrollPublishedMetadata(_path,name){return name==='index.enc'?{id:'index',etag:indexETag}:files.get(name)??null;}},files);
  const first=await PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{});
  const snapshot=validatePayrollCache({confirmedAt:1,assetsRef:{id:'assets',etag:'a'},identity:first.session.cacheIdentity(),years:first.session.verifiedIncomeYears(first.items),entries:first.items,shards:first.session.verifiedAnnualCache()});
  const {sealPayrollCache,openPayrollCache}=await import('../dist/src/cloud/display-cache.js');

@@ -4,6 +4,7 @@ let dismissal: ReturnType<typeof setTimeout> | undefined;
 let previousMessage = '';
 let previousKind: ActivityKind | '' = '';
 let previousAt = 0;
+let previousAction = false;
 let dismissBound=false;
 type ActivityEntry={message:string;kind:'good'|'warn'|'bad';at:number};
 const activityLabels={good:'完了',warn:'警告',bad:'エラー'} as const;
@@ -53,7 +54,15 @@ function recordActivity(message:string,kind:ActivityKind,at:number):void{
 }
 function hideToast():void {
   if(dismissal){clearTimeout(dismissal);dismissal=undefined;}
-  if(typeof document!=='undefined')document.getElementById('toast')?.classList.remove('visible');
+  if(typeof document!=='undefined'){
+    const panel=document.getElementById('toast');
+    panel?.classList.remove('visible');
+    if(previousAction){
+      const label=panel?.querySelector<HTMLElement>('.activity-message');
+      if(label)label.textContent=previousMessage;
+    }
+  }
+  previousAction=false;
 }
 export function clearActivity():void {
   history.splice(0);dropped=0;
@@ -72,7 +81,7 @@ function bindDismiss(panel:HTMLElement):void {
 }
 
 
-export function showActivity(message: string, kind: ActivityKind = 'info'): void {
+export function showActivity(message: string, kind: ActivityKind = 'info', onAction?:()=>void): void {
   const value = message.trim();
   if (!value) return;
   const panel = document.getElementById('toast');
@@ -82,10 +91,19 @@ export function showActivity(message: string, kind: ActivityKind = 'info'): void
   const now = Date.now();
   recordActivity(value,kind,now);
   // Suppress identical notices, never a different completed operation.
-  if (panel.classList.contains('visible') && kind === previousKind && now - previousAt < 450 && value === previousMessage) return;
+  if (panel.classList.contains('visible') && kind === previousKind && now - previousAt < 450 && value === previousMessage && previousAction===!!onAction) return;
   previousMessage = value; previousKind = kind; previousAt = now;
   if (dismissal) { clearTimeout(dismissal); dismissal = undefined; }
+  previousAction=!!onAction;
   label.textContent = value;
+  if(onAction){
+    const button=document.createElement('button');
+    button.type='button';button.className='activity-action';
+    button.textContent=value;button.setAttribute('aria-label',`${value} 再接続`);
+    button.setAttribute('aria-haspopup','dialog');
+    button.addEventListener('click',onAction);
+    label.replaceChildren(button);
+  }
   panel.dataset.kind = kind;
   const close=panel.querySelector<HTMLButtonElement>('.activity-dismiss');
   if(close)close.disabled=false;

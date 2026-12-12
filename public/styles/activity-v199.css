@@ -24,6 +24,8 @@
 .activity-toast[data-kind="working"] .activity-icon {border-top-color:transparent;animation:finance-activity-spin 800ms linear infinite}
 .activity-toast[data-kind="working"] .activity-icon::before {content:''}
 .activity-toast .activity-message {display:block;min-width:0;white-space:normal;pointer-events:auto;user-select:text;-webkit-user-select:text;cursor:text}
+.activity-toast .activity-action{display:block;width:100%;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.activity-toast .activity-action:focus-visible{outline:2px solid #b7e5fc;outline-offset:3px}
 @keyframes finance-activity-spin {to{transform:rotate(360deg)}}
 /* Tooltip escapes the clipped side rail and is hidden during temporary expansion. */
 .sidebar-tooltip {position:fixed;z-index:320;background:#18263c;color:#fff;font-size:12px;font-weight:650;

@@ -17,7 +17,7 @@ export type FinancePhase =
 export type FinanceRequestKind = 'graph.get' | 'graph.write' | 'graph.download' | 'graph.upload-chunk';
 interface Samples {count:number; failures:number; totalMs:number; minMs:number; maxMs:number}
 const samples = new Map<FinancePhase,Samples>();
-type CacheState='restore-no-context'|'restore-locked'|'restore-miss'|'restore-hit'|'restore-superseded'|'restore-error'|'write-no-candidate'|'write-no-key'|'write-committed'|'write-rejected'|'write-error'|'write-fallback'|'restore-key-missing'|'restore-record-missing'|'restore-invalidated'|'restore-revision-changed'|'restore-storage-or-decrypt-error'|'raw-reuse-hit';
+type CacheState='restore-no-context'|'restore-locked'|'restore-miss'|'restore-hit'|'restore-superseded'|'restore-error'|'write-no-candidate'|'write-no-key'|'write-committed'|'write-reused'|'write-rejected'|'write-error'|'write-fallback'|'restore-key-missing'|'restore-record-missing'|'restore-invalidated'|'restore-revision-changed'|'restore-storage-or-decrypt-error'|'raw-reuse-hit';
 const cacheStates:Partial<Record<CacheState,number>>={};
 export function countFinanceCacheState(state:CacheState):void {cacheStates[state]=(cacheStates[state]??0)+1;}
 const requests:Record<FinanceRequestKind,number> = {'graph.get':0,'graph.write':0,'graph.download':0,'graph.upload-chunk':0};

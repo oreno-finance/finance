@@ -268,12 +268,23 @@ export class PayrollReadSession {
         const next = new Map();
         const unchanged = (before, after) => !!before.id && !!before.etag && !!after && before.id === after.id && before.etag === after.etag;
         const years = [...ix.years].sort();
+        // A single year already requires only two metadata observations.
+        const listed = years.length > 1 ? await measureFinancePhase('payroll.year-read', () => this.client.listPayrollYears(paths, true)) : null;
+        const listedByYear = new Map(listed?.map(item => [item.year, item]));
         // Bound memory and parallel requests; retain only projected income, not annual detail.
         for (let start = 0; start < years.length; start += 4) {
             const group = await Promise.all(years.slice(start, start + 4).map(async (y) => {
                 const name = `${y}.enc`, cached = this.verifiedYears.get(y);
                 let encrypted;
-                if (cached) {
+                if (listed) {
+                    const item = listedByYear.get(y);
+                    if (!item)
+                        throw Error(`Payrollの${y}年度の明細ファイルが見つかりません。`);
+                    if (cached && unchanged(cached.version, item))
+                        return { y, value: cached };
+                    encrypted = await measureFinancePhase('payroll.year-read', () => item.read());
+                }
+                else if (cached) {
                     const remote = await measureFinancePhase('payroll.year-read', () => this.client.readPayrollPublishedIfChanged(paths, name, 30_000_000, cached.version));
                     if (remote.kind === 'unchanged')
                         return { y, value: cached };
@@ -294,11 +305,17 @@ export class PayrollReadSession {
         }
         await measureFinancePhase('payroll.closing-check', async () => {
             const versions = [...next.values()].map(x => x.version);
-            for (let start = 0; start < versions.length; start += 4) {
-                const checks = await Promise.all(versions.slice(start, start + 4).map(async (before) => unchanged(before, await this.client.readPayrollPublishedMetadata(paths, before.name))));
-                if (checks.some(valid => !valid))
+            if (listed) {
+                const closing = new Map((await this.client.listPayrollYears(paths)).map(item => [item.year, item]));
+                if ([...next].some(([y, value]) => !unchanged(value.version, closing.get(y) ?? null)))
                     throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
             }
+            else
+                for (let start = 0; start < versions.length; start += 4) {
+                    const checks = await Promise.all(versions.slice(start, start + 4).map(async (before) => unchanged(before, await this.client.readPayrollPublishedMetadata(paths, before.name))));
+                    if (checks.some(valid => !valid))
+                        throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
+                }
             const closingIndex = await this.client.readPayrollPublishedMetadata([], 'index.enc');
             if (!closingIndex || closingIndex.id !== file.id)
                 throw Error('Payrollの索引が取得中に更新されました。再取得してください。');

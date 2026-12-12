@@ -16,7 +16,7 @@ test('navigation is connected before complex setup and only initial guarded reco
   const startup=source.split('async function startCloud()')[1]?.split('async function refreshCloud()')[0]??'';
   assert.match(startup,/const client=await (?:graphClientWithoutRedirect\(\)|measureFinancePhase\('startup\.auth',\(\)=>graphClientWithoutRedirect\(\)\))/);
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
-  assert.match(startup,/allowStartupReconnect&&!cacheOnly\(\)&&await tryStartupMicrosoftReconnect/);
+  assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
   assert.doesNotMatch(startup,/await graphClient\(\)/);
   assert.match(startup,/setTimeout\(/);
   assert.match(startup,/vault\.lock\(\);vaultDiscoveryCompleted=false;throw error;/);

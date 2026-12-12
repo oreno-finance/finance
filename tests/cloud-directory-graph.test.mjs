@@ -498,3 +498,30 @@ test('restored encrypted year bodies require matching live ID and ETag; changes 
   assert.equal((await reader.readListedYearVault(changed)).text,'encrypted-year-two');
   assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,1);
 });
+
+
+test('Payroll annual listing is path-limited, complete and reuses listed download URLs',async()=>{
+ const calls=[],gen='11111111-2222-4333-8444-555555555555';
+ const years=[{name:'2025.enc',id:'annual-a',eTag:'a','@microsoft.graph.downloadUrl':'https://download.test/annual-a'},{name:'2026.enc',id:'annual-b',eTag:'b'}];
+ let page={value:[...years,{name:'unrelated.bin',id:'other',eTag:'x'}]};
+ const api=new OneDriveTestClient('token',async(url,init={})=>{
+  calls.push({url,init});
+  if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'app'});
+  if(url.includes(`/app:/payroll/versions/${gen}/statements:/children?`)||url.includes('/app:/payroll/statements:/children?'))return Response.json(page);
+  if(url.endsWith('/items/annual-b'))return Response.json({...years[1],'@microsoft.graph.downloadUrl':'https://download.test/annual-b'});
+  if(url.startsWith('https://download.test/annual-')){assert.equal(init.headers?.Authorization,undefined);return new Response('ciphertext');}
+  throw Error('Unexpected request '+url);
+ });
+ await api.appFolderId();calls.length=0;
+ const paths=['versions',gen,'statements'],listed=await api.listPayrollYears(paths,true);
+ assert.deepEqual(listed.map(({year,id,etag})=>({year,id,etag})),[{year:'2025',id:'annual-a',etag:'a'},{year:'2026',id:'annual-b',etag:'b'}]);
+ assert.equal(calls.length,1);assert.equal((await listed[0].read()).text,'ciphertext');assert.equal(calls.length,2);
+ assert.equal((await listed[1].read()).text,'ciphertext');assert.equal(calls.length,4);
+ const closing=await api.listPayrollYears(paths);assert.equal(closing.length,2);assert.equal(calls.length,5);
+ assert.ok(calls.filter(c=>c.url.startsWith(root)).every(c=>c.init.cache==='no-store'));
+ assert.equal((await api.listPayrollYears(['statements'])).length,2);
+ const before=calls.length;await assert.rejects(api.listPayrollYears(['originals']),/限定/);assert.equal(calls.length,before);
+ for(const invalid of [{...page,'@odata.nextLink':'https://graph.microsoft.com/next'},{value:[...years,years[0]]},{value:[...years,{name:'2027.enc',id:'annual-a',eTag:'c'}]},{value:[{...years[0],folder:{}}]},{value:[{...years[0],eTag:''}]}]){
+  page=invalid;await assert.rejects(api.listPayrollYears(paths),/一覧/);
+ }
+});
