@@ -202,6 +202,17 @@ class FinanceBrowserTests(unittest.TestCase):
                 source=source.rstrip()[:-len('init();')]+"""
 window.financeImportTest={
   initReleaseHistory(){initReleaseHistoryNavigation();setMobileMenuOpen(false);},
+  initReconnectNotice(){initCloudActionControls();initialCloudStartup=false;showCloudConnectDialog('reconnect');},
+  retryCloud(){return startCloud();},
+  async startupFromCache(mode){
+    const {makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js'),{emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyRules}=await import('finance-fixture/cloud/merchant-rules.js');
+    const snapshot=makeDisplayCache({confirmedAt:Date.now(),index:{format:'finance-cloud-index-v1',years:[]},indexRef:{id:'fixture-index',etag:'fixture-etag'},files:[],years:[],assets:emptyAssets(),assetsRef:null,rules:emptyRules(),rulesRef:null});
+    startupDisplay={snapshot,context:localDisplayAccountContext(),guard:()=>{}};
+    if(mode==='draft')$('paste-input').value='未保存の明細';
+    if(mode==='dialog')$('cloud-connect-dialog').showModal();
+    await startCloud();
+    return {cached:cacheOnly(),draft:$('paste-input').value,dialog:$('cloud-connect-dialog').open};
+  },
   openReleaseMenu(){setMobileMenuOpen(true);},
   initMobileHeader(){initMobileHeaderScroll(window.matchMedia('(max-width: 800px)'));setMobileMenuOpen(false);},
   closeReleaseMenu(){setMobileMenuOpen(false);},
@@ -574,6 +585,11 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate("financeImportTest.openPaymentImport()")
                     page.evaluate("""async()=>{const csv='架空名義,****0000,三井住友カードＶＩＳＡ（ＮＬ）,,,\\n2026/7/5,架空店舗,500,1,1,500\\n,,,,,500\\n';await financeImportTest.readFiles([new File([csv],'202608.csv')]);}""")
                     draft=page.locator('#import-payment-date');expect(draft).to_be_visible();expect(draft).to_have_value('')
+                    for theme in ('light','dark'):
+                        page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
+                        style=draft.evaluate('''e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect(),parent=e.parentElement.getBoundingClientRect(),ref=getComputedStyle(document.getElementById('manage-payment'));return {border:s.borderTopWidth,radius:s.borderRadius,background:s.backgroundColor,color:s.color,scheme:s.colorScheme,height:r.height,inside:r.right<=parent.right+1&&r.left>=parent.left-1,match:['borderTopColor','backgroundColor','color','borderRadius'].every(k=>s[k]===ref[k])}}''')
+                        self.assertEqual(style['border'],'1px');self.assertEqual(style['radius'],'8px');self.assertEqual(style['scheme'],theme)
+                        self.assertGreaterEqual(style['height'],32);self.assertTrue(style['inside'] and style['match'],style)
                     draft.fill('2026-08-10');expect(page.locator('#batch-import')).to_be_enabled()
                     self.assertEqual(errors,[])
                 finally:context.close()
@@ -2164,7 +2180,8 @@ export function fixtureMicrosoft(instance, user, id){
                 finally:context.close()
 
     def test_microsoft_reconnect_silent_first_preserves_draft(self):
-        html=self.offline_document(mock_auth=True)
+        from playwright.sync_api import expect
+        html=self.offline_document(import_workspace=True,mock_auth=True)
         context=self.browser.new_context(viewport={'width':1100,'height':850})
         try:
             page=context.new_page();errors=[]
@@ -2192,18 +2209,39 @@ export function fixtureMicrosoft(instance, user, id){
                 self.assertEqual(page.evaluate('reconnectTest.calls'),expected)
                 self.assertEqual(page.locator('#cloud-auth-state').get_attribute('data-state'),state)
                 self.assertEqual(page.locator('#rule-pattern').input_value(),'未保存の編集')
+            # A dismissed onboarding dialog must not prevent explicit recovery from the timeout toast.
+            page.evaluate("async()=>{await import('finance-fixture/main.js');financeImportTest.initReconnectNotice();}")
+            dialog=page.locator('#cloud-connect-dialog');expect(dialog).to_be_visible()
+            page.locator('#cloud-connect-later').click();expect(dialog).not_to_be_visible()
+            page.evaluate("async()=>{reconnectTest.prepare('network_error');await financeImportTest.retryCloud();}")
+            expect(page.locator('#toast .activity-message')).to_contain_text('ネットワークに接続できません')
+            expect(page.locator('#toast .activity-action')).to_have_count(0);expect(dialog).not_to_be_visible()
+            timeout=lambda:page.evaluate("async()=>{reconnectTest.prepare('auth_timeout');await financeImportTest.retryCloud();}")
+            timeout();action=page.locator('#toast .activity-action')
+            expect(action).to_contain_text('Microsoft認証が時間内に完了しませんでした')
+            expect(dialog).not_to_be_visible()
+            page.locator('#toast .activity-dismiss').click();expect(action).to_have_count(0);expect(dialog).not_to_be_visible()
+            timeout();action.click();expect(dialog).to_be_visible();expect(page.locator('#cloud-connect-title')).to_have_text('OneDriveに再接続')
+            page.locator('#cloud-connect-later').click();expect(dialog).not_to_be_visible()
+            action.focus();action.press('Enter');expect(dialog).to_be_visible()
+            page.locator('#cloud-connect-continue').click();expect(dialog).not_to_be_visible()
+            page.wait_for_function('!document.getElementById("cloud-reauth").disabled')
+            self.assertEqual(page.evaluate('reconnectTest.calls'),[['silent',None,'synthetic-account'],['popup',False,'synthetic-account']])
+            expect(page.locator('#cloud-auth-state')).to_have_attribute('data-state','connected')
+            expect(action).to_have_count(0)
+            expect(page.locator('#rule-pattern')).to_have_value('未保存の編集')
             self.assertEqual(errors,[])
         finally:context.close()
 
     def test_microsoft_startup_restores_only_pinned_session_and_respects_signout(self):
-        html=self.offline_document(mock_auth=True)
+        html=self.offline_document(import_workspace=True,mock_auth=True)
         for width,height,mobile in ((1100,850,False),(390,700,True)):
             with self.subTest(width=width):
                 context=self.browser.new_context(viewport={'width':width,'height':height},is_mobile=mobile,has_touch=mobile)
                 try:
                     page=context.new_page();errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    def boot(cached,returned,pin='synthetic-account',failure=None,redirect=None,persisted=False,token_failures=0,auto=False,safe=True,redirect_other=False,reject_redirect=False,storage_blocked=False):
+                    def boot(cached,returned,pin='synthetic-account',failure=None,redirect=None,persisted=False,token_failures=0,auto=False,safe=True,redirect_other=False,reject_redirect=False,storage_blocked=False,cache_mode=None):
                         nonlocal page
                         attempted=None
                         if persisted:
@@ -2229,6 +2267,12 @@ export function fixtureMicrosoft(instance, user, id){
                           settings.initCloudSettings({hasUnsavedChanges:()=>false,confirmationContext:()=>()=>true,runRecoveryAuthentication:async fn=>fn(),onRefresh:async()=>{t.calls.push('refresh');return true;},onLock:async()=>{t.lockCount++;return true;},onRecoverSaveLock:async()=> 'absent',onCleanupPreview:async()=>({generationCount:0,legacyFolderCount:0,legacyV1Count:0,snapshots:[]}),onCleanupDelete:async()=>0,onChangePassphrase:async()=>{}});
                           for(const view of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"]'))view.classList.toggle('hidden',view.id!=='settings-view');
                           for(const details of document.querySelectorAll('#settings-view details'))details.open=true;
+                          if(options.cacheMode){
+                            await import('finance-fixture/main.js');
+                            const view=await financeImportTest.startupFromCache(options.cacheMode);
+                            window.URL=NativeURL;
+                            return {calls:t.calls,view,attempted:sessionStorage.getItem('finance-msal-startup-reconnect-v1'),notice:document.querySelector('#toast .activity-action')?.textContent??null};
+                          }
                           const results=await Promise.allSettled([settings.graphClientWithoutRedirect(),settings.graphClientWithoutRedirect()]);
                           if(results.every(r=>r.status==='fulfilled'))await settings.graphClientWithoutRedirect();
                           const ok=results.every(r=>r.status==='fulfilled');
@@ -2237,7 +2281,7 @@ export function fixtureMicrosoft(instance, user, id){
                             else t.automatic=await settings.tryStartupMicrosoftReconnect(()=>options.safe);
                           }
                           window.URL=NativeURL;return {calls:t.calls,ok,automatic:t.automatic,account:settings.activeMicrosoftAccountId(),state:settings.cloudConnectionNotice().kind,pin:localStorage.getItem(key),diagnostic:settings.cloudAuthDiagnostic(),prompt:settings.cloudConnectPrompt()};
-                        }''',{'cached':cached,'returned':returned,'pin':pin,'failure':failure,'redirect':redirect,'persisted':persisted,'tokenFailures':token_failures,'attempted':attempted,'auto':auto,'safe':safe,'redirectOther':redirect_other,'rejectRedirect':reject_redirect,'storageBlocked':storage_blocked})
+                        }''',{'cached':cached,'returned':returned,'pin':pin,'failure':failure,'redirect':redirect,'persisted':persisted,'tokenFailures':token_failures,'attempted':attempted,'auto':auto,'safe':safe,'redirectOther':redirect_other,'rejectRedirect':reject_redirect,'storageBlocked':storage_blocked,'cacheMode':cache_mode})
                     result=boot(True,'same');self.assertEqual(result['calls'],['initialize','token']);self.assertTrue(result['ok'])
                     # A warm Graph request shares the startup token, 401 forces one fresh token.
                     flags=page.evaluate("""async()=>{
@@ -2282,6 +2326,17 @@ export function fixtureMicrosoft(instance, user, id){
                     result=boot(True,'same',auto=True,persisted=True,redirect='finance-reconnect',redirect_other=True);self.assertFalse(result['automatic']);self.assertFalse(result['ok']);self.assertEqual(result['pin'],'synthetic-account')
                     result=boot(True,'same',auto=True,persisted=True,redirect='finance-reconnect');self.assertTrue(result['ok']);self.assertIsNone(page.evaluate('sessionStorage.getItem("finance-msal-startup-reconnect-v1")'))
                     result=boot(False,'same',failure='interaction_required',auto=True);self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
+                    # Exercise the real main.ts startup path with a cache-backed view.
+                    result=boot(True,'same',token_failures=10,cache_mode='clean')
+                    self.assertEqual(result['calls'],['initialize','token','token','redirect:finance-reconnect']);self.assertTrue(result['view']['cached']);self.assertEqual(result['attempted'],'1')
+                    result=boot(True,'same',token_failures=10,cache_mode='clean',persisted=True,redirect='finance-reconnect')
+                    self.assertEqual(result['calls'],['initialize','token','token']);self.assertIn('Microsoft認証が時間内に完了しませんでした',result['notice'])
+                    for mode in ('draft','dialog'):
+                        result=boot(True,'same',token_failures=10,cache_mode=mode)
+                        self.assertEqual(result['calls'],['initialize','token','token']);self.assertTrue(result['view']['cached']);self.assertIsNone(result['attempted'])
+                        self.assertIn('Microsoft認証が時間内に完了しませんでした',result['notice'])
+                        if mode=='draft':self.assertEqual(result['view']['draft'],'未保存の明細')
+                        else:self.assertTrue(result['view']['dialog'])
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -5371,7 +5426,7 @@ export function fixtureMicrosoft(instance, user, id){
               const financeIndex={id:'finance-index',etag:'1',text:await encryptIndex({format:'finance-cloud-index-v1',years:[]},financeKey,financeSalt,null,true)};
               const financeAssets={id:'assets',etag:'1',text:await encryptAssets({...emptyAssets(),payrollAutoPassphrase:pass},financeKey,financeSalt)};
               const financeReads=[];
-              const graph={setVaultDataSet(){},async inspectVaultMutationLock(){return {state:'absent',createdAt:null};},async readFinanceIndex(){financeReads.push('index');return financeIndex;},async listYearFiles(){return [];},async readMerchantRules(){return null;},async readAssetSettings(){financeReads.push('assets');return financeAssets;},async readFinanceMetadata(k){return k==='index'?financeIndex:k==='assets'?financeAssets:null;}};
+              const graph={setVaultDataSet(){},async inspectVaultMutationLock(){return {state:'absent',createdAt:null};},async readFinanceIndex(){financeReads.push('index');return financeIndex;},async listYearFiles(){return [];},async readMerchantRules(){return null;},async readAssetSettings(){financeReads.push('assets');return financeAssets;},async readFinanceMetadata(k){financeReads.push('meta:'+k);return k==='index'?financeIndex:k==='assets'?financeAssets:null;}};
               const vault=new LiveVault(graph);await vault.unlockBrowserKey({key:financeKey,salt:financeSalt,dataSetId:null});financeReads.length=0;
               const startCalls=calls.length,firstCredential=await vault.readPayrollCredential(),warm=await session.refresh(),lastCredential=await vault.readPayrollCredential();
               const warmVerified=firstCredential===pass&&lastCredential===pass&&JSON.stringify(warm)===JSON.stringify(old);
@@ -5380,7 +5435,7 @@ export function fixtureMicrosoft(instance, user, id){
               lock=false;missing=true;let rejected=false;try{await session.refresh();}catch(e){rejected=e.message.includes('見つかりません');}
               return {same:JSON.stringify(items)===JSON.stringify(old)&&JSON.stringify(next)===JSON.stringify(old),noDetail:!JSON.stringify(items).includes('synthetic-private')&&!JSON.stringify(items).includes('incomeTax'),downloadCount,largeSame,largeDownloads,financeReads,warmVerified,warmPayrollCalls,blocked,rejected,noLegacy:!calls.some(url=>url.includes('/income/'))};
             }''')
-            self.assertEqual(result,{'same':True,'noDetail':True,'downloadCount':1,'largeSame':True,'largeDownloads':1,'financeReads':['assets','index','assets','index'],'warmVerified':True,'warmPayrollCalls':6,'blocked':True,'rejected':True,'noLegacy':True})
+            self.assertEqual(result,{'same':True,'noDetail':True,'downloadCount':1,'largeSame':True,'largeDownloads':1,'financeReads':['meta:assets','meta:index','meta:assets','meta:index'],'warmVerified':True,'warmPayrollCalls':6,'blocked':True,'rejected':True,'noLegacy':True})
             self.assertFalse(errors,errors)
         finally:context.close()
 
@@ -5677,6 +5732,9 @@ export function fixtureMicrosoft(instance, user, id){
               if(!snapshot||snapshot.years[0].year!=='2026'||snapshot.years[0].document.records.length||!snapshot.payrollConfigured||'payrollAutoPassphrase' in snapshot.assets)return false;
               if(await m.readRememberedDisplayCache({...c,homeAccountId:'synthetic-other-account'},guard))return false;
               const key=await m.readBrowserKey(c),files=await m.readRememberedEncryptedFiles(c,key,guard);
+              const {displayRevision}=await import('/dist/src/cloud/display-cache.js');
+              if(!await m.writeRememberedDisplayCache(c,key,()=>{throw Error('unchanged cache regenerated');},guard,undefined,displayRevision(snapshot)))return false;
+              if((await m.readRememberedDisplayCache(c,guard))?.confirmedAt!==snapshot.confirmedAt)return false;
               if(files.length!==1||files[0].id!=='year'||files[0].etag!=='revision')return false;
               const {OneDriveTestClient}=await import('/dist/src/cloud/onedrive-api.js');
               const client=new OneDriveTestClient('synthetic token',async()=>{throw Error('unexpected remote body download');});
@@ -5718,6 +5776,7 @@ export function fixtureMicrosoft(instance, user, id){
         errors=[]
         remote={}
         payroll_body_reads=[]
+        payroll_year_lists=[]
         folders=['','finance','finance/statements','finance/settings','finance/rules','payroll','payroll/statements']
         for number,path in enumerate(folders):
             remote[path]={'id':f'fixture-folder-{number}','name':path.rsplit('/',1)[-1],'folder':{'childCount':0}}
@@ -5747,12 +5806,13 @@ export function fixtureMicrosoft(instance, user, id){
                 path='/'.join(filter(None,[paths[parent],child])) if parent in paths else None
                 if path not in remote:return reply({'error':{'code':'itemNotFound'}},404)
                 if listing:
+                    if path=='payroll/statements':payroll_year_lists.append(path)
                     return reply({'value':[item(p) for p in remote if p!=path and p.rpartition('/')[0]==path]})
                 return reply(item(path))
             if parsed.hostname=='fixture.1drv.com':
                 value=next((v for v in remote.values() if v['id']==parsed.path.lstrip('/') and 'text' in v),None)
                 if value is None:return route.fulfill(status=404,headers=cors,body='')
-                if value['id']=='payroll-year':payroll_body_reads.append(value['id'])
+                if value['id'].startswith('payroll-year'):payroll_body_reads.append(value['id'])
                 return route.fulfill(status=200,headers=cors,content_type='application/octet-stream',body=value['text'])
             if not url.startswith(base):return route.abort()
             name=parsed.path.lstrip('/')
@@ -5796,8 +5856,9 @@ export function fixtureMicrosoft(instance, user, id){
               add('finance/statements/'+year+'.enc','new-file','new-revision',await c.encryptDocument(current,key.key,key.salt));
               add('finance/settings/assets.enc','assets','asset-revision',await c.encryptAssets(assets,key.key,key.salt));
               add('finance/rules/merchants.enc','rules','rules-revision',await c.encryptRules(rules,key.key,key.salt));
-              add('payroll/index.enc','payroll-index','payroll-index-revision',await payroll('index',{format:'payroll-index-v2',years:[fiscal]}));
+              add('payroll/index.enc','payroll-index','payroll-index-revision',await payroll('index',{format:'payroll-index-v2',years:[String(Number(fiscal)-1),fiscal]}));
               add('payroll/statements/'+fiscal+'.enc','payroll-year','payroll-year-revision',await payroll('year',{format:'payroll-annual-v1',records:[salary],deleted:[]}));
+              add('payroll/statements/'+String(Number(fiscal)-1)+'.enc','payroll-year-old','payroll-old-revision',await payroll('year',{format:'payroll-annual-v1',records:[],deleted:[]}));
               if(await m.readRememberedDisplayCache(account,()=>{})||await m.readRememberedPayrollCache(account,()=>{}))throw Error('unexpected pre-existing cache');
               return {period:{current:period,historic:oldMonth},graphFiles};
             }''')
@@ -5813,7 +5874,7 @@ export function fixtureMicrosoft(instance, user, id){
               const account={clientId:'78a9834b-ab02-4123-ad31-37ad28ee2050',homeAccountId:'synthetic-startup-e2e'},guard=m.browserLockEpoch(localStorage);
               for(let i=0;i<150;i++){
                 const display=await m.readRememberedDisplayCache(account,guard),payroll=await m.readRememberedPayrollCache(account,guard);
-                if(display&&payroll?.shards?.length===1)return {income:payroll.entries.some(e=>e.netPay===186543),milestones:window.financePerformanceReport().startupMilestonesMs};
+                if(display&&payroll?.shards?.length===2)return {income:payroll.entries.some(e=>e.netPay===186543),milestones:window.financePerformanceReport().startupMilestonesMs};
                 await new Promise(r=>setTimeout(r,100));
               }
               return null;
@@ -5838,12 +5899,14 @@ export function fixtureMicrosoft(instance, user, id){
             self.assertGreater(first.evaluate('window.financePerformanceReport().requests["graph.get"]'),before_refresh)
             self.assertTrue(first.evaluate("!!window.initialHomeMetrics && window.initialHomeMetrics===document.querySelector('#home-content .home-metrics')"))
             first.close()
-            self.assertEqual(len(payroll_body_reads),1)
+            self.assertEqual(len(payroll_body_reads),2)
+            self.assertEqual(len(payroll_year_lists),2)
             warm=context.new_page();warm.on('pageerror',lambda exc:errors.append(str(exc)))
             warm.goto(base,wait_until='domcontentloaded')
             warm.wait_for_function('() => window.financePerformanceReport?.().startupMilestonesMs.payrollVerified != null',timeout=20000)
             expect(warm.locator('#home-content')).to_contain_text('186,543')
-            self.assertEqual(len(payroll_body_reads),1,'unchanged annual body must not be downloaded after navigation')
+            self.assertEqual(len(payroll_body_reads),2,'unchanged annual body must not be downloaded after navigation')
+            self.assertEqual(len(payroll_year_lists),4)
             self.assertEqual(warm.evaluate("window.financePerformanceReport().phases['payroll.year-decode']?.count ?? 0"),0)
             warm.close();stalled=True
             page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)))

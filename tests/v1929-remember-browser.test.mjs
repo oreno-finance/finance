@@ -227,7 +227,7 @@ test('startup reuses discovered encrypted index; closing fence rejects a changed
 
 test('display storage remains optional, account-bound, and revoked with the key',async()=>{
   const {writeRememberedDisplayCache,readRememberedDisplayCache,invalidateRememberedDisplayCache,forgetDisplayCache,browserLockEpoch}=await import('../dist/src/cloud/remembered-browser.js');
-  const {makeDisplayCache}=await import('../dist/src/cloud/display-cache.js');
+  const {makeDisplayCache,displayRevision}=await import('../dist/src/cloud/display-cache.js');
   const {emptyAssets}=await import('../dist/src/cloud/assets.js');
   const {emptyRules}=await import('../dist/src/cloud/merchant-rules.js');
   const key=await secret(),record={key,salt,dataSetId:null},shared=storage(),guard=browserLockEpoch(shared);
@@ -238,6 +238,10 @@ test('display storage remains optional, account-bound, and revoked with the key'
   assert.equal(displayDatabase.size,1);
   assert.equal((await readRememberedDisplayCache(alpha,guard)).confirmedAt,100);
   assert.equal(await readRememberedDisplayCache(beta,guard),null);
+  const storedRevision=[...displayDatabase.values()][0].revision;
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>{throw Error('unchanged snapshot must not be regenerated');},guard,undefined,displayRevision(input)),true);
+  assert.equal([...displayDatabase.values()][0].revision,storedRevision);
+  assert.equal((await readRememberedDisplayCache(alpha,guard)).confirmedAt,100);
   const newer={...input,confirmedAt:200};
   assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard),true);
   assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(input),guard),true);
@@ -245,10 +249,10 @@ test('display storage remains optional, account-bound, and revoked with the key'
   // Confirmed write invalidates the previous snapshot until a newer fenced read.
   assert.equal(await invalidateRememberedDisplayCache(alpha,record,guard),true);
   assert.equal(await readRememberedDisplayCache(alpha,guard),null);
-  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard),false);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(newer),guard,undefined,displayRevision(newer)),false);
   assert.equal(await readRememberedDisplayCache(alpha,guard),null);
   const updated={...newer,confirmedAt:Date.now()+1000};
-  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(updated),guard),true);
+  assert.equal(await writeRememberedDisplayCache(alpha,record,()=>makeDisplayCache(updated),guard,undefined,displayRevision(updated)),true);
   assert.equal((await readRememberedDisplayCache(alpha,guard)).confirmedAt,updated.confirmedAt);
   assert.equal(await invalidateRememberedDisplayCache(beta,record,guard),false);
   const [id,cipher]=[...displayDatabase][0];

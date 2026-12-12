@@ -13,7 +13,7 @@ import { cardPaymentDate,paymentTimingForMonth } from './importers/payment-date.
 import { prepareStatementRevision, isConfirmationOnlyRevision, type RevisionDiff } from './importers/revision-review.js';
 import { planStatementImport, statementSignature, statementMonthsConflict } from './importers/import-policy.js';
 import type { LocalSource } from './models/types.js';
-import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, localDisplayAccountContext, cloudConnectionNotice, cloudConnectionPending, recordCloudConnectionFailure, invalidateMicrosoftTokens, tryStartupMicrosoftReconnect, completeStartupMicrosoftReconnect, type CloudConnectPrompt } from './cloud/cloud-settings.js';
+import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, localDisplayAccountContext, cloudConnectionNotice, cloudConnectionPending, MICROSOFT_AUTH_TIMEOUT_MESSAGE, recordCloudConnectionFailure, invalidateMicrosoftTokens, tryStartupMicrosoftReconnect, completeStartupMicrosoftReconnect, type CloudConnectPrompt } from './cloud/cloud-settings.js';
 import { syncFinanceCloudGates } from './ui/cloud-gate.js';
 import { LiveVault, CloudWriteUncertainError, CloudEditCancelledError, VaultScopeInvalidatedError, VaultIndexMissingError, type PendingBatchResult, type VaultRecordView, type PayrollCredentialHint, type SettingsRecoveryReview, type RuleEditBase, type SettingsRecoveryOutcome } from './cloud/live-vault.js';
 import { GraphError } from './cloud/onedrive-api.js';
@@ -985,6 +985,7 @@ function initCloudActionControls(): void {
   bindModalDismiss(connectionDialog,dismissConnection);
   $('cloud-connect-continue').addEventListener('click',()=>{
     const mode=connectionDialog.dataset.mode;
+    const reauthenticate=connectionDialog.dataset.reauthenticate==='true';
     cloudConnectDismissed=true;
     connectionDialog.close();
     if(mode==='setup'){
@@ -993,7 +994,8 @@ function initCloudActionControls(): void {
       $<HTMLInputElement>('cloud-client-id').focus();
       return;
     }
-    $<HTMLButtonElement>('cloud-login').click();
+    if(reauthenticate)$<HTMLButtonElement>('cloud-reauth').click();
+    else $<HTMLButtonElement>('cloud-login').click();
   });
   $('import-inspect-batch').addEventListener('click',()=>$('cloud-inspect-batch').click());
   $('cloud-inspect-batch').addEventListener('click',()=>{void (async()=>{
@@ -1294,14 +1296,15 @@ function persistVerifiedDisplayCache(vault:LiveVault):Promise<boolean> {
     };
     const task=(async()=>{
       try{
-        const saved=await writeRememberedDisplayCache(context,record,()=>candidate.snapshot(),guard,candidate.payrollRebind);
-        countFinanceCacheState(saved?'write-committed':'write-rejected');
+        let snapshot:DisplayCacheSnapshot|undefined;
+        const saved=await writeRememberedDisplayCache(context,record,()=>snapshot=candidate.snapshot(),guard,candidate.payrollRebind,vault.displayRevision()??undefined);
+        countFinanceCacheState(saved?(snapshot?'write-committed':'write-reused'):'write-rejected');
         if(saved){
           // Adopt a proven same-credential revision in memory without another
           // IndexedDB read/decrypt. The persisted pair was committed atomically.
           if(candidate.payrollRebind)cachedPayroll();
           // Original ciphertext reuse is optional and must not delay a save.
-          try{void writeRememberedEncryptedFiles(context,record,vault.captureVerifiedEncryptedReads(candidate.snapshot()),guard).catch(()=>{});}catch{/* Optional raw cache. */}
+          try{if(snapshot)void writeRememberedEncryptedFiles(context,record,vault.captureVerifiedEncryptedReads(snapshot),guard).catch(()=>{});}catch{/* Optional raw cache. */}
         }
         return saved;
       }catch{countFinanceCacheState('write-error');return false;}
@@ -1370,7 +1373,7 @@ async function completeVaultOpening(vault:LiveVault,payrollHint?:PayrollCredenti
   }
   return epoch===lockSequence&&liveVault===vault&&vault.unlocked;
 }
-function updateCloudStatus(message?:string):void {
+function updateCloudStatus(message?:string,onAction?:()=>void):void {
   if(!liveVault?.unlocked&&!cacheOnly())subscriptionsUi?.reset();
   if(!liveVault?.unlocked&&reportsUi){
     reportsUi.reset();
@@ -1396,7 +1399,7 @@ function updateCloudStatus(message?:string):void {
   // Keep the global bar quiet when connected. Only missing access or an error needs attention.
   const failure=message && /失敗|エラー|不備|接続してください|未保存|更新確認/.test(message);
   bar.textContent='';
-  if(failure && message) showActivity(message,'bad');
+  if(failure && message) showActivity(message,'bad',onAction);
   for(const id of ['cloud-inspect-batch','cloud-resume-batch']){
     const action=$<HTMLButtonElement>(id);action.classList.toggle('hidden',!liveVault?.hasPendingYearBatch);action.disabled=batchBusy||filesBusy||revisionBusy||cloudRefreshing;
   }
@@ -1441,8 +1444,8 @@ async function confirmSettingsRecovery(review:SettingsRecoveryReview):Promise<'l
   return remote||accepted&&!canRetry?'remote':accepted?'local':'cancel';
 }
 let cloudConnectDismissed=false;
-function showCloudConnectDialog(mode:CloudConnectPrompt):void {
-  if(!mode||cloudConnectDismissed)return;
+function showCloudConnectDialog(mode:CloudConnectPrompt,explicit=false):void {
+  if(!mode||cloudConnectDismissed&&!explicit)return;
   const dialog=$<HTMLDialogElement>('cloud-connect-dialog');
   if(dialog.open||document.querySelector('dialog[open]'))return;
   const setup=mode==='setup';
@@ -1450,6 +1453,7 @@ function showCloudConnectDialog(mode:CloudConnectPrompt):void {
   $('cloud-connect-copy').textContent=setup?'接続設定を完了してください。':'Microsoftアカウントで接続してください。';
   $('cloud-connect-continue').textContent=setup?'設定を開く':mode==='reconnect'?'再接続':'Microsoftアカウントで接続';
   dialog.dataset.mode=mode;
+  dialog.dataset.reauthenticate=String(explicit);
   dialog.showModal();
   $<HTMLButtonElement>('cloud-connect-continue').focus();
 }
@@ -1566,8 +1570,10 @@ async function startCloud():Promise<void> {
     if(lockSequence===startedWithLockSequence&&confirmedScopeLoss(error)){await revokeFinanceScope(startupDisplay?.context??startupContext??browserKeyContext(),startupScopeGuard);operationResult(error instanceof Error?error.message:'保管庫への接続を確認してください。','bad');return;}
     await cacheRead;
     if(lockSequence!==startedWithLockSequence)return;
-    if(allowStartupReconnect&&!cacheOnly()&&await tryStartupMicrosoftReconnect(()=>
-      !liveVault?.unlocked&&!cacheOnly()&&lockSequence===startedWithLockSequence&&currentModal===null&&
+    // A read-only cached view is not itself a draft. Allow the existing one-shot
+    // recovery, but never navigate away from edits, dialogs or a changed lock.
+    if(allowStartupReconnect&&await tryStartupMicrosoftReconnect(()=>
+      !liveVault?.unlocked&&lockSequence===startedWithLockSequence&&currentModal===null&&
       !document.querySelector('dialog[open]')&&!hasInterruptionRisk(interruptionState()))){
       return;
     }
@@ -1575,7 +1581,9 @@ async function startCloud():Promise<void> {
       ? error.status===401?'Microsoftアカウントの再認証が必要です。':error.status===403?'OneDriveへのアクセス権限がありません。':
         [429,500,502,503,504].includes(error.status)?'OneDriveに一時的に接続できません。時間をおいて再試行してください。':error.message
       : error instanceof Error?error.message:'接続エラー';
-    updateCloudStatus(`OneDriveに接続してください：${issue}`);
+    updateCloudStatus(`OneDriveに接続してください：${issue}`,
+      !(error instanceof GraphError)&&issue===MICROSOFT_AUTH_TIMEOUT_MESSAGE
+        ?()=>showCloudConnectDialog(cloudConnectPrompt()??'reconnect',true):undefined);
     if(!cacheOnly())showCloudConnectDialog(cloudConnectPrompt());
   } finally {clearTimeout(slowNotice);finishActivity('OneDriveの保管庫を自動復号中');cloudStartupRunning=false;if($('cloud-live-status').textContent==='自動復号中')updateCloudStatus();else syncCloudGate();if(!$('import-view').classList.contains('hidden')){if(!filesBusy){applyCsvPaymentSettings();renderSummary();}updateBatchStatus();}}
     });

@@ -748,6 +748,23 @@ export class LiveVault {
             // only after a fresh index read confirms the generation is still active.
             // A separate preliminary index read adds latency without improving that check.
             guard();
+            const source = this.currentDisplaySource();
+            if (source && typeof this.client.readFinanceMetadata === 'function') {
+                const assets = await this.readActiveScope(() => this.client.readFinanceMetadata('assets'));
+                guard();
+                if (sameRef(assets, source.input.assetsRef) && this.currentDisplaySource() === source) {
+                    const index = await this.readActiveScope(async () => { const current = await this.client.readFinanceMetadata('index'); if (!current)
+                        throw new VaultIndexMissingError(); return current; });
+                    guard();
+                    if (sameRef(index, source.input.indexRef) && this.currentDisplaySource() === source)
+                        return source.input.assets.payrollAutoPassphrase;
+                    // The settings observation still matches; only the index needs a body.
+                    await this.assertActiveGeneration();
+                    guard();
+                    if (this.currentDisplaySource() === source)
+                        return source.input.assets.payrollAutoPassphrase;
+                }
+            }
             const latest = await this.readAssets(key, salt, true);
             guard();
             await this.assertActiveGeneration();

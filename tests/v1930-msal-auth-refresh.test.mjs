@@ -211,7 +211,7 @@ test('GitHub Pages ships an isolated MSAL v5 bridge and guarded initial reconnec
   const startup=main.split('async function startCloud():Promise<void> {')[1]?.split('async function refreshCloud():Promise<void> {')[0]??'';
   assert.match(startup,/graphClientWithoutRedirect\(\)/);
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
-  assert.match(startup,/allowStartupReconnect&&!cacheOnly\(\)&&await tryStartupMicrosoftReconnect/);
+  assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
   assert.match(main,/readBrowserKey\(browserContext\)/);
 });
 

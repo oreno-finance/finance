@@ -7,7 +7,7 @@
  */
 import { countFinanceCacheState } from './performance-diagnostics.js';
 import { validDataSetId } from './cloud-crypto.js';
-import { mergeDisplayCache, openDisplayCache, sealDisplayCache, openPayrollCache, sealPayrollCache } from './display-cache.js';
+import { displayRevision, mergeDisplayCache, openDisplayCache, sealDisplayCache, openPayrollCache, sealPayrollCache } from './display-cache.js';
 const DATABASE = 'finance-remembered-browser-key-v1';
 const STORE = 'keys';
 const DISPLAY = 'display';
@@ -204,22 +204,29 @@ async function withCachePair(id, mode, guard, run, cacheId = id, includePayroll 
 }
 /** Optional cache writes never grant a new key or change the remote vault.
  * The caller supplies the existing account/lock/vault guard. */
-export async function writeRememberedDisplayCache(context, record, createSnapshot, guard, payrollRebind) {
+export async function writeRememberedDisplayCache(context, record, createSnapshot, guard, payrollRebind, verifiedRevision) {
     const id = await keyId(context);
     guard();
     const previous = await withCachePair(id, 'readonly', guard, pair => pair, id, !!payrollRebind);
     if (!validCacheKey(previous.key, id) || previous.key.salt !== record.salt || previous.key.dataSetId !== record.dataSetId)
         return false;
-    let snapshot = createSnapshot();
-    if (previous.display?.invalidatedAt !== undefined && snapshot.confirmedAt <= previous.display.invalidatedAt)
-        return false;
+    let old;
     if (previous.display?.keyOperationId === (previous.key.operationId ?? null)) {
         try {
-            const old = await openDisplayCache(previous.display, id, previous.key);
-            snapshot = mergeDisplayCache(snapshot, old);
+            old = await openDisplayCache(previous.display, id, previous.key);
         }
         catch { /* Corrupt cache is replaceable; the remembered key is not. */ }
     }
+    // Compare authenticated refs and exact loaded coverage, not plaintext storage
+    // metadata. An invalidated entry must be replaced even if the refs match.
+    if (old && verifiedRevision && !payrollRebind && previous.display?.invalidatedAt === undefined && displayRevision(old) === verifiedRevision) {
+        return withCachePair(id, 'readonly', guard, pair => sameKeyEntry(pair.key, previous.key) && pair.display?.revision === previous.display?.revision && pair.display?.invalidatedAt === undefined);
+    }
+    let snapshot = createSnapshot();
+    if (previous.display?.invalidatedAt !== undefined && snapshot.confirmedAt <= previous.display.invalidatedAt)
+        return false;
+    if (old)
+        snapshot = mergeDisplayCache(snapshot, old);
     guard();
     // A confirmed unchanged Payroll credential may advance the assets binding,
     // but never its actual verification time or income contents. Both envelopes

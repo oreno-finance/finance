@@ -7,6 +7,7 @@ const GRAPH = 'https://graph.microsoft.com/v1.0';
 export type GraphTokenSource = string | ((forceRefresh?:boolean,rejectedToken?:string)=>Promise<string>);
 
 interface DriveItem { id: string; name?: string; size?: number; eTag?: string; folder?: {childCount?:number}; createdDateTime?: string; '@microsoft.graph.downloadUrl'?: string }
+export interface ListedPayrollYear {year:string;id:string;etag:string;read:()=>Promise<{text:string;id:string;etag:string}|null>}
 export interface VerifiedEncryptedFile {slot:string;id:string;etag:string;text:string}
 export interface CleanupFile { id:string; name:string; etag:string }
 export interface DatedOriginalFile extends CleanupFile { year:string; month:string }
@@ -783,8 +784,8 @@ export class OneDriveTestClient {
   /** Read-only fast path from the already resolved app root. Avoid the
    * reserved /versions route by addressing its complete descendant path.
    * Do not cache a negative result or use a direct path for writes. */
-  private relativeReadPath(parts:readonly string[],name?:string):Promise<string>|null {
-    if(!this.appRoot||parts.length<2||this.directoryIds.has(`/${parts.join('/')}`))return null;
+  private relativeReadPath(parts:readonly string[],name?:string,canonical=false):Promise<string>|null {
+    if(!this.appRoot||parts.length<2||(!canonical&&this.directoryIds.has(`/${parts.join('/')}`)))return null;
     if(parts.some(part=>!(/^[a-z0-9-]{1,64}$/i.test(part)))||
        (name!==undefined&&!/^(?:index|merchants|assets|(?:19|20|21)\d{2})\.enc$/.test(name)))throw new Error('不正なクラウド参照パスです。');
     const root=this.appRoot;
@@ -978,8 +979,13 @@ export class OneDriveTestClient {
   }
   /** One listing provides both year discovery and ETags, so unchanged years need no download. */
   async listYearFiles(fresh=false,includeDownload=false):Promise<Array<{year:string;id:string;etag:string;download?:DriveItem}>> {
-    const parts=this.financeDataPath('statements');
-    const list=(path:string,include:boolean)=>this.graph(`${path}/children?$select=id,name,eTag${include?',size,@microsoft.graph.downloadUrl':''}&$top=400`,fresh?{cache:'no-store'}:{});
+    const items=await this.listStatementItems(this.financeDataPath('statements'),fresh,includeDownload);
+    return items.filter(x=>/^(19|20|21)\d\d\.enc$|^undated\.enc$/.test(x.name??''))
+      .map(x=>({year:checkBucket(x.name!.slice(0,-4)),id:x.id,etag:x.eTag??'',
+        ...(includeDownload&&typeof x['@microsoft.graph.downloadUrl']==='string'?{download:x}:{})}));
+  }
+  private async listStatementItems(parts:string[],fresh:boolean,includeDownload:boolean,payroll=false):Promise<DriveItem[]> {
+    const list=(path:string,include:boolean)=>this.graph(`${path}/children?$select=id,name,eTag${payroll?',folder':''}${include?',size,@microsoft.graph.downloadUrl':''}&$top=400`,fresh?{cache:'no-store'}:{});
     const readList=async(path:string)=>{
       try{return await list(path,includeDownload);}
       catch(error){if(!includeDownload||!(error instanceof GraphError)||error.status!==400)throw error;return list(path,false);}
@@ -987,23 +993,21 @@ export class OneDriveTestClient {
     // Download URLs remain operation-local. The final list uses the same
     // current path (or the existing hierarchy resolver), never a prior list.
     let r:Response|undefined,recheck=false;
-    const direct=this.relativeReadPath(parts);
+    const direct=this.relativeReadPath(parts,undefined,payroll);
     if(direct){
       const root=this.appRoot;
       try{r=await readList(`${await direct}:`);if(this.appRoot!==root)throw new Error('取得中にOneDriveのフォルダー情報が変更されました。再試行してください。');}
-      catch(error){if(!(error instanceof GraphError)||![400,404].includes(error.status))throw error;recheck=error.status===404;}
+      catch(error){if(!(error instanceof GraphError)||![400,404].includes(error.status))throw error;recheck=payroll||error.status===404;}
     }
     if(!r){
-      const parent=recheck?await this.recheckDirectoryPath(parts):await this.folderPath(parts,false);
+      const parent=recheck||payroll?await this.recheckDirectoryPath(parts):await this.folderPath(parts,false);
       if(!parent)return [];
       r=await readList(`/me/drive/items/${encodeURIComponent(parent)}`);
     }
     const json=await r.json() as {value?:DriveItem[];'@odata.nextLink'?:string};
     if(json['@odata.nextLink'])throw new Error('保存年度が多すぎるため一覧を取得できません。');
     if(!Array.isArray(json.value))throw new Error('年別明細の一覧が不正です。');
-    return json.value.filter(x=>/^(19|20|21)\d\d\.enc$|^undated\.enc$/.test(x.name??''))
-      .map(x=>({year:checkBucket(x.name!.slice(0,-4)),id:x.id,etag:x.eTag??'',
-        ...(includeDownload&&typeof x['@microsoft.graph.downloadUrl']==='string'?{download:x}:{})}));
+    return json.value;
   }
   async listYearBuckets():Promise<string[]> {return (await this.listYearFiles()).map(x=>x.year);}
 
@@ -1080,6 +1084,21 @@ export class OneDriveTestClient {
        !(folder.length===3&&folder[0]==='versions'&&folder[2]==='statements'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(folder[1]!)))
       throw new Error('Payroll参照先は年度明細に限定されています。');
     return [PAYROLL_DIR,...folder];
+  }
+  /** A complete, canonical annual listing. The read closure only accesses the
+   * exact listed annual file; callers cannot supply an arbitrary item ID. */
+  async listPayrollYears(folder:readonly string[],includeDownload=false):Promise<ListedPayrollYear[]> {
+    const parts=this.payrollPublishedPath(folder,'2000.enc');
+    const items=await this.listStatementItems(parts,true,includeDownload,true);
+    const names=new Set<string>(),ids=new Set<string>();
+    return items.filter(item=>/^(19|20|21)\d{2}\.enc$/.test(item?.name??'')).map(item=>{
+      const name=item.name!;
+      if(item.folder||typeof item.id!=='string'||!item.id||typeof item.eTag!=='string'||!item.eTag||names.has(name)||ids.has(item.id))
+        throw new Error('Payrollの年度明細一覧が不正です。');
+      names.add(name);ids.add(item.id);
+      const observed={...item,eTag:item.eTag};
+      return {year:name.slice(0,-4),id:item.id,etag:item.eTag,read:()=>this.readNamedFile(parts,name,30_000_000,true,true,true,observed)};
+    });
   }
   /** Finance may read only Payroll's index and annual files. */
   async readPayrollPublishedFile(folder:readonly string[],name:string,maxBytes:number):Promise<{text:string;id:string;etag:string}|null> {

@@ -2,6 +2,7 @@ let dismissal;
 let previousMessage = '';
 let previousKind = '';
 let previousAt = 0;
+let previousAction = false;
 let dismissBound = false;
 const activityLabels = { good: '完了', warn: '警告', bad: 'エラー' };
 const history = [];
@@ -84,8 +85,16 @@ function hideToast() {
         clearTimeout(dismissal);
         dismissal = undefined;
     }
-    if (typeof document !== 'undefined')
-        document.getElementById('toast')?.classList.remove('visible');
+    if (typeof document !== 'undefined') {
+        const panel = document.getElementById('toast');
+        panel?.classList.remove('visible');
+        if (previousAction) {
+            const label = panel?.querySelector('.activity-message');
+            if (label)
+                label.textContent = previousMessage;
+        }
+    }
+    previousAction = false;
 }
 export function clearActivity() {
     history.splice(0);
@@ -111,7 +120,7 @@ function bindDismiss(panel) {
     button.addEventListener('click', hideToast);
     dismissBound = true;
 }
-export function showActivity(message, kind = 'info') {
+export function showActivity(message, kind = 'info', onAction) {
     const value = message.trim();
     if (!value)
         return;
@@ -123,7 +132,7 @@ export function showActivity(message, kind = 'info') {
     const now = Date.now();
     recordActivity(value, kind, now);
     // Suppress identical notices, never a different completed operation.
-    if (panel.classList.contains('visible') && kind === previousKind && now - previousAt < 450 && value === previousMessage)
+    if (panel.classList.contains('visible') && kind === previousKind && now - previousAt < 450 && value === previousMessage && previousAction === !!onAction)
         return;
     previousMessage = value;
     previousKind = kind;
@@ -132,7 +141,18 @@ export function showActivity(message, kind = 'info') {
         clearTimeout(dismissal);
         dismissal = undefined;
     }
+    previousAction = !!onAction;
     label.textContent = value;
+    if (onAction) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'activity-action';
+        button.textContent = value;
+        button.setAttribute('aria-label', `${value} 再接続`);
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.addEventListener('click', onAction);
+        label.replaceChildren(button);
+    }
     panel.dataset.kind = kind;
     const close = panel.querySelector('.activity-dismiss');
     if (close)
