@@ -249,3 +249,25 @@ test('push stops on unknown old object rather than silently omitting the range',
   });
   assert.notEqual(r.status,0);assert.match(r.stderr,/push対象の履歴を確認できません/);
 });
+
+test('release CI reuses only a successful same-repository PR with exact parents and tree',async()=>{
+  const {mergeTree,matchesReceipt}=await import('../scripts/reuse-ci-result.mjs');
+  const base='a'.repeat(40),head='b'.repeat(40),tree='c'.repeat(40),repo='demo/finance';
+  const expected=mergeTree(base,head,[base,head],tree);
+  assert.ok(expected);
+  assert.equal(mergeTree(base,head,[head,base],tree),null);
+  assert.equal(mergeTree(base,head,[base,head,tree],tree),null);
+  assert.equal(mergeTree(base,head,[base],tree),null);
+  const run={id:123,run_attempt:2,event:'pull_request',status:'completed',conclusion:'success',head_sha:head,head_repository:{full_name:repo}};
+  const receipt={...expected,repository:repo,runId:'123',attempt:'2'};
+  assert.equal(matchesReceipt(receipt,expected,run,repo),true);
+  for(const altered of [{base:head},{head:base},{tree:base},{repository:'other/finance'},{runId:'124'},{attempt:'1'}]){
+    assert.equal(matchesReceipt({...receipt,...altered},expected,run,repo),false);
+  }
+  for(const altered of [{conclusion:'failure'},{status:'in_progress'},{event:'push'},{head_sha:base},{run_attempt:3},{head_repository:{full_name:'other/finance'}}]){
+    assert.equal(matchesReceipt(receipt,expected,{...run,...altered},repo),false);
+  }
+  assert.equal(matchesReceipt(null,expected,run,repo),false);
+  assert.match(workflow,/if: github.event_name != 'schedule' && steps.previous.outputs.verified != 'true'/);
+  assert.ok(workflow.indexOf('Gitleaks scan of actual published build')<workflow.indexOf('Record fully verified PR merge tree'));
+});
