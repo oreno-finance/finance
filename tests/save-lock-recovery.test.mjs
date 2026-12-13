@@ -46,6 +46,16 @@ function fixture(){
    if(s.mode==='delete-lost'){s.mode='normal';throw new Error('synthetic lost DELETE response');}
    return new Response(null,{status:204});
   }
+  // The fixture isolates folder creation, but real index reads now resolve
+  // the app root and may address the index/settings by canonical relative path.
+  const graph='https://graph.microsoft.com/v1.0/me/drive';
+  if(method==='GET'&&url===`${graph}/special/approot`)return Response.json({id:'approot'});
+  if(method==='GET'&&(url===`${graph}/items/approot:/finance`||url===`${graph}/items/root:/settings`))
+   return Response.json({id:'root',folder:{}});
+  if(method==='GET'&&(url===`${graph}/items/approot:/finance/index.enc`||url===`${graph}/items/approot:/finance/settings/assets.enc`)){
+   const target=url.split('/').at(-1);const file=s.files.get(target);
+   return file?Response.json({name:target,id:file.id,eTag:file.eTag,parentReference:{id:'root'},'@microsoft.graph.downloadUrl':`https://download.invalid/${encodeURIComponent(target)}`}):err(404);
+  }
   if(method==='GET'&&url.includes(`:/${name}?`))return s.marker?Response.json(s.marker):err(404);
   if(method==='GET'&&url.includes('/children?')&&url.includes('/marker-'))return Response.json({value:s.children});
   if(method==='GET'&&url.indexOf(':/',8)>=0){
