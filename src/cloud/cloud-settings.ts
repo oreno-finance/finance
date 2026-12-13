@@ -16,7 +16,7 @@ interface MsalInstance {
   initialize():Promise<void>;handleRedirectPromise():Promise<MsalResult|null>;
   getAllAccounts():MsalAccount[];getActiveAccount():MsalAccount|null;setActiveAccount(a:MsalAccount|null):void;
   loginRedirect(r:{scopes:string[];prompt?:string;loginHint?:string;state?:string}):Promise<void>;
-  acquireTokenSilent(r:{scopes:string[];account:MsalAccount;forceRefresh?:boolean}):Promise<MsalResult>;
+  acquireTokenSilent(r:{scopes:string[];account:MsalAccount;forceRefresh?:boolean;cacheLookupPolicy?:number}):Promise<MsalResult>;
   ssoSilent(r:{scopes:string[]}):Promise<MsalResult>;
   acquireTokenPopup(r:{scopes:string[];account:MsalAccount}):Promise<MsalResult>;
   logoutRedirect(r:{account:MsalAccount;postLogoutRedirectUri:string}):Promise<void>;
@@ -53,7 +53,7 @@ function safeCode(error:unknown):string {
   const data=error as {errorCode?:unknown;subError?:unknown;name?:unknown};
   const code=typeof data.errorCode==='string'?data.errorCode:typeof data.name==='string'?data.name:'';
   const known=new Set(['interaction_required','login_required','consent_required','no_tokens_found',
-    'no_account_error','invalid_grant','user_login_required','network_error','failed_to_fetch',
+    'no_account_error','refresh_token_expired','invalid_grant','user_login_required','network_error','failed_to_fetch',
     'temporarily_unavailable','service_unavailable','monitor_window_timeout','iframe_bridge_timeout','auth_timeout',
     'timed_out','redirect_bridge_timeout','popup_relay_timeout','native_handshake_timeout',
     'AuthError','BrowserAuthError','ServerError','InteractionRequiredAuthError','GraphError']);
@@ -92,7 +92,10 @@ export function recordCloudConnectionFailure(error:unknown):void {
   reauthenticationRequired=kind==='interaction';authState=reauthenticationRequired?'reauth':'temporary';updateUi();
 }
 
-const tokenRequests=new MicrosoftTokenRequests<MsalResult>();
+// MSAL v5 CacheLookupPolicy: AccessTokenAndRefreshToken=2, RefreshToken=3.
+// Do not fall back to a hidden iframe when the refresh token has expired.
+// The existing guarded reconnect handles an explicit interaction-required error.
+const tokenRequests=new MicrosoftTokenRequests<MsalResult>(()=>Date.now(),8000);
 /** Invalidate only Finance memory, not the SDK account or remembered vault key. */
 export function invalidateMicrosoftTokens():void {tokenRequests.invalidate();}
 // Empty selector is an explicit sign-out; null means no previous connection.
@@ -216,7 +219,7 @@ class MicrosoftAccountMismatchError extends Error {}
 /** Validate the returned account before the short-lived cache can retain it. */
 async function acquireAccountToken(instance:MsalInstance,user:MsalAccount,forceRefresh:boolean,guard:()=>void,rejectedToken?:string):Promise<MsalResult> {
   return tokenRequests.acquire(`${activeId}:${user.homeAccountId}`,forceRefresh,async(refresh)=>{
-    const result=await measureFinancePhase(refresh?'auth.force-token':'auth.silent-token',()=>instance.acquireTokenSilent({scopes:SCOPES,account:user,...(refresh?{forceRefresh:true}:{})}));
+    const result=await measureFinancePhase(refresh?'auth.force-token':'auth.silent-token',()=>instance.acquireTokenSilent({scopes:SCOPES,account:user,cacheLookupPolicy:refresh?3:2,...(refresh?{forceRefresh:true}:{})}));
     if(result.account?.homeAccountId!==user.homeAccountId||!result.accessToken)
       throw new MicrosoftAccountMismatchError('同じMicrosoftアカウントで再認証してください。編集中の内容は保持しています。');
     return result;

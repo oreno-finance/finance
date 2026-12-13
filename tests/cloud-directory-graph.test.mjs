@@ -408,6 +408,24 @@ test('cold versioned Finance and Payroll reads skip folder walks, retain fresh m
   assert.equal((await reader.readAssetSettings(true)).text,'new-assets');
 });
 
+test('Payroll index uses one canonical metadata request on a warm app root, including the closing check',async()=>{
+  const f=relativeDrive();await f.client.writeNamedFile(['payroll'],'index.enc','encrypted-index',null,1024);
+  const reader=f.reader();await reader.appFolderId();f.calls.length=0;
+  const file=await reader.readPayrollPublishedFile([],'index.enc',1024);
+  assert.equal(file.text,'encrypted-index');
+  assert.deepEqual(await reader.readPayrollPublishedMetadata([],'index.enc'),{id:file.id,etag:file.etag});
+  const graph=f.calls.filter(c=>c.url.startsWith(root));
+  assert.deepEqual(graph.map(c=>c.url),Array(2).fill(root+'/me/drive/items/approot:/payroll/index.enc'));
+  assert.ok(graph.every(c=>c.init.cache==='no-store'));
+  f.reject(400);
+  assert.deepEqual(await reader.readPayrollPublishedMetadata([],'index.enc'),{id:file.id,etag:file.etag});
+  f.reject(403);
+  // A fresh client must not retry an authorization failure via an alternate route.
+  const denied=f.reader();await denied.appFolderId();f.calls.length=0;
+  await assert.rejects(denied.readPayrollPublishedMetadata([],'index.enc'),e=>e instanceof GraphError&&e.status===403);
+  assert.equal(f.calls.length,1);
+});
+
 test('relative read handles legacy layout, rejected paths, absent files and authorization errors safely',async()=>{
   const f=relativeDrive();await f.client.writeFinanceIndex('index',null);await f.client.writeAssetSettings('assets',null);await f.client.writeYearVault('2026','year',null);
   const read=async()=>{const r=f.reader();await r.readFinanceIndex();return r;};

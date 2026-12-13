@@ -16,7 +16,7 @@ export function classifyMicrosoftAuthError(error:unknown):MicrosoftAuthFailure {
   const value=error&&typeof error==='object'?error as {errorCode?:unknown;subError?:unknown;name?:unknown;message?:unknown}:{};
   const code=[value.errorCode,value.subError,value.name].filter(v=>typeof v==='string').join(' ').toLowerCase();
   const message=typeof value.message==='string'?value.message.toLowerCase():'';
-  if(/interaction_required|login_required|consent_required|no_tokens_found|no_account_error|no_account_in_silent_request|no_account_found|invalid_grant|user_login_required|interactionrequiredautherror|silent_sso_error/.test(code))return 'interaction';
+  if(/interaction_required|login_required|consent_required|no_tokens_found|no_account_error|no_account_in_silent_request|no_account_found|refresh_token_expired|invalid_grant|user_login_required|interactionrequiredautherror|silent_sso_error/.test(code))return 'interaction';
   if(/network|connection|failed_to_fetch|fetch_failed|offline|no_network/.test(code)||
      /networkerror|failed to fetch|network request failed/.test(message))return 'network';
   if(/timeout|timed_out|monitor_window|iframe_bridge/.test(code)||/timeout|timed out/.test(message))return 'timeout';
@@ -33,10 +33,10 @@ async function retrySettledSilentTimeout<T>(run:()=>Promise<T>,guard:()=>void):P
 }
 
 /** Explicit recovery/SSO waits are bounded; an expired wait must not start another attempt. */
-export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void):Promise<T> {
+export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void,deadline=30000):Promise<T> {
   let active=true;
   const check=()=>{if(!active)throw {errorCode:'auth_timeout'};guard();};
-  try{return await withinMicrosoftAuthDeadline(()=>retrySettledSilentTimeout(run,check));}
+  try{return await withinMicrosoftAuthDeadline(()=>retrySettledSilentTimeout(run,check),deadline);}
   finally{active=false;}
 }
 
@@ -111,6 +111,6 @@ export async function restoreMicrosoftSession<T extends AccountIdentity>(
 ):Promise<T|null> {
   if(!expected)return null;
   guard();
-  const result=await retrySilentTimeout(run,guard);guard();
+  const result=await retrySilentTimeout(run,guard,8000);guard();
   return result.account?.homeAccountId===expected&&result.accessToken?result.account:null;
 }

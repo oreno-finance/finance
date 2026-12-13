@@ -13,7 +13,7 @@ export function classifyMicrosoftAuthError(error) {
     const value = error && typeof error === 'object' ? error : {};
     const code = [value.errorCode, value.subError, value.name].filter(v => typeof v === 'string').join(' ').toLowerCase();
     const message = typeof value.message === 'string' ? value.message.toLowerCase() : '';
-    if (/interaction_required|login_required|consent_required|no_tokens_found|no_account_error|no_account_in_silent_request|no_account_found|invalid_grant|user_login_required|interactionrequiredautherror|silent_sso_error/.test(code))
+    if (/interaction_required|login_required|consent_required|no_tokens_found|no_account_error|no_account_in_silent_request|no_account_found|refresh_token_expired|invalid_grant|user_login_required|interactionrequiredautherror|silent_sso_error/.test(code))
         return 'interaction';
     if (/network|connection|failed_to_fetch|fetch_failed|offline|no_network/.test(code) ||
         /networkerror|failed to fetch|network request failed/.test(message))
@@ -42,12 +42,12 @@ async function retrySettledSilentTimeout(run, guard) {
     return result;
 }
 /** Explicit recovery/SSO waits are bounded; an expired wait must not start another attempt. */
-export async function retrySilentTimeout(run, guard) {
+export async function retrySilentTimeout(run, guard, deadline = 30000) {
     let active = true;
     const check = () => { if (!active)
         throw { errorCode: 'auth_timeout' }; guard(); };
     try {
-        return await withinMicrosoftAuthDeadline(() => retrySettledSilentTimeout(run, check));
+        return await withinMicrosoftAuthDeadline(() => retrySettledSilentTimeout(run, check), deadline);
     }
     finally {
         active = false;
@@ -157,7 +157,7 @@ export async function restoreMicrosoftSession(expected, run, guard) {
     if (!expected)
         return null;
     guard();
-    const result = await retrySilentTimeout(run, guard);
+    const result = await retrySilentTimeout(run, guard, 8000);
     guard();
     return result.account?.homeAccountId === expected && result.accessToken ? result.account : null;
 }
