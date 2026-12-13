@@ -33,14 +33,6 @@ async function retrySettledSilentTimeout<T>(run:()=>Promise<T>,guard:()=>void):P
   const result=await run();guard();return result;
 }
 
-/** Explicit recovery/SSO waits are bounded; an expired wait must not start another attempt. */
-export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void,deadline=30000):Promise<T> {
-  let active=true;
-  const check=()=>{if(!active)throw {errorCode:'auth_timeout'};guard();};
-  try{return await withinMicrosoftAuthDeadline(()=>retrySettledSilentTimeout(run,check),deadline);}
-  finally{active=false;}
-}
-
 interface TokenResult {accessToken:string;expiresOn?:Date|null}
 interface TokenJob<T> {forced:boolean;promise:Promise<T>;replacement?:Promise<T>;replace?:(promise:Promise<T>)=>void}
 
@@ -113,14 +105,4 @@ export async function withinMicrosoftAuthDeadline<T>(run:()=>Promise<T>,ms=30000
   let timer:ReturnType<typeof setTimeout>|undefined;
   try{return await Promise.race([run(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject({errorCode:'auth_timeout'}),ms);})]);}
   finally{if(timer!==undefined)clearTimeout(timer);}
-}
-/** Reuse a Microsoft session only when the returned identity matches the pinned account. */
-export async function restoreMicrosoftSession<T extends {account:AccountIdentity|null;accessToken:string}>(
-  expected:string,run:()=>Promise<T>,guard:()=>void,
-):Promise<T|null> {
-  if(!expected)return null;
-  guard();
-  const result=await retrySilentTimeout(run,guard,8000);guard();
-  if(result.account&&result.account.homeAccountId!==expected)throw new MicrosoftAccountMismatchError('前回使用したMicrosoftアカウントと異なります。');
-  return result.account?.homeAccountId===expected&&result.accessToken?result:null;
 }

@@ -2416,10 +2416,9 @@ export function fixtureMicrosoft(instance, user, id){
                         page.route('**/*',lambda route:route.abort());page.set_content(html)
                         return page.evaluate('''async options=>{
                           const id='78a9834b-ab02-4123-ad31-37ad28ee2050',key='finance-msal-selected-account-v1:'+id;
-                          const user={homeAccountId:'synthetic-account'},other={homeAccountId:'other-account'};
+                          const user={homeAccountId:'synthetic-account',username:'fixture-user',loginHint:'synthetic-login-hint'},other={homeAccountId:'other-account'};
                           Object.defineProperty(navigator,'onLine',{value:!options.offline,configurable:true});
                           const t=window.authStartup={calls:[],failure:options.failure,returned:options.returned,lockCount:0,tokenFailures:options.tokenFailures,refreshFlags:[]};
-                          if(options.failure==='stall'){const schedule=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===8000?100:ms,...args);}
                           const stored=new Map();Object.defineProperty(window,'localStorage',{value:{getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},configurable:true});
                           const session=new Map();Object.defineProperty(window,'sessionStorage',{value:{getItem:k=>session.get(k)??null,setItem:(k,v)=>{if(options.storageBlocked)throw Error('storage unavailable');session.set(k,v);},removeItem:k=>session.delete(k)},configurable:true});
                           if(options.attempted!==null)sessionStorage.setItem('finance-msal-startup-reconnect-v1',options.attempted);
@@ -2427,7 +2426,7 @@ export function fixtureMicrosoft(instance, user, id){
                           localStorage.setItem('finance-onedrive-public-client-id-v1',id);
                           if(options.pin!==null)localStorage.setItem(key,options.pin);
                           let active=null;
-                          const instance={async initialize(){t.calls.push('initialize');},async handleRedirectPromise(){return options.redirect?{account:options.redirectOther?other:user,accessToken:'synthetic',state:options.redirect}:null;},getAllAccounts(){return options.cached?[user]:[];},getActiveAccount(){return active;},setActiveAccount(v){active=v;},async ssoSilent(request){t.calls.push('sso');if(request.scopes[0]!=='Files.ReadWrite.AppFolder')throw Error('scope');if(t.failure==='stall')return new Promise(()=>{});if(t.failure)throw {errorCode:t.failure};return {account:t.returned==='other'?other:user,accessToken:t.returned==='missing-token'?'':'synthetic'};},async acquireTokenSilent(request){t.calls.push('token');t.refreshFlags.push(!!request.forceRefresh);if(request.cacheLookupPolicy!==(request.forceRefresh?3:2))throw Error('unexpected silent cache policy');if(request.account.homeAccountId!==user.homeAccountId)throw Error('wrong account');if(t.tokenFailures>0){t.tokenFailures--;throw {errorCode:'timed_out',subError:'redirect_bridge_timeout',message:'synthetic private diagnostic text'};}return {account:user,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};},async loginRedirect(request){t.calls.push('redirect:'+request.state);if(options.rejectRedirect)throw {errorCode:'network_error'};},async logoutRedirect(){t.calls.push('logout');throw Error('synthetic interrupted logout');}};
+                          const instance={async initialize(){t.calls.push('initialize');},async handleRedirectPromise(){return options.redirect?{account:options.redirectOther?other:user,accessToken:'synthetic',state:options.redirect}:null;},getAllAccounts(){return options.cached==='other'?[other]:options.cached?[user]:[];},getActiveAccount(){return active;},setActiveAccount(v){active=v;},async acquireTokenSilent(request){t.calls.push('token');t.refreshFlags.push(!!request.forceRefresh);if('cacheLookupPolicy' in request)throw Error('SDK default silent policy required');if(options.failure)throw {errorCode:options.failure};if(request.account.homeAccountId!==user.homeAccountId)throw Error('wrong account');if(t.tokenFailures>0){t.tokenFailures--;throw {errorCode:'timed_out',subError:'redirect_bridge_timeout',message:'synthetic private diagnostic text'};}return {account:user,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};},async loginRedirect(request){t.calls.push('redirect:'+request.state);t.redirect={prompt:request.prompt??null,account:request.account?.homeAccountId??null};if(options.rejectRedirect)throw {errorCode:'network_error'};},async acquireTokenRedirect(request){t.calls.push('token-redirect:'+request.state);t.redirect={prompt:request.prompt??null,account:request.account?.homeAccountId??null,hint:request.loginHint??null};if(options.rejectRedirect)throw {errorCode:'network_error'};},async logoutRedirect(){t.calls.push('logout');throw Error('synthetic interrupted logout');}};
                           window.fixtureMsal=function(config){if(config.cache.cacheLocation!=='localStorage'||!config.auth.redirectUri.endsWith('auth-bridge.html')||config.system?.iframeBridgeTimeout!==undefined)throw Error('auth config');return instance;};
                           const settings=await import('finance-fixture/cloud/cloud-settings.js');
                           t.settings=settings;t.key=key;
@@ -2447,7 +2446,7 @@ export function fixtureMicrosoft(instance, user, id){
                             if(ok)settings.completeStartupMicrosoftReconnect();
                             else t.automatic=await settings.tryStartupMicrosoftReconnect(()=>options.safe);
                           }
-                          window.URL=NativeURL;return {calls:t.calls,ok,automatic:t.automatic,account:settings.activeMicrosoftAccountId(),state:settings.cloudConnectionNotice().kind,pin:localStorage.getItem(key),diagnostic:settings.cloudAuthDiagnostic(),prompt:settings.cloudConnectPrompt()};
+                          window.URL=NativeURL;return {calls:t.calls,ok,automatic:t.automatic,account:settings.activeMicrosoftAccountId(),state:settings.cloudConnectionNotice().kind,pin:localStorage.getItem(key),diagnostic:settings.cloudAuthDiagnostic(),prompt:settings.cloudConnectPrompt(),request:t.redirect};
                         }''',{'cached':cached,'returned':returned,'pin':pin,'failure':failure,'redirect':redirect,'persisted':persisted,'tokenFailures':token_failures,'attempted':attempted,'auto':auto,'safe':safe,'redirectOther':redirect_other,'rejectRedirect':reject_redirect,'storageBlocked':storage_blocked,'cacheMode':cache_mode,'offline':offline})
                     result=boot(True,'same');self.assertEqual(result['calls'],['initialize','token']);self.assertTrue(result['ok'])
                     # A warm Graph request shares the startup token, 401 forces one fresh token.
@@ -2465,13 +2464,20 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.evaluate('authStartup.calls'),['initialize','token','token','token','refresh'])
                     result=boot(True,'same',token_failures=10);self.assertFalse(result['ok'])
                     page.locator('#cloud-reauth').click();page.wait_for_function('!document.getElementById("cloud-reauth").disabled')
-                    self.assertEqual(page.evaluate('authStartup.calls'),['initialize','token','token','redirect:finance-reconnect'])
+                    self.assertEqual(page.evaluate('authStartup.calls'),['initialize','token','token','token-redirect:finance-reconnect'])
                     self.assertEqual(page.evaluate('localStorage.getItem(authStartup.key)'),'synthetic-account')
-                    result=boot(False,'same');self.assertEqual(result['calls'],['initialize','sso','token']);self.assertTrue(result['ok']);self.assertEqual(result['account'],'synthetic-account')
-                    result=boot(False,'other');self.assertEqual(result['calls'],['initialize','sso']);self.assertFalse(result['ok']);self.assertEqual(result['state'],'mismatch');self.assertEqual(result['pin'],'synthetic-account')
-                    result=boot(False,'same',failure='interaction_required');self.assertEqual(result['calls'],['initialize','sso']);self.assertEqual(result['state'],'reauth');self.assertFalse(result['ok'])
-                    page.evaluate('authStartup.failure=null');page.evaluate('authStartup.settings.retryMicrosoftConnection()');page.wait_for_function('!document.getElementById("cloud-login").disabled')
-                    self.assertEqual(page.evaluate('authStartup.calls'),['initialize','sso','sso','token','refresh'])
+                    self.assertEqual(page.evaluate('authStartup.redirect'),{'prompt':None,'account':'synthetic-account','hint':'synthetic-login-hint'})
+                    result=boot(False,'same',auto=True)
+                    self.assertFalse(result['ok']);self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','redirect:finance-reconnect'])
+                    self.assertEqual(result['request'],{'prompt':None,'account':None})
+                    result=boot(True,'same',redirect='finance-reconnect',persisted=True,auto=True);self.assertTrue(result['ok']);self.assertEqual(result['account'],'synthetic-account')
+                    # Reopening a warm session does not redirect.
+                    for _ in range(2):
+                        result=boot(True,'same',persisted=True,auto=True);self.assertEqual(result['calls'],['initialize','token']);self.assertTrue(result['ok'])
+                    result=boot('other','same',auto=True);self.assertFalse(result['automatic']);self.assertFalse(result['ok']);self.assertEqual(result['calls'],['initialize']);self.assertEqual(result['pin'],'synthetic-account')
+                    page.locator('#cloud-reauth').click();page.wait_for_function('!document.getElementById("cloud-reauth").disabled')
+                    self.assertEqual(page.evaluate('authStartup.redirect'),{'prompt':'select_account','account':None})
+                    result=boot(True,'same',redirect='finance-reconnect',persisted=True,auto=True);self.assertTrue(result['ok'])
                     page.locator('#cloud-logout').click();page.wait_for_function('authStartup.calls.includes("logout") && !document.getElementById("cloud-login").disabled')
                     self.assertEqual(page.evaluate('localStorage.getItem(authStartup.key)'), '');self.assertEqual(page.evaluate('authStartup.lockCount'),1)
                     self.assertIsNone(page.evaluate('authStartup.settings.activeMicrosoftAccountId()'))
@@ -2479,45 +2485,46 @@ export function fixtureMicrosoft(instance, user, id){
                     page.locator('#cloud-login').click();page.wait_for_function('!document.getElementById("cloud-login").disabled');self.assertEqual(page.evaluate('authStartup.calls'),['initialize','redirect:finance-signed-out-connect'])
                     result=boot(True,'same',redirect='finance-signed-out-connect',persisted=True);self.assertTrue(result['ok']);self.assertEqual(result['pin'],'synthetic-account')
                     result=boot(False,'same',pin=None);self.assertEqual(result['calls'],['initialize']);self.assertFalse(result['ok'])
+                    result=boot(True,'same');self.assertTrue(result['ok'])
+                    page.locator('#cloud-switch-account').click();page.wait_for_function('!document.getElementById("cloud-switch-account").disabled')
+                    self.assertEqual(page.evaluate('authStartup.calls'),['initialize','token','redirect:finance-switch'])
+                    self.assertEqual(page.evaluate('authStartup.redirect.prompt'),'select_account')
                     # Only the initial startup can initiate one pinned-account redirect.
                     result=boot(True,'same',token_failures=1,auto=True);self.assertTrue(result['ok']);self.assertEqual(result['calls'],['initialize','token','token'])
                     result=boot(True,'same',token_failures=10,auto=True,safe=False);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','token','token'])
-                    result=boot(False,'same',failure='network_error',auto=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','sso'])
+                    result=boot(True,'same',failure='network_error',auto=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','token'])
                     result=boot(True,'same',token_failures=10,auto=True,offline=True);self.assertFalse(result['automatic']);self.assertEqual(result['state'],'network')
-                    result=boot(False,'missing-token',auto=True);self.assertTrue(result['automatic']);self.assertEqual(result['pin'],'synthetic-account');self.assertNotEqual(result['state'],'mismatch')
+                    result=boot(False,'same',auto=True,offline=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize'])
                     result=boot(True,'same',pin='',auto=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize'])
                     result=boot(True,'same',token_failures=10,auto=True,storage_blocked=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','token','token'])
                     result=boot(True,'same',token_failures=10,auto=True)
                     self.assertTrue(result['automatic'])
-                    self.assertEqual(result['calls'],['initialize','token','token','redirect:finance-reconnect'])
+                    self.assertEqual(result['calls'],['initialize','token','token','token-redirect:finance-reconnect'])
                     self.assertFalse(page.evaluate('authStartup.settings.tryStartupMicrosoftReconnect(()=>true)'))
-                    result=boot(False,'same',failure='iframe_bridge_timeout',auto=True)
-                    self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','sso','redirect:finance-reconnect'])
-                    result=boot(False,'same',failure='auth_timeout',auto=True)
-                    self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
-                    result=boot(False,'same',failure='stall',auto=True)
-                    self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
-                    result=boot(False,'same',failure='interaction_required',auto=True,storage_blocked=True)
+                    result=boot(False,'same');self.assertFalse(result['ok'])
+                    page.locator('#cloud-reauth').click();page.wait_for_function('!document.getElementById("cloud-reauth").disabled')
+                    self.assertEqual(page.evaluate('authStartup.redirect'),{'prompt':None,'account':None})
+                    result=boot(False,'same',auto=True,storage_blocked=True)
                     self.assertFalse(result['automatic'])
-                    self.assertEqual(result['calls'],['initialize','sso'])
-                    result=boot(False,'same',failure='interaction_required',auto=True,reject_redirect=True)
+                    self.assertEqual(result['calls'],['initialize'])
+                    result=boot(False,'same',auto=True,reject_redirect=True)
                     self.assertFalse(result['automatic'])
-                    self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
+                    self.assertEqual(result['calls'],['initialize','redirect:finance-reconnect'])
                     self.assertFalse(page.locator('#cloud-reauth').is_disabled())
                     self.assertFalse(page.evaluate('authStartup.settings.tryStartupMicrosoftReconnect(()=>true)'))
-                    result=boot(False,'same',failure='interaction_required',auto=True)
+                    result=boot(False,'same',auto=True)
                     self.assertTrue(result['automatic'])
-                    self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
+                    self.assertEqual(result['calls'],['initialize','redirect:finance-reconnect'])
                     self.assertFalse(page.evaluate('authStartup.settings.tryStartupMicrosoftReconnect(()=>true)'))
                     result=boot(True,'same',token_failures=10,auto=True,persisted=True,redirect='finance-reconnect')
                     self.assertFalse(result['automatic'])
                     self.assertEqual(result['calls'],['initialize','token','token'])
                     result=boot(True,'same',auto=True,persisted=True,redirect='finance-reconnect',redirect_other=True);self.assertFalse(result['automatic']);self.assertFalse(result['ok']);self.assertEqual(result['pin'],'synthetic-account')
                     result=boot(True,'same',auto=True,persisted=True,redirect='finance-reconnect');self.assertTrue(result['ok']);self.assertIsNone(page.evaluate('sessionStorage.getItem("finance-msal-startup-reconnect-v1")'))
-                    result=boot(False,'same',failure='interaction_required',auto=True);self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
+                    result=boot(False,'same',auto=True);self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','redirect:finance-reconnect'])
                     # Exercise the real main.ts startup path with a cache-backed view.
                     result=boot(True,'same',token_failures=10,cache_mode='clean')
-                    self.assertEqual(result['calls'],['initialize','token','token','redirect:finance-reconnect'])
+                    self.assertEqual(result['calls'],['initialize','token','token','token-redirect:finance-reconnect'])
                     self.assertTrue(result['view']['cached'])
                     self.assertEqual(result['attempted'],'1')
                     self.assertIsNone(result['notice'])

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { OneDriveTestClient, GraphError } from '../dist/src/cloud/onedrive-api.js';
-import { selectMicrosoftAccount, classifyMicrosoftAuthError, MicrosoftTokenRequests, retrySilentTimeout, withinMicrosoftAuthDeadline, restoreMicrosoftSession } from '../dist/src/cloud/msal-auth.js';
+import { selectMicrosoftAccount, classifyMicrosoftAuthError, MicrosoftTokenRequests, withinMicrosoftAuthDeadline } from '../dist/src/cloud/msal-auth.js';
 
 const one={homeAccountId:'user-one',username:'first@example.com'};
 const two={homeAccountId:'user-two',username:'second@example.com'};
@@ -193,7 +193,7 @@ test('GitHub Pages ships an isolated MSAL v5 bridge and guarded initial reconnec
   const entry=readFileSync('public/auth-bridge.js','utf8');
   const main=readFileSync('src/main.ts','utf8');
   assert.match(cloud,/cacheLocation:'localStorage'/);
-  assert.match(cloud,/cacheLookupPolicy:refresh\?3:2/);
+  assert.doesNotMatch(cloud,/cacheLookupPolicy|ssoSilent|restoreMicrosoftSession|retryMissingAccount/);
   assert.doesNotMatch(cloud,/iframeBridgeTimeout/);
   assert.match(cloud,/'timed_out','redirect_bridge_timeout'/);
   assert.match(main,/invalidateMicrosoftTokens\(\)/);
@@ -231,25 +231,22 @@ test('silent timeout is retried once before any Graph write, shared acquisition 
   });
   await Promise.all([provider(),provider()]);assert.equal(tokens,2);
   await api.uploadVaultSnapshot(JSON.stringify({format:'finance-encrypted-backup-v1',meta:{},records:[]}));assert.equal(writes,1);assert.equal(tokens,5);
-  const blocked=new OneDriveTestClient(()=>retrySilentTimeout(async()=>{throw {errorCode:'iframe_bridge_timeout'};},()=>{}),async()=>{throw new Error('Graph must not be contacted');});
+  const blockedJobs=new MicrosoftTokenRequests();
+  const blocked=new OneDriveTestClient(async()=> (await blockedJobs.acquire('blocked',false,async()=>{throw {errorCode:'iframe_bridge_timeout'};},()=>{})).accessToken,async()=>{throw new Error('Graph must not be contacted');});
   await assert.rejects(blocked.uploadVaultSnapshot(JSON.stringify({format:'finance-encrypted-backup-v1',meta:{},records:[]})),e=>e.errorCode==='iframe_bridge_timeout');
 });
 test('persistent timeout is bounded; interaction and account changes never retry',async()=>{
   const timeout={errorCode:'iframe_bridge_timeout'};let attempts=0;
-  await assert.rejects(retrySilentTimeout(async()=>{attempts++;throw timeout;},()=>{}),e=>e===timeout);
+  const acquire=(run,guard)=>new MicrosoftTokenRequests().acquire('account',false,run,guard);
+  await assert.rejects(acquire(async()=>{attempts++;throw timeout;},()=>{}),e=>e===timeout);
   assert.equal(attempts,2);attempts=0;
-  await assert.rejects(retrySilentTimeout(async()=>{attempts++;throw {errorCode:'interaction_required'};},()=>{}),e=>e.errorCode==='interaction_required');
+  await assert.rejects(acquire(async()=>{attempts++;throw {errorCode:'interaction_required'};},()=>{}),e=>e.errorCode==='interaction_required');
   assert.equal(attempts,1);attempts=0;let valid=true;
-  await assert.rejects(retrySilentTimeout(async()=>{attempts++;valid=false;throw timeout;},()=>{if(!valid)throw new Error('account changed');}),/account changed/);
+  await assert.rejects(acquire(async()=>{attempts++;valid=false;throw timeout;},()=>{if(!valid)throw new Error('account changed');}),/account changed/);
   assert.equal(attempts,1);
 });
 
-// Missing cache must not let Microsoft choose a different account or resurrect a sign-out.
-test('silent SSO verifies the pinned account, refuses missing identity and discards stale results',async()=>{
-  const success=async()=>({account:one,accessToken:'fixture-token'});let calls=0;
-  const run=()=>{calls++;return success();};
-  assert.equal(await restoreMicrosoftSession('',run,()=>{}),null);assert.equal(calls,0);
-  assert.equal((await restoreMicrosoftSession(one.homeAccountId,run,()=>{})).account,one);
+test('guarded SDK results seed the expiry-bound token cache, except after rejection',async()=>{
   const now=Date.now(),jobs=new MicrosoftTokenRequests(()=>now);
   const result={account:one,accessToken:'fixture-restored',expiresOn:new Date(now+3600000)};
   jobs.reuse('one',result);
@@ -258,10 +255,6 @@ test('silent SSO verifies the pinned account, refuses missing identity and disca
   assert.equal(acquired,0);
   jobs.rejectToken('one');jobs.reuse('one',result);
   assert.equal((await jobs.acquire('one',false,acquire,()=>{})).accessToken,'fixture-new');assert.equal(acquired,1);
-  await assert.rejects(restoreMicrosoftSession(two.homeAccountId,run,()=>{}),{name:'Error',message:'前回使用したMicrosoftアカウントと異なります。'});
-  assert.equal(await restoreMicrosoftSession(one.homeAccountId,async()=>({account:one,accessToken:''}),()=>{}),null);
-  let signedOut=false;
-  await assert.rejects(restoreMicrosoftSession(one.homeAccountId,async()=>{signedOut=true;return success();},()=>{if(signedOut)throw new Error('signed out');}),/signed out/);
   await assert.rejects(withinMicrosoftAuthDeadline(()=>new Promise(()=>{}),5),e=>classifyMicrosoftAuthError(e)==='timeout');
 });
 
