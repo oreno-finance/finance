@@ -72,8 +72,12 @@ test('one report per month, unchanged save is no-op, later edits retain limited 
   const first=await vault.saveArchivedReport(snapshot,'初回',null);
   const count=graph.store.writes;
   assert.deepEqual(await vault.listArchivedMonths(),['2026-11']);
-  const same=await vault.saveArchivedReport(snapshot,'初回',first.current.id);
-  assert.equal(same.current.id,first.current.id);assert.equal(graph.store.writes,count);
+  // An unchanged save is a read-only operation, even if another device owns the write lease.
+  const release=await graph.acquireVaultMutation();
+  try{
+    const same=await vault.saveArchivedReport(snapshot,'初回',first.current.id);
+    assert.equal(same.current.id,first.current.id);assert.equal(graph.store.writes,count);
+  }finally{await release();}
   const updated=await vault.saveArchivedReport(snapshot,'修正したメモ',first.current.id);
   assert.equal(updated.history.length,1);assert.equal(updated.history[0].note,'初回');
   assert.equal((await vault.loadArchivedReport('2026-11')).current.note,'修正したメモ');

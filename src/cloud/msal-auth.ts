@@ -1,4 +1,4 @@
-/** MSAL account selection, bounded acquisition and short-lived in-memory reuse. */
+/** MSAL account selection, bounded acquisition and expiry-bound in-memory reuse. */
 export interface AccountIdentity { homeAccountId:string; username?:string }
 export type MicrosoftAuthFailure = 'interaction'|'network'|'timeout'|'server'|'unknown';
 
@@ -43,7 +43,7 @@ export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void,de
 interface TokenResult {accessToken:string;expiresOn?:Date|null}
 interface TokenJob<T> {forced:boolean;promise:Promise<T>;replacement?:Promise<T>;replace?:(promise:Promise<T>)=>void}
 
-/** A single account's pending SDK acquisition and a 30-second memory-only cache.
+/** A single account's pending SDK acquisition and an expiry-bound memory-only cache.
  * A caller deadline does not release a still-running SDK job. Forced renewal
  * supersedes normal acquisition; old results cannot refill the cache. */
 export class MicrosoftTokenRequests<T extends TokenResult> {
@@ -81,7 +81,7 @@ export class MicrosoftTokenRequests<T extends TokenResult> {
         if(this.pending===next){
           if(next.forced)this.refreshRequired=false;
           this.cached=typeof expires==='number'&&Number.isFinite(expires)&&expires-now>60000
-            ?{result,until:Math.min(expires-60000,now+30000)}:null;
+            ?{result,until:expires-60000}:null;
         }
         return result;
       }).finally(()=>{if(this.pending===next)this.pending=null;})};

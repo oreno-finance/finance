@@ -53,7 +53,7 @@ export async function retrySilentTimeout(run, guard, deadline = 30000) {
         active = false;
     }
 }
-/** A single account's pending SDK acquisition and a 30-second memory-only cache.
+/** A single account's pending SDK acquisition and an expiry-bound memory-only cache.
  * A caller deadline does not release a still-running SDK job. Forced renewal
  * supersedes normal acquisition; old results cannot refill the cache. */
 export class MicrosoftTokenRequests {
@@ -118,7 +118,7 @@ export class MicrosoftTokenRequests {
                         if (next.forced)
                             this.refreshRequired = false;
                         this.cached = typeof expires === 'number' && Number.isFinite(expires) && expires - now > 60000
-                            ? { result, until: Math.min(expires - 60000, now + 30000) } : null;
+                            ? { result, until: expires - 60000 } : null;
                     }
                     return result;
                 }).finally(() => { if (this.pending === next)

@@ -886,7 +886,7 @@ export class LiveVault {
             try {
                 const index = await this.assertActiveGeneration();
                 guard();
-                const remote = await this.client.readMonthlyReport(period);
+                const remote = await this.client.readMonthlyReport(period, true);
                 guard();
                 const old = remote ? await decryptMonthlyReport(remote.text, key, salt, period) : null;
                 guard();
@@ -897,6 +897,9 @@ export class LiveVault {
                 const body = snapshot ?? old.current.snapshot;
                 const hash = snapshot ? await snapshotHash(snapshot) : old.current.sourceHash;
                 guard();
+                // The remote revision was just verified. Unchanged input is not a write.
+                if (old && old.current.sourceHash === hash && old.current.note === note)
+                    return old;
                 const updated = revisedDocument(old, reportRevision(body, hash, note));
                 const text = await encryptMonthlyReport(updated, key, salt);
                 guard();
@@ -922,13 +925,6 @@ export class LiveVault {
                                 guard();
                                 throw new CloudEditCancelledError('現在の集計元を確認できません。最新データを取得してからレポートを更新してください。');
                             }
-                        }
-                        if (old && old.current.sourceHash === hash && old.current.note === note) {
-                            const latest = await this.client.readMonthlyReport(period, true);
-                            guard();
-                            if (!latest || !sameRef(remote, latest))
-                                throw new CloudEditCancelledError('別の端末でレポートが変更されています。最新の内容を取得してください。');
-                            return old;
                         }
                         const written = await this.client.writeMonthlyReport(period, text, remote ? { id: remote.id, etag: remote.etag } : null);
                         returned = true;
@@ -3591,11 +3587,6 @@ export class LiveVault {
                     committedYears++;
                     progress("年度データ保存・原本検証", committedYears, changes.size + moves.size);
                 }
-                if (reuseScope && writerV4Before === this.activeWriterV4) {
-                    for (const year of changes.keys())
-                        reuseScope.shards.set(year, this.shards.get(year));
-                    await this.repairFullCoverage(reuseScope, key, guard);
-                }
             }
             catch (error) {
                 if (committedYears === 0 && (error instanceof CloudEditCancelledError || isDefiniteWriteRejection(error)))
@@ -3929,33 +3920,7 @@ export class LiveVault {
                 documents.set(year, saved);
                 const refs = [...files].map(([year, ref]) => ({ year, ...ref }));
                 const catalog = indexWithCoverage(indexWithYear, refs, documents);
-                let indexUnchanged = !!shard && sameRef(fresh.indexRef, this.mutationIndexRef) && writerV4 === this.activeWriterV4;
-                // Only repair optional metadata during an actual financial save, with
-                // the same lease. Skip it when only current/previous-year hints are stale:
-                // Home already needs those bodies. New-year registration owns its write.
-                if (shard && index && sameRef(index, fresh.indexRef) && writerV4 === this.activeWriterV4) {
-                    const envelope = parseIndexEnvelope(index.text), remote = await decryptIndex(envelope, key);
-                    guard();
-                    const oldYears = new Set([today.slice(0, 4), String(Number(today.slice(0, 4)) - 1)]);
-                    const repair = unverifiedYearBuckets(remote, refs).some(y => !oldYears.has(y) && remote.years.includes(y) && catalog.coverage?.some(h => h.year === y));
-                    if (repair) {
-                        indexUnchanged = false;
-                        const next = validateIndex({ ...remote, coverage: catalog.coverage?.filter(h => remote.years.includes(h.year)) });
-                        const text = await encryptIndex(next, key, salt, this.dataSetId, envelope.format === 'finance-cloud-index-envelope-v4' ? 'v4' : true);
-                        guard();
-                        try {
-                            await this.client.writeFinanceIndex(text, index);
-                            guard();
-                        }
-                        catch (error) {
-                            guard();
-                            if (!isDefiniteWriteRejection(error))
-                                throw new CloudWriteUncertainError('明細本体の保存は確認済みですが、年度確認情報の保存結果は未確認です。最新データを取得してください。', error);
-                            reuseHome = false;
-                            this.mutationWarning = [this.mutationWarning, '明細本体は保存済みです。年度確認情報の更新はできませんでした。'].filter(Boolean).join(' ');
-                        }
-                    }
-                }
+                const indexUnchanged = !!shard && sameRef(fresh.indexRef, this.mutationIndexRef) && writerV4 === this.activeWriterV4;
                 for (const [y, cached] of this.displayShards)
                     if (!sameRef(files.get(y) ?? null, cached.ref))
                         this.displayShards.delete(y);
@@ -4047,45 +4012,6 @@ export class LiveVault {
                 // Originals are retained for recovery; audited cleanup is a separate operation.
             });
         });
-    }
-    /** Repair old-year hints only during a real save, using the same verified
-     * snapshot and lease. Current/previous year bodies are needed by Home anyway. */
-    async repairFullCoverage(scope, key, guard) {
-        const file = scope.indexFile;
-        if (!file)
-            return;
-        const envelope = parseIndexEnvelope(file.text);
-        const remote = await decryptIndex(envelope, key);
-        guard();
-        const refs = [...scope.shards].map(([year, shard]) => ({ year, ...shard.ref }));
-        if (remote.years.length !== refs.length || refs.some(ref => !remote.years.includes(ref.year)))
-            return;
-        const currentYear = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Tokyo' }).format(new Date()));
-        const next = indexWithCoverage(remote, refs, scope.shards);
-        const missing = unverifiedYearBuckets(remote, refs).some(year => (year === 'undated' || Number(year) < currentYear - 1 || Number(year) > currentYear) && next.coverage?.some(h => h.year === year));
-        if (!missing)
-            return;
-        let attempted = false;
-        try {
-            const text = await encryptIndex(next, key, this.salt, this.dataSetId, envelope.format === 'finance-cloud-index-envelope-v4' ? 'v4' : envelope.format === 'finance-cloud-index-envelope-v3');
-            guard();
-            attempted = true;
-            const receipt = await this.client.writeFinanceIndex(text, file);
-            guard();
-            const saved = receipt ?? await this.client.readFinanceIndex(true);
-            guard();
-            if (!saved || saved.id !== file.id || !saved.etag || saved.etag === file.etag || (!receipt && ('text' in saved) && saved.text !== text))
-                throw new Error('年度確認情報の保存結果を照合できません。');
-            scope.index = next;
-            scope.indexRef = { id: saved.id, etag: saved.etag };
-            scope.indexFile = { ...scope.indexRef, text };
-        }
-        catch (error) {
-            guard();
-            if (attempted && !isDefiniteWriteRejection(error))
-                throw new CloudWriteUncertainError('明細本体の保存は確認済みですが、年度確認情報の保存結果は未確認です。最新データを取得してください。', error);
-            this.mutationWarning = [this.mutationWarning, '明細本体は保存済みです。年度確認情報の更新はできませんでした。'].filter(Boolean).join(' ');
-        }
     }
     async registerYear(year, lease, scoped = false) {
         if (!this.key)
@@ -4301,7 +4227,6 @@ export class LiveVault {
                                     throw new CloudWriteUncertainError('年別明細の保存結果が他の編集と異なります。最新データを確認してください。', null);
                                 remember({ document: verifiedDocument, ref: { id: saved.id, etag: saved.etag } });
                             }
-                            const registered = this.index.years.includes(year);
                             try {
                                 if (!scoped || scopedBase === null)
                                     await this.registerYear(year, activeLease, scoped);
@@ -4311,10 +4236,6 @@ export class LiveVault {
                                 if (scoped || error instanceof CloudEditCancelledError || error instanceof UploadChunkTimeoutError)
                                     throw new CloudWriteUncertainError('明細保存後に索引の更新を完了できませんでした。最新データを確認してください。', error);
                                 throw error;
-                            }
-                            if (!scoped && registered && scope && writerV4Before === this.activeWriterV4) {
-                                scope.shards.set(year, this.shards.get(year));
-                                await this.repairFullCoverage(scope, key, guard);
                             }
                         }
                         finally {

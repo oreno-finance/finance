@@ -4562,7 +4562,6 @@ function init(): void {
   // Every fresh app load starts on Home, regardless of the prior tab route.
   showView('home');
   void refreshVaultControls();
-  render();
   document.documentElement.dataset.financeReady='true';
   void startCloud();
   let focusChecking=false;

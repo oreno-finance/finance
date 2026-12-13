@@ -29,7 +29,7 @@ test('silent errors distinguish user interaction from offline, timeout and servi
   assert.equal(classifyMicrosoftAuthError({errorCode:'unexpected'}),'unknown');
 });
 
-test('concurrent silent renewals share one pending request; expiry governs short memory reuse',async()=>{
+test('concurrent silent renewals share one pending request; expiry governs memory reuse',async()=>{
   let now=100000,count=0,release;
   const jobs=new MicrosoftTokenRequests(()=>now);
   const pending=new Promise(resolve=>{release=resolve;});
@@ -38,6 +38,8 @@ test('concurrent silent renewals share one pending request; expiry governs short
   assert.equal(count,0);
   release({accessToken:'fresh',expiresOn:new Date(now+120000)});
   assert.deepEqual((await Promise.all(calls)).map(r=>r.accessToken),Array(5).fill('fresh'));
+  now+=29999;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
+  now++;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
   now+=29999;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
   now++;assert.equal((await get()).accessToken,'renewed');assert.equal(count,2);
   now+=4999;await get();assert.equal(count,2);

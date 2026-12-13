@@ -9,7 +9,7 @@ const main=read('src/main.ts'), html=read('public/index.html');
 const css=read('public/styles/mobile-finish-v1922.css');
 
 test('startup always opens Home, including when OneDrive is unavailable',()=>{
-  assert.match(main,/\bshowView\('home'\);\s*void refreshVaultControls\(\);\s*render\(\);/);
+  assert.match(main,/\bshowView\('home'\);/);
   const startup=main.split('async function startCloud()')[1].split('async function refreshCloud(')[0];
   assert.doesNotMatch(startup,/showView\('settings'\)/);
   assert.doesNotMatch(main,/showView\(lastView/);

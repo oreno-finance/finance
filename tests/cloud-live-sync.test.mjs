@@ -4,12 +4,12 @@ import { webcrypto } from 'node:crypto';
 import { LiveVault } from './helpers/coordinated-vault.mjs';
 import { GraphError } from '../dist/src/cloud/onedrive-api.js';
 import {homeOverview} from '../dist/src/home/overview.js';
-import {analysisYearSelection,monthlyYearSelection} from '../dist/src/cloud/layout.js';
+import {analysisYearSelection,monthlyYearSelection,describeYear} from '../dist/src/cloud/layout.js';
 import {monthlyReport} from '../dist/src/summary/monthly-summary.js';
 import {annualAnalytics,priorYearAnalytics} from '../dist/src/analysis/period-analytics.js';
 import {bankTimeline} from '../dist/src/summary/bank-timeline.js';
 import { emptyDocument } from '../dist/src/cloud/merge.js';
-import { encryptDocument, deriveCloudKey, freshSalt, encryptIndex, decryptIndex, parseIndexEnvelope } from '../dist/src/cloud/cloud-crypto.js';
+import { encryptDocument, deriveCloudKey, freshSalt, encryptIndex, decryptIndex, parseIndexEnvelope, decryptDocument, parseEnvelope } from '../dist/src/cloud/cloud-crypto.js';
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const secret='password-of-test-12345';
@@ -1089,30 +1089,23 @@ test('scoped reads never publish optional index hints or acquire a mutation leas
  assert.equal(a.displayShards.size,0);
 });
 
-test('ordinary save repairs optional coverage without disguising a confirmed or uncertain bill write',async()=>{
+test('ordinary save never writes optional coverage, including when index writes would fail',async()=>{
  const [vault,,mock]=drivers();await vault.create(secret);
  await vault.saveBatch([{id:'old',statement:{...statement('2018-07'),paymentDate:'2018-07-27',rows:[{id:'old-row',usedOn:'2018-07-01',merchant:'old fixture',amount:100}]}},{id:'recent',statement:statement('2026-11')}]);
  const {key,salt}=vault.verifiedBrowserKey();
  const original=await mock.readFinanceIndex();
  await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years:['2018','2026']},key,salt,null,true),original);
  await vault.refresh();
- const edit=merchant=>({id:'recent',statement:statement('2026-11',merchant)});
- const write=mock.writeFinanceIndex.bind(mock);
- mock.writeFinanceIndex=async()=>{throw new GraphError(412,'fixture conflict');};
- await vault.saveBatch([edit('confirmed fixture')]);
- assert.match(vault.takeMutationWarning(),/明細本体は保存済み/);
- assert.equal(vault.hasPendingYearBatch,false);
- mock.writeFinanceIndex=async(...args)=>{await write(...args);throw new Error('fixture lost index reply');};
+ const before=await mock.readFinanceIndex();
+ mock.writeFinanceIndex=async()=>{throw new Error('fixture index unavailable');};
  mock.calls=[];
- await assert.rejects(vault.saveBatch([edit('uncertain fixture')]),e=>e.name==='CloudWriteUncertainError'&&/明細本体の保存は確認済み/.test(e.message));
- assert.equal(vault.hasPendingYearBatch,true);
- assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2026']);
- mock.writeFinanceIndex=write;
- assert.equal((await vault.inspectPendingYearBatch())[0].status,'saved');
- await vault.resumePendingYearBatch();
+ await vault.saveBatch([{id:'recent',statement:statement('2026-11','confirmed fixture')}]);
  assert.equal(vault.hasPendingYearBatch,false);
- assert.equal(vault.records().find(r=>r.id==='recent').statement.rows[0].merchant,'uncertain fixture');
- assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2026']);
+ assert.deepEqual(await mock.readFinanceIndex(),before);
+ assert.deepEqual(mock.calls.filter(x=>/^(year|index):/.test(x)),['year:2026']);
+ assert.equal(vault.records().find(r=>r.id==='recent').statement.rows[0].merchant,'confirmed fixture');
+ const cold=new LiveVault(mock);await cold.openHomeWithBrowserKey(vault.verifiedBrowserKey(),'2026-12-01');
+ assert.ok(cold.readonlyRecords().some(r=>r.id==='old'),'missing coverage must not hide old records');
 });
 
 // The production Home opening APIs must keep the partial records out of the
@@ -1127,12 +1120,10 @@ test('Home opening: legacy index migration, cold selective unlock, parity and fu
  assert.equal(first.hasCompleteRecords,true);assert.equal(first.records().length,10);
  assert.equal(mock.calls.filter(x=>x.startsWith('read:')).length,10);
  assert.ok(!mock.calls.some(x=>x.startsWith('index:')));
- // The ordinary save must repair missing old-year coverage under its own lease.
- const edited=first.records().find(r=>r.id==='bill-2026');
- mock.calls=[];await first.saveBatch([{id:edited.id,statement:{...edited.statement,sourceName:'edited fixture'}}]);
- assert.equal(mock.calls.filter(x=>x==='index:finance').length,1);
- const savedIndex=await decryptIndex(parseIndexEnvelope((await mock.readFinanceIndex()).text),key);
- assert.equal(savedIndex.coverage.length,10);
+ // Provide verified coverage as fixture input for the selective-read scenario.
+ const refs=await mock.listYearFiles();
+ const coverage=await Promise.all(refs.map(async ref=>describeYear(ref,await decryptDocument(parseEnvelope((await mock.readYearVault(ref.year)).text),key))));
+ await mock.writeFinanceIndex(await encryptIndex({format:'finance-cloud-index-v1',years,coverage},key,salt,null,true),await mock.readFinanceIndex());
  const cold=new LiveVault(mock);mock.calls=[];await cold.openHomeWithBrowserKey(first.verifiedBrowserKey(),today);
  assert.equal(cold.unlocked,true);assert.equal(cold.hasCompleteRecords,false);
  assert.deepEqual(cold.scopedOpening.loadedYears,['2025','2026']);
