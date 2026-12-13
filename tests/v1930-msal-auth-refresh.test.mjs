@@ -20,6 +20,7 @@ test('account selection pins explicit previous identity, never picks arbitrary f
 test('silent errors distinguish user interaction from offline, timeout and service outage',()=>{
   assert.equal(classifyMicrosoftAuthError({name:'InteractionRequiredAuthError',errorCode:'interaction_required'}),'interaction');
   assert.equal(classifyMicrosoftAuthError({errorCode:'no_account_error'}),'interaction');
+  assert.equal(classifyMicrosoftAuthError({errorCode:'refresh_token_expired'}),'interaction');
   assert.equal(classifyMicrosoftAuthError({errorCode:'network_error'}),'network');
   assert.equal(classifyMicrosoftAuthError(new Error('Failed to fetch')),'network');
   assert.equal(classifyMicrosoftAuthError({errorCode:'monitor_window_timeout'}),'timeout');
@@ -190,6 +191,7 @@ test('GitHub Pages ships an isolated MSAL v5 bridge and guarded initial reconnec
   const entry=readFileSync('public/auth-bridge.js','utf8');
   const main=readFileSync('src/main.ts','utf8');
   assert.match(cloud,/cacheLocation:'localStorage'/);
+  assert.match(cloud,/cacheLookupPolicy:refresh\?3:2/);
   assert.doesNotMatch(cloud,/iframeBridgeTimeout/);
   assert.match(cloud,/'timed_out','redirect_bridge_timeout'/);
   assert.match(main,/invalidateMicrosoftTokens\(\)/);

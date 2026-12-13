@@ -2409,7 +2409,7 @@ export function fixtureMicrosoft(instance, user, id){
                           localStorage.setItem('finance-onedrive-public-client-id-v1',id);
                           if(options.pin!==null)localStorage.setItem(key,options.pin);
                           let active=null;
-                          const instance={async initialize(){t.calls.push('initialize');},async handleRedirectPromise(){return options.redirect?{account:options.redirectOther?other:user,accessToken:'synthetic',state:options.redirect}:null;},getAllAccounts(){return options.cached?[user]:[];},getActiveAccount(){return active;},setActiveAccount(v){active=v;},async ssoSilent(request){t.calls.push('sso');if(request.scopes[0]!=='Files.ReadWrite.AppFolder')throw Error('scope');if(t.failure)throw {errorCode:t.failure};return {account:t.returned==='other'?other:user,accessToken:'synthetic'};},async acquireTokenSilent(request){t.calls.push('token');t.refreshFlags.push(!!request.forceRefresh);if(request.account.homeAccountId!==user.homeAccountId)throw Error('wrong account');if(t.tokenFailures>0){t.tokenFailures--;throw {errorCode:'timed_out',subError:'redirect_bridge_timeout',message:'synthetic private diagnostic text'};}return {account:user,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};},async loginRedirect(request){t.calls.push('redirect:'+request.state);if(options.rejectRedirect)throw {errorCode:'network_error'};},async logoutRedirect(){t.calls.push('logout');throw Error('synthetic interrupted logout');}};
+                          const instance={async initialize(){t.calls.push('initialize');},async handleRedirectPromise(){return options.redirect?{account:options.redirectOther?other:user,accessToken:'synthetic',state:options.redirect}:null;},getAllAccounts(){return options.cached?[user]:[];},getActiveAccount(){return active;},setActiveAccount(v){active=v;},async ssoSilent(request){t.calls.push('sso');if(request.scopes[0]!=='Files.ReadWrite.AppFolder')throw Error('scope');if(t.failure)throw {errorCode:t.failure};return {account:t.returned==='other'?other:user,accessToken:'synthetic'};},async acquireTokenSilent(request){t.calls.push('token');t.refreshFlags.push(!!request.forceRefresh);if(request.cacheLookupPolicy!==(request.forceRefresh?3:2))throw Error('unexpected silent cache policy');if(request.account.homeAccountId!==user.homeAccountId)throw Error('wrong account');if(t.tokenFailures>0){t.tokenFailures--;throw {errorCode:'timed_out',subError:'redirect_bridge_timeout',message:'synthetic private diagnostic text'};}return {account:user,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};},async loginRedirect(request){t.calls.push('redirect:'+request.state);if(options.rejectRedirect)throw {errorCode:'network_error'};},async logoutRedirect(){t.calls.push('logout');throw Error('synthetic interrupted logout');}};
                           window.fixtureMsal=function(config){if(config.cache.cacheLocation!=='localStorage'||!config.auth.redirectUri.endsWith('auth-bridge.html')||config.system?.iframeBridgeTimeout!==undefined)throw Error('auth config');return instance;};
                           const settings=await import('finance-fixture/cloud/cloud-settings.js');
                           t.settings=settings;t.key=key;
@@ -5533,7 +5533,7 @@ export function fixtureMicrosoft(instance, user, id){
                 if(url.endsWith('/me/drive/special/approot'))return Response.json({id:'app'});
                 if(url.endsWith('/app:/payroll'))return Response.json({id:'payroll',folder:{}});
                 if(url.endsWith('/app:/payroll-write-lock-v1.bin'))return lock?Response.json({name:'payroll-write-lock-v1.bin',id:'lock',eTag:'active'}):notFound();
-                if(url.endsWith('/payroll:/index.enc'))return Response.json(item('index.enc','index',String(version)));
+                if(url.endsWith('/payroll:/index.enc')||url.endsWith('/app:/payroll/index.enc'))return Response.json(item('index.enc','index',String(version)));
                 if(url.endsWith('/app:/payroll/statements/2026.enc')||url.endsWith('/annual-folder:/2026.enc'))return missing?notFound():Response.json(item('2026.enc','annual',annualETag));
                 if(url.endsWith('/payroll:/statements'))return missing?notFound():Response.json({id:'annual-folder',folder:{}});
                 if(url.startsWith('https://download.test/index/'))return new Response(index);
@@ -5935,6 +5935,7 @@ export function fixtureMicrosoft(instance, user, id){
         remote={}
         payroll_body_reads=[]
         payroll_year_lists=[]
+        payroll_index_paths=[]
         folders=['','finance','finance/statements','finance/settings','finance/rules','payroll','payroll/statements']
         for number,path in enumerate(folders):
             remote[path]={'id':f'fixture-folder-{number}','name':path.rsplit('/',1)[-1],'folder':{'childCount':0}}
@@ -5962,6 +5963,7 @@ export function fixtureMicrosoft(instance, user, id){
                 parent,_,child=tail.partition(':/')
                 paths={v['id']:k for k,v in remote.items()}
                 path='/'.join(filter(None,[paths[parent],child])) if parent in paths else None
+                if path=='payroll/index.enc':payroll_index_paths.append(tail)
                 if path not in remote:return reply({'error':{'code':'itemNotFound'}},404)
                 if listing:
                     if path=='payroll/statements':payroll_year_lists.append(path)
@@ -6065,6 +6067,8 @@ export function fixtureMicrosoft(instance, user, id){
             expect(warm.locator('#home-content')).to_contain_text('186,543')
             self.assertEqual(len(payroll_body_reads),2,'unchanged annual body must not be downloaded after navigation')
             self.assertEqual(len(payroll_year_lists),4)
+            self.assertTrue(payroll_index_paths)
+            self.assertTrue(all(path=='fixture-folder-0:/payroll/index.enc' for path in payroll_index_paths),payroll_index_paths)
             self.assertEqual(warm.evaluate("window.financePerformanceReport().phases['payroll.year-decode']?.count ?? 0"),0)
             warm.close();stalled=True
             page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)))

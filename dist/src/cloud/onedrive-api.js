@@ -1033,7 +1033,10 @@ export class OneDriveTestClient {
      * reserved /versions route by addressing its complete descendant path.
      * Do not cache a negative result or use a direct path for writes. */
     relativeReadPath(parts, name, canonical = false) {
-        if (!this.appRoot || parts.length < 2 || (!canonical && this.directoryIds.has(`/${parts.join('/')}`)))
+        // Payroll's root index can also use the complete path. Finance's root
+        // index retains the normal folder resolution for its mutation protocol.
+        const payrollIndex = parts.length === 1 && parts[0] === PAYROLL_DIR && name === 'index.enc';
+        if (!this.appRoot || (!payrollIndex && parts.length < 2) || (!canonical && this.directoryIds.has(`/${parts.join('/')}`)))
             return null;
         if (parts.some(part => !(/^[a-z0-9-]{1,64}$/i.test(part))) ||
             (name !== undefined && !/^(?:index|merchants|assets|(?:19|20|21)\d{2})\.enc$/.test(name)))
