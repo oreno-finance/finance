@@ -50,3 +50,7 @@ coverage/
 .idea/
 __MACOSX/
 ._*
+
+# Rebuilt locally and in Pages CI; audit the actual distribution before publishing.
+/dist/
+/public/styles/app.css

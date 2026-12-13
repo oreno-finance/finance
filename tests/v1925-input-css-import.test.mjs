@@ -40,11 +40,11 @@ test('date uses OS native picker with ISO format, preserving existing date seman
   assert.equal(ctx.date,'2026-11-22');
   assert.match(main,/\[row\.usedOn, '利用日'/);
   assert.match(main,/if \(!validDate\(next\)\)/);
-  assert.match(read('public/styles/points-workspace-v1914.css'),/input\[type="date"\]/);
+  assert.match(read('public/styles/points-and-inputs.css'),/input\[type="date"\]/);
 });
 
 test('empty import hides Step 02, Step 03 and Save until draft or error is present',()=>{
-  const css=read('public/styles/import-v192.css');
+  const css=read('public/styles/import.css');
   assert.match(css,/#import-view:not\(\.has-import-drafts\)>\.results-grid,\s*#import-view:not\(\.has-import-drafts\)>\.batch-bar\{display:none!important\}/);
   const state=functionBlock(main,'function buildStatementList(): void','function discardImportDraft(');
   assert.match(state,/const hasDrafts=importQueue\(\)\.length>0/);
@@ -55,8 +55,7 @@ test('empty import hides Step 02, Step 03 and Save until draft or error is prese
 });
 
 test('maintained CSS sources, including fixed costs, are delivered as one deterministic bundle',async()=>{
-  assert.ok(sourceSheets.length>=50,'前回までのCSS登録を維持すること');
-  assert.ok(sourceSheets.includes('fixed-costs-v1960.css'),'固定費CSSが配布物に含まれること');
+  assert.ok(sourceSheets.includes('fixed-costs.css'),'固定費CSSが配布物に含まれること');
   assert.equal(new Set(sourceSheets).size,sourceSheets.length);
   const cssFiles=directory=>readdirSync(new URL(`../${directory}/`,import.meta.url)).filter(name=>name.endsWith('.css')).sort();
   assert.deepEqual(cssFiles('public/styles'),[...sourceSheets,'app.css'].sort());

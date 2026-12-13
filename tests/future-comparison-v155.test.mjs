@@ -55,7 +55,7 @@ test('invalid comparison money is rejected',()=>{
 });
 test('UI uses radio selection, aligned metric colors and no old select',()=>{
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-  const css=readFileSync(new URL('../public/styles/ui-v155.css',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../public/styles/payroll-and-forecast.css',import.meta.url),'utf8');
   const ui=readFileSync(new URL('../src/ui/future-projection.ts',import.meta.url),'utf8');
   assert.match(html,/id="future-compare-cash" type="checkbox"/);
   assert.match(html,/id="future-compare-nisa" type="checkbox"/);
@@ -68,9 +68,9 @@ test('UI uses radio selection, aligned metric colors and no old select',()=>{
   assert.match(css,/future-path-base\{stroke:var\(--future-total\)/);
 });
 test('settings fields fill cards and copy button aligns',()=>{
-  const css=readFileSync(new URL('../public/styles/ui-v155.css',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../public/styles/payroll-and-forecast.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/cloud-dev-test/);
   assert.match(css,/cloud-troubleshooting #cloud-diagnostic-secret/);
   assert.match(css,/#cloud-diagnostic-copy\{margin-top:0!important/);
-  assert.match(readFileSync(new URL('../public/styles/settings-v194.css',import.meta.url),'utf8'),/settings-payroll-fields>\.rules-field\{margin:0;min-width:0/);
+  assert.match(readFileSync(new URL('../public/styles/settings.css',import.meta.url),'utf8'),/settings-payroll-fields>\.rules-field\{margin:0;min-width:0/);
 });

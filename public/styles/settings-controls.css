@@ -1,0 +1,51 @@
+/* Finance 1.6.15: settings ownership and consistent input affordances. */
+:root{--finance-placeholder:#aab5c4}
+[data-theme="dark"]{--finance-placeholder:#8293a9}
+input::placeholder,textarea::placeholder{color:var(--finance-placeholder)!important;opacity:1}
+/* Place birth month alongside NISA linkage, not in the forecast. */
+.settings-nisa-panel{margin:18px 0;padding:20px;scroll-margin-top:20px}
+.settings-nisa-panel>.panel-heading{margin-bottom:12px}
+.settings-nisa-panel .assets-nisa-link{margin:0;padding:0;overflow:visible}
+.settings-nisa-panel .assets-nisa-link h3{font-size:13px;margin:0 0 10px}
+.settings-nisa-panel .assets-nisa-link>form{padding:0;max-width:none}
+.settings-nisa-panel .assets-nisa-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+.settings-nisa-panel .assets-nisa-actions{margin-top:11px}
+.settings-nisa-birth-form{display:flex;gap:10px;align-items:end;margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
+.settings-nisa-birth-form label{display:flex;flex-direction:column;gap:7px;min-width:0;font-size:11px;font-weight:650;color:var(--ink)}
+.settings-nisa-birth-form input{min-height:40px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
+.settings-nisa-birth-form button{min-height:40px}
+.settings-nisa-panel #assets-birth-status{margin-top:7px}
+/* The account linkage disclosure now contains only bank debit settings. */
+.assets-links-grid{grid-template-columns:minmax(0,1fr)}
+.assets-links-grid>.assets-card-debits{height:auto}
+.future-birth-settings{align-self:flex-start;padding:3px 0}
+@media(max-width:650px){
+  .settings-nisa-panel{padding:15px}
+  .settings-nisa-panel .assets-nisa-fields{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Finance 1.6.16: Payroll settings occupy one compact disclosure. */
+.settings-view .settings-payroll-disclosure{
+  display:block; margin:16px 0; padding:0; border:1px solid var(--line);
+  border-radius:13px; background:var(--panel); overflow:hidden;
+}
+.settings-payroll-disclosure>summary{
+  display:flex; align-items:center; justify-content:space-between; min-height:56px;
+  padding:16px 20px; cursor:pointer; list-style:none; font-size:14px;
+  font-weight:720; color:var(--ink);
+}
+.settings-payroll-disclosure>summary::-webkit-details-marker{display:none}
+.settings-payroll-disclosure>summary:hover{background:var(--bg)}
+.settings-payroll-disclosure>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.settings-payroll-chevron{
+  display:block; width:8px; height:8px; border-right:2px solid var(--muted);
+  border-bottom:2px solid var(--muted); transform:rotate(45deg); transition:transform .15s ease;
+}
+.settings-payroll-disclosure[open] .settings-payroll-chevron{transform:rotate(225deg)}
+.settings-payroll-body{padding:17px 20px 20px;border-top:1px solid var(--line)}
+.settings-payroll-disclosure .assets-payroll-layout{margin:0}
+.settings-view>.cloud-advanced{margin:16px 0 18px}
+@media(max-width:720px){
+  .settings-payroll-disclosure>summary{padding:15px 16px}
+  .settings-payroll-body{padding:13px}
+}

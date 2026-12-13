@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
-const emptyCss = read('public/styles/import-v192.css');
-const draftCss = read('public/styles/points-workspace-v1914.css');
-const disclosureCss = read('public/styles/ui-v152.css');
+const emptyCss = read('public/styles/import.css');
+const draftCss = read('public/styles/points-and-inputs.css');
+const disclosureCss = read('public/styles/disclosures.css');
 const main = read('src/main.ts');
 const markup = read('public/index.html');
 

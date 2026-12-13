@@ -1,0 +1,357 @@
+/* Finance 1.4.8: readable merchant editor, separate asset forecast view,
+   and a mobile layout that prioritizes vertical reading. */
+.future-view{max-width:1350px;min-width:0;margin:0 auto}
+.future-view>.assets-heading{margin:0 0 18px}
+.future-view>#future-panel{margin:0 0 20px;max-width:100%}
+
+/* Desktop: inputs start on the same top edge even when the merchant has metadata. */
+.manage-editor #manage-rows td{vertical-align:top;padding-top:12px;padding-bottom:12px}
+.manage-editor .manage-merchant-input-row{display:flex;gap:7px;min-width:0;align-items:center}
+.manage-editor .manage-merchant-input-row>input{min-width:0;flex:1 1 0;width:0}
+.manage-editor .manage-merchant-input-row .manage-rule-action{
+  flex:0 0 auto;white-space:nowrap;border:1px solid var(--line);border-radius:7px;
+  padding:7px 9px;background:var(--panel);font:inherit;font-size:10px;
+  color:var(--accent);font-weight:750;cursor:pointer;min-height:32px
+}
+.manage-editor .manage-rule-action:hover,.manage-editor .manage-rule-action:focus-visible{border-color:var(--accent)}
+.manage-editor .manage-merchant-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.manage-editor .manage-rule-chip,.manage-editor .manage-category-empty,.manage-editor .manage-override-chip{
+  border:1px solid var(--line);background:var(--bg);color:var(--muted);
+  border-radius:999px;font-size:10px;line-height:1.35;font-weight:650;padding:4px 8px
+}
+.manage-editor .manage-rule-chip.is-linked{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));background:var(--accent-bg)}
+.manage-editor .manage-override-chip{color:var(--ink)}
+.manage-editor .manage-merchant-source{font-size:10px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere;word-break:break-word}
+.manage-editor .manage-merchant-tags .category-chip{font-size:10px;line-height:1.4;padding:4px 8px}
+.manage-editor .manage-fields{gap:10px}
+.manage-editor .manage-fields>label{min-width:0;overflow:hidden}
+.manage-editor .manage-fields>label input,.manage-editor .manage-fields>label select{width:100%;max-width:100%}
+
+/* Preserve useful horizontal space without ever letting a child widen the page. */
+.results-grid,.manage-grid,.rules-workspace,.monthly-view,.assets-view,
+.assets-account-layout,.settings-view,.future-controls,.future-results,.monthly-content,
+.settings-view .cloud-advanced-content,.settings-view .assets-payroll-layout{min-width:0;max-width:100%}
+
+@media(max-width:1160px){
+  .manage-editor .manage-merchant-input-row{align-items:stretch;flex-direction:column}
+  .manage-editor .manage-merchant-input-row>input{width:100%;flex:auto}
+  .manage-editor .manage-rule-action{align-self:flex-start}
+}
+
+@media(max-width:800px){
+  /* Legacy desktop layout fixes the viewport height and hides overflow.
+     Restore document scrolling and make the navigation genuinely usable. */
+  html,body{height:auto!important;min-height:100%;overflow-x:hidden!important;overflow-y:auto!important}
+  body{width:100%;min-width:0}
+  .app-shell{display:block!important;height:auto!important;min-height:100dvh;overflow:visible!important}
+  .sidebar{
+    position:relative!important;top:auto!important;width:100%!important;min-width:0!important;
+    height:auto!important;min-height:0!important;overflow:visible!important;
+    display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:5px 7px;
+    padding:13px 14px!important
+  }
+  .sidebar .brand{width:100%;padding:0 0 9px!important;margin:0 0 5px}
+  .sidebar .side-label{display:none}
+  .sidebar .nav-entry:not(.disabled){
+    display:inline-flex!important;align-items:center;justify-content:center;
+    flex:0 1 auto;min-width:0;min-height:35px;padding:8px 10px!important;
+    margin:0!important;font-size:11px;line-height:1.4;gap:5px;
+  }
+  .sidebar .nav-entry .nav-symbol{font-size:14px}
+  .sidebar .sidebar-footer{width:100%;margin:7px 0 0!important;min-width:0;padding:8px 0 0!important}
+  .sidebar .sidebar-meta{overflow-wrap:anywhere}
+  .workspace{height:auto!important;min-height:0!important;width:100%;overflow:visible!important;display:block!important}
+  .workspace>.content{height:auto!important;overflow:visible!important;min-width:0!important;max-width:100%;padding:17px 12px 28px!important}
+  .heading-row,.assets-heading,.settings-heading,.future-view>.assets-heading{min-width:0}
+  .results-grid,.manage-grid,.rules-workspace,.assets-account-layout,
+  .settings-view #cloud-view.settings-cloud-section,
+  .settings-view .cloud-advanced-content .cloud-grid{
+    display:grid;grid-template-columns:minmax(0,1fr)!important;gap:13px!important
+  }
+  .metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .monthly-paired,.monthly-insights{grid-template-columns:minmax(0,1fr)!important}
+  .assets-account-layout .assets-savings-grid{grid-template-columns:minmax(0,1fr)!important}
+  .future-controls{grid-template-columns:minmax(0,1fr)!important}
+  .future-cards{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px}
+  .future-chart{overflow:hidden;padding:9px}
+  .future-table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .settings-view .assets-payroll-layout{grid-template-columns:minmax(0,1fr)!important}
+  .settings-view .assets-payroll-history-card{grid-column:auto!important;height:220px}
+  .settings-view .cloud-settings-left,.settings-view .cloud-troubleshooting{max-width:100%}
+  .import-panel,.statement-index-panel,.manage-editor,.settings-view .cloud-overview,
+  .settings-view .cloud-rotate-panel{max-width:100%;min-width:0}
+  .manage-grid>.panel,.results-grid>.panel{width:100%;max-width:100%;min-width:0}
+  .manage-editor .manage-fields{grid-template-columns:minmax(0,1fr)!important}
+  .manage-editor .manage-toolbar{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}
+  .manage-editor .table-scroll{overflow:visible!important;width:100%;max-width:100%}
+  .manage-editor .transaction-table,.manage-editor .transaction-table tbody{
+    display:block;width:100%!important;min-width:0!important;max-width:100%;table-layout:auto
+  }
+  .manage-editor .transaction-table colgroup,.manage-editor .transaction-table thead{display:none}
+  .manage-editor .transaction-table tbody tr{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;
+    width:100%;max-width:100%;margin:10px 0;padding:13px;
+    border:1px solid var(--line);border-radius:12px;background:var(--panel)
+  }
+  .manage-editor .transaction-table tbody td{
+    min-width:0!important;max-width:100%;width:100%!important;padding:0!important;border:0!important;
+    display:flex;flex-direction:column;gap:4px;overflow:visible!important
+  }
+  .manage-editor .transaction-table tbody td::before{
+    content:attr(data-label);font-size:10px;color:var(--muted);font-weight:700
+  }
+  .manage-editor .transaction-table tbody td:nth-child(1){grid-column:1;grid-row:1}
+  .manage-editor .transaction-table tbody td:nth-child(3){grid-column:2;grid-row:1}
+  .manage-editor .transaction-table tbody td:nth-child(2){grid-column:1/-1;grid-row:2}
+  .manage-editor .transaction-table tbody td:nth-child(4){grid-column:1/-1;grid-row:3}
+  .manage-editor .transaction-table tbody td:nth-child(5){grid-column:1/-1;grid-row:4;}
+  .manage-editor .transaction-table tbody td input{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px;font-size:13px}
+  .manage-editor .manage-merchant-input-row{flex-direction:row;align-items:center}
+  .manage-editor .manage-merchant-input-row>input{width:0;min-width:0;flex:1 1 0}
+  .manage-editor .manage-merchant-source{overflow-wrap:anywhere;white-space:normal}
+  .manage-editor .manage-foot{display:flex;flex-wrap:wrap;gap:10px}
+  .manage-editor .manage-foot button{min-height:40px}
+  .manage-editor .manage-sort-button{white-space:normal}
+  .assets-recurring-grid .recurring-schedule-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .assets-recurring-grid .recurring-top-row{grid-template-columns:minmax(0,1fr)}
+}
+
+@media(max-width:430px){
+  .workspace>.content{padding:13px 9px 25px!important}
+  .sidebar{padding:11px 9px!important;gap:5px}
+  .sidebar .nav-entry:not(.disabled){font-size:10.5px;padding:7px 8px!important}
+  .metrics{grid-template-columns:minmax(0,1fr)!important}
+  .future-cards{grid-template-columns:minmax(0,1fr)!important}
+  .assets-recurring-grid .recurring-schedule-row{grid-template-columns:minmax(0,1fr)}
+  .manage-editor .manage-merchant-input-row{flex-direction:column;align-items:stretch}
+  .manage-editor .manage-merchant-input-row>input{width:100%;flex:auto}
+  .manage-editor .manage-rule-action{align-self:flex-start}
+  .settings-view .cloud-troubleshooting .cloud-tool-check{grid-template-columns:minmax(0,1fr)!important}
+}
+
+/* Finance 1.4.9: compact navigation, readable ledger, intentional rule inputs. */
+/* Desktop: financial screens above; account and external link controls anchored below. */
+.sidebar{display:flex;flex-direction:column}
+.sidebar .sidebar-group{min-width:0;color:#b5c2d1;margin:3px 0 5px}
+.sidebar .sidebar-group>summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;
+  font-size:13px;font-weight:700;border-radius:10px;padding:14px 13px;color:#dbe6ef;user-select:none}
+.sidebar .sidebar-group>summary::-webkit-details-marker{display:none}
+.sidebar .sidebar-group>summary:hover,.sidebar .sidebar-group>summary:focus-visible{background:#273750;color:#fff}
+.sidebar .sidebar-group-chevron{margin-left:auto;font-size:13px;transition:transform .18s;color:#92a3b7}
+.sidebar .sidebar-group[open] .sidebar-group-chevron{transform:rotate(180deg)}
+.sidebar .sidebar-subnav{display:grid;gap:2px;margin-left:19px;padding-left:13px;border-left:1px solid #394960}
+.sidebar .sidebar-subnav>.nav-entry{width:100%;font-size:12px;padding:10px 12px;margin:1px 0;min-height:36px;text-align:left}
+.sidebar .sidebar-subnav .nav-symbol{font-size:13px}
+.sidebar .sidebar-bottom-actions{display:flex;flex-direction:column;margin-top:auto;padding-top:11px;gap:4px;border-top:1px solid #334158;min-width:0}
+.sidebar .sidebar-bottom-actions>.nav-entry{width:100%;margin:0;padding:12px 13px}
+.sidebar .sidebar-footer{margin-top:9px}
+
+/* An ordered, editable list of aliases. No separator syntax to remember. */
+.rules-form-panel .rule-pattern-editor{display:flex;flex-direction:column;align-items:stretch;gap:7px;margin-bottom:13px}
+.rules-form-panel #rule-pattern,.rules-form-panel .rule-pattern-row input{width:100%;min-width:0;height:var(--finance-action-height);
+  border:1px solid var(--line);border-radius:var(--radius-control);background:var(--panel);color:var(--ink);
+  padding:8px 12px;font:inherit;font-size:13px}
+.rules-form-panel #rule-pattern:focus-visible,.rules-form-panel .rule-pattern-row input:focus-visible{outline:2px solid var(--accent-bg);border-color:var(--accent)}
+.rule-pattern-alternatives{display:flex;flex-direction:column;gap:7px;min-width:0}
+.rule-pattern-row{display:flex;align-items:center;gap:7px;min-width:0}
+.rule-pattern-row input{flex:1 1 0}
+.rule-pattern-row .rule-pattern-remove{border:1px solid var(--line);color:var(--muted);background:var(--panel);
+  border-radius:8px;font:inherit;font-weight:650;font-size:10.5px;cursor:pointer;height:39px;padding:0 11px;flex:0 0 auto}
+.rule-pattern-row .rule-pattern-remove:hover{color:#b84b54;border-color:#d4b0b4}
+.rules-form-panel #rule-pattern-add{align-self:flex-start;min-height:34px;padding:7px 11px}
+.rules-form-panel #rule-pattern-help{margin:1px 0 2px;font-size:10.5px;color:var(--muted)}
+
+/* Desktop ledger: a compact 1-line editor, one quiet metadata line. */
+.manage-editor .manage-merchant-control.manage-merchant-quiet{display:flex;flex-direction:column;gap:6px;min-width:0}
+.manage-editor .manage-merchant-main{display:flex;gap:7px;}
+.manage-editor .manage-merchant-main>input{flex:1 1 0;width:0}
+.manage-editor .manage-merchant-main>.category-chip{flex:0 0 auto;font-size:9px;padding:3px 7px}
+.manage-editor .manage-merchant-main>.manage-rule-action{flex:0 0 auto;white-space:nowrap;padding:5px 8px}
+.manage-editor .manage-merchant-secondary{gap:6px 11px;
+  }
+.manage-editor .manage-source-text{max-width:55%;}
+.manage-editor .manage-rule-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--accent)}
+.manage-editor .manage-category-text{color:var(--muted)}
+.manage-editor #manage-rows td{padding:10px 8px}
+.manage-editor .transaction-table{min-width:690px}
+.manage-editor .transaction-table .col-merchant{width:42%}
+.manage-editor .transaction-table .col-amount{width:15%}
+.manage-editor .transaction-table .col-note{width:18%}
+.manage-editor .transaction-table .col-operation{width:9%}
+.manage-editor .manage-merchant-main input{padding:8px 9px}
+.manage-editor .manage-merchant-secondary .manage-category-text{white-space:nowrap}
+
+@media(max-width:1160px) and (min-width:801px){
+  .manage-editor .manage-merchant-main{flex-wrap:wrap}
+  .manage-editor .manage-merchant-main>input{flex-basis:100%;width:100%}
+  .manage-editor .manage-source-text{max-width:100%}
+  .manage-editor .manage-merchant-secondary{flex-wrap:wrap}
+}
+@media(max-width:800px){
+  /* Mobile nav remains horizontally usable; disclosure owns its own subnav row. */
+  .sidebar .sidebar-group{order:1;width:100%;margin:0}
+  .sidebar .sidebar-group>summary{padding:9px 12px;min-height:37px;font-size:12px;background:#25364b}
+  .sidebar .sidebar-subnav{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0;padding:0;border:0}
+  .sidebar .sidebar-subnav>.nav-entry{display:inline-flex!important;width:auto;min-height:35px;font-size:11px;padding:8px 11px!important}
+  .sidebar #nav-summary{order:2}
+  .sidebar #nav-assets{order:4}
+  .sidebar #nav-future{order:5}
+  .sidebar .sidebar-bottom-actions{order:9;margin-top:0;width:100%;padding-top:10px;display:flex;
+    flex-direction:row;gap:6px;align-items:center;justify-content:flex-start}
+  .sidebar .sidebar-bottom-actions>.nav-entry{display:inline-flex!important;width:auto!important;min-height:36px;
+    font-size:11px;padding:8px 12px!important;flex:0 1 auto}
+  .sidebar .sidebar-footer{order:10;margin-top:0!important}
+  .manage-editor .manage-merchant-main{display:flex;flex-wrap:wrap}
+  .manage-editor .manage-merchant-main>input{flex:1 1 160px;width:auto}
+  .manage-editor .manage-merchant-secondary{display:flex;gap:4px 10px}
+  .manage-editor .manage-source-text{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .manage-editor #manage-rows td{padding:0!important;vertical-align:top}
+
+
+}
+@media(max-width:430px){
+  .sidebar .sidebar-bottom-actions>.nav-entry{font-size:10.5px}
+  .manage-editor .manage-merchant-main>input{flex-basis:100%;width:100%}
+  .manage-editor .manage-merchant-main>.manage-rule-action{min-height:34px}
+
+}
+
+/* Finance 1.5.0: coherent navigation, cash-flow chronology, and mobile layout. */
+.mobile-nav-toggle{display:none}
+
+/* Bank timeline: date, event(s), predicted day-end balance. */
+.monthly-bank-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:11px}
+.monthly-bank-metric{display:flex;flex-direction:column;gap:4px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:14px;min-width:0}
+.monthly-bank-metric strong{font-variant-numeric:tabular-nums;font-size:clamp(16px,2vw,24px);overflow-wrap:anywhere}
+.monthly-bank-metric.monthly-negative strong,.monthly-bank-balance.monthly-negative{color:#bb424d}
+.monthly-bank-notice{padding:8px 11px;border:1px solid var(--line);border-radius:8px;font-size:11px;line-height:1.55;color:var(--muted)}
+.monthly-bank-danger{padding:10px 12px;border:1px solid #e6a7ad;border-radius:8px;color:#a72e3c;font-size:12px;font-weight:750}
+.monthly-bank-days{display:flex;flex-direction:column;gap:0;margin:12px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.monthly-bank-day{display:grid;grid-template-columns:64px minmax(0,1fr) minmax(98px,142px);gap:11px;align-items:center;padding:11px 13px;border-bottom:1px solid var(--line);min-width:0}
+.monthly-bank-day:last-child{border-bottom:0}
+.monthly-bank-day-date{color:var(--muted);font-weight:750;font-size:12px;white-space:nowrap}
+.monthly-bank-events{min-width:0;display:flex;flex-direction:column;gap:5px}
+.monthly-bank-event{min-width:0;display:flex;justify-content:space-between;gap:9px;align-items:baseline;font-size:11px}
+.monthly-bank-event span{min-width:0;overflow-wrap:anywhere}
+.monthly-bank-event b{flex:0 0 auto;font-size:11px;font-variant-numeric:tabular-nums}
+.monthly-bank-minus{color:var(--ink)}
+.monthly-bank-balance{text-align:right;font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.monthly-bank-mapping{border:1px solid var(--line);border-radius:9px;margin-top:12px;padding:0 12px}
+.monthly-bank-mapping>summary{padding:12px 0;cursor:pointer;font-size:12px;font-weight:750}
+.monthly-bank-account-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;padding:0 0 15px;align-items:end}
+.monthly-bank-account-form label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:11px;font-weight:650;color:var(--muted)}
+.monthly-bank-account-form select{width:100%;min-width:0;height:38px;border:1px solid var(--line);border-radius:8px;background-color:var(--panel);color:var(--ink);padding:6px 36px 6px 11px}
+.monthly-bank-account-form button{min-height:37px;justify-self:start}
+.monthly-schedule-row{display:grid;grid-template-columns:70px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);min-width:0}
+.monthly-schedule-row:first-child{border-top:1px solid var(--line)}
+.monthly-schedule-date{font-size:12px;font-weight:750;color:var(--muted);white-space:nowrap}
+.monthly-schedule-description{display:flex;flex-direction:column;gap:3px;min-width:0}
+.monthly-schedule-description strong{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.monthly-schedule-description small{margin:0;overflow-wrap:anywhere;font-size:11px}
+.monthly-schedule-amount{text-align:right;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
+
+/* Recurring entries: readable at 30% column widths without forced one-line text. */
+.assets-recurring-grid .assets-recurring-item{min-width:0;overflow-wrap:anywhere;padding:13px;border:1px solid var(--line);border-radius:10px}
+.assets-recurring-grid .assets-recurring-top{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;flex-wrap:wrap;margin:0 0 8px}
+.assets-recurring-grid .assets-recurring-top strong{font-size:12px;line-height:1.55;min-width:0}
+.assets-recurring-grid .assets-recurring-top b{font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.assets-recurring-tags{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 7px}
+.assets-recurring-tag{font-size:10px;color:var(--ink);border:1px solid var(--line);background:var(--bg);border-radius:100px;padding:3px 7px}
+.assets-recurring-tag.is-paused{color:#b64b52}
+.assets-recurring-route{font-size:11px;line-height:1.55;overflow-wrap:anywhere;margin:6px 0;color:var(--ink)}
+.assets-recurring-dates{font-size:10px;line-height:1.55;overflow-wrap:anywhere;margin:5px 0 12px;color:var(--muted)}
+.assets-recurring-grid .assets-recurring-actions{display:flex;flex-wrap:wrap;gap:7px}
+.assets-recurring-grid .assets-recurring-actions button{min-height:34px}
+
+/* Future scenario: choose a horizon, adjust assumptions, compare a named saving. */
+.future-planner{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.future-step{padding:20px;min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:12px;display:flex;flex-direction:column;gap:11px}
+.future-step-scenario{grid-column:1/-1}
+.future-step-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.future-step-head h3{font-size:15px;margin:0}
+.future-step-summary{font-size:11px;color:var(--accent);font-weight:700}
+.future-step label{display:flex;flex-direction:column;gap:7px;min-width:0;font-weight:650;font-size:11px;color:var(--ink)}
+.future-step :is(input[type="month"],input[type="number"],select){min-width:0;width:100%;min-height:40px;padding:8px 37px 8px 10px;color:var(--ink);border:1px solid var(--line);border-radius:8px;background:var(--panel);font:inherit;font-size:12px}
+.future-born-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;align-items:end;min-width:0}
+.future-born-row button{min-height:40px;white-space:nowrap}
+.future-born-row #future-born-status{grid-column:1/-1}
+.future-step .future-range-label{flex-direction:row;justify-content:space-between;align-items:center;gap:8px}
+.future-range-label output{font-weight:800;font-size:19px;color:var(--accent);font-variant-numeric:tabular-nums}
+.future-step input[type="range"]{display:block;min-width:0;width:100%;margin:3px 0 12px;accent-color:var(--accent);cursor:pointer}
+.future-scenario-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.future-step #future-scenario-hint{margin:0;line-height:1.5}
+.future-step input:disabled{opacity:.56;cursor:not-allowed}
+
+/* Tablets: stop squeezing a 70/30 recurring panel below usable widths. */
+@media(max-width:1100px){
+  .assets-recurring-grid{grid-template-columns:minmax(0,1fr)!important}
+  .assets-recurring-grid .recurring-schedule-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .future-planner{grid-template-columns:minmax(0,1fr)}
+  .future-step-scenario{grid-column:auto}
+}
+@media(max-width:800px){
+  /* A single deliberate mobile menu replaces multiple conflicting header-nav rules. */
+  .sidebar{display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;align-items:center!important;gap:8px!important}
+  .sidebar .brand{flex:1 1 auto!important;width:auto!important;min-width:0!important;margin:0!important;padding:0!important}
+  .sidebar .brand .brand-mark{width:35px;height:35px}
+  .sidebar .brand b{font-size:16px}
+  #mobile-nav-toggle{display:inline-flex!important;align-items:center;justify-content:center;flex:0 0 auto;
+    min-height:39px;padding:8px 13px;border-radius:9px;border:1px solid #52677b;background:#24374b;color:#fff;font-size:12px;font-weight:700}
+  .sidebar:not(.mobile-open)>#nav-summary,
+  .sidebar:not(.mobile-open)>#nav-rules,
+  .sidebar:not(.mobile-open)>#nav-assets,
+  .sidebar:not(.mobile-open)>#nav-future,
+  .sidebar:not(.mobile-open)>#nav-settings{display:none!important}
+  .sidebar:not(.mobile-open)>.sidebar-group,
+  .sidebar:not(.mobile-open)>.nav-entry,
+  .sidebar:not(.mobile-open)>.sidebar-bottom-actions,
+  .sidebar:not(.mobile-open)>.sidebar-footer,
+  .sidebar>.side-label{display:none!important}
+  .sidebar.mobile-open>.sidebar-group,
+  .sidebar.mobile-open>.nav-entry,
+  .sidebar.mobile-open>.sidebar-bottom-actions,
+  .sidebar.mobile-open>.sidebar-footer{display:flex!important;flex:1 1 100%!important;width:100%!important;min-width:0!important;margin:0!important}
+  .sidebar.mobile-open>.sidebar-group{display:block!important}
+  .sidebar.mobile-open>.nav-entry{justify-content:flex-start!important;padding:11px 13px!important}
+  .sidebar.mobile-open>.sidebar-bottom-actions{flex-direction:column!important;align-items:stretch!important;border-top:1px solid #40536a;padding-top:10px}
+  .sidebar.mobile-open>.sidebar-bottom-actions>.nav-entry{width:100%!important;justify-content:flex-start!important}
+  .sidebar.mobile-open>.sidebar-footer{flex-direction:row;justify-content:space-between;gap:10px;flex-wrap:wrap!important;padding-top:10px!important}
+  .sidebar.mobile-open .sidebar-subnav{display:flex;flex-direction:column!important;gap:3px!important;margin:5px 0 0!important}
+  .sidebar.mobile-open .sidebar-subnav>.nav-entry{display:flex!important;width:100%!important;justify-content:flex-start!important}
+  .workspace>.content{min-width:0;width:100%;overflow-x:clip}
+  .assets-recurring-grid{grid-template-columns:minmax(0,1fr)!important}
+  .assets-recurring-grid .recurring-account-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .assets-recurring-grid .recurring-account-row>.rules-field{width:auto;min-width:0;flex:none!important}
+  .assets-recurring-grid .recurring-top-row{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .assets-recurring-grid .recurring-schedule-row{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .assets-recurring-grid .recurring-frequency-extra{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .assets-recurring-grid :is(input,select){min-width:0;max-width:100%}
+  .monthly-bank-account-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:570px){
+  .monthly-bank-day{grid-template-columns:52px minmax(0,1fr);gap:8px;padding:10px}
+  .monthly-bank-balance{grid-column:2;text-align:right;font-size:13px;margin-top:2px}
+  .monthly-bank-event{font-size:11px;gap:5px;flex-wrap:wrap}
+  .monthly-bank-event b{margin-left:auto}
+  .monthly-schedule-row{grid-template-columns:50px minmax(0,1fr);gap:4px 9px;padding:10px 0}
+  .monthly-schedule-amount{grid-column:2;text-align:right}
+  .monthly-bank-account-form{grid-template-columns:minmax(0,1fr)}
+  .future-scenario-fields{grid-template-columns:minmax(0,1fr)}
+  .future-born-row{grid-template-columns:minmax(0,1fr) auto}
+  .future-step{padding:14px}
+  .future-step-head h3{font-size:14px}
+  .future-born-row button{font-size:11px;padding:8px}
+  .monthly-bank-overview{gap:7px}
+  .monthly-bank-metric{padding:11px}
+  .monthly-bank-metric strong{font-size:15px}
+}
+@media(max-width:420px){
+  .assets-recurring-grid .recurring-top-row,
+  .assets-recurring-grid .recurring-account-row,
+  .assets-recurring-grid .recurring-schedule-row,
+  .assets-recurring-grid .recurring-frequency-extra{grid-template-columns:minmax(0,1fr)!important;gap:7px!important}
+  .monthly-bank-overview{grid-template-columns:minmax(0,1fr)}
+  .future-born-row{grid-template-columns:minmax(0,1fr)}
+  .future-born-row #future-born-status{grid-column:auto}
+  .future-born-row button{justify-self:start}
+}

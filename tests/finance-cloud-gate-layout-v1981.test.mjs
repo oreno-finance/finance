@@ -20,7 +20,7 @@ test('one canonical heading and subtitle exists for all ten data routes',()=>{
 });
 
 test('the disconnected view hides original headings and gives every page full width',()=>{
-  const css=read('public/styles/cloud-gate-v1980.css');
+  const css=read('public/styles/cloud-gate.css');
   const main=read('src/main.ts');
   assert.match(css,/finance-cloud-gated > :not\(\.finance-cloud-gate\)/);
   assert.match(css,/\.finance-cloud-gate\{[^}]*width:100%;max-width:none!important/s);
@@ -42,7 +42,7 @@ test('locked and checking states preserve an explicit accessible title and safe 
 });
 
 test('only the disconnected manager stops stretching; authenticated scroll rules stay intact',()=>{
-  const gateCss=read('public/styles/cloud-gate-v1980.css');
+  const gateCss=read('public/styles/cloud-gate.css');
   const appCss=read('public/styles/app.css');
   assert.match(gateCss, /@media \(min-width:981px\) \{\s*#manage-view\.finance-cloud-gated:not\(\.hidden\) \{\s*flex:0 0 auto!important;/s);
   assert.match(appCss, /#manage-view \.manage-index > \.statement-list \{[^}]*overflow-y:auto!important;/s);

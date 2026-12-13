@@ -39,7 +39,7 @@ test('network and reauthentication failures are separate, with redacted diagnost
 
 test('every data menu delegates to a shared connection gate while settings stays available',()=>{
   const source=file('src/main.ts'),gate=file('src/ui/cloud-gate.ts');
-  const css=file('public/styles/cloud-gate-v1980.css');
+  const css=file('public/styles/cloud-gate.css');
   for(const id of IDs)assert.match(gate,new RegExp(`id:'${id}'`));
   assert.match(source,/syncFinanceCloudGates\(\{/);
   assert.match(source,/const notice=cloudConnectionNotice\(\)/);
@@ -102,7 +102,7 @@ test('notification close control dismisses the notice without cancelling backgro
 });
 
 test('toast has an accessible dismiss button and leaves bottom-right actions unobstructed',()=>{
-  const html=file('public/index.html'),css=file('public/styles/activity-v199.css');
+  const html=file('public/index.html'),css=file('public/styles/activity.css');
   assert.match(html,/class="activity-dismiss" aria-label="通知を閉じる"/);
   assert.match(css,/bottom:calc\(16px \+ env\(safe-area-inset-bottom,0px\)\)!important/);
   assert.match(css,/pointer-events:none/);

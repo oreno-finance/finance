@@ -8,7 +8,7 @@ const source = read('src/main.ts');
 const built = read('dist/src/main.js');
 const markup = read('public/index.html');
 const cloudCss = read('public/styles/style.css');
-const draftCss = read('public/styles/points-workspace-v1914.css');
+const draftCss = read('public/styles/points-and-inputs.css');
 
 function isCompact(hasDrafts,hasImportedInThisSession) {
   const expression = /const compact=([^;]+);/.exec(source)?.[1];

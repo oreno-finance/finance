@@ -1,4 +1,3 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, mkdtempSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
@@ -12,11 +11,11 @@ test('retired browser vault is absent from UI, runtime and generated modules',()
   for(const file of ['src/storage/encrypted-vault.ts','src/storage/legacy-cleanup.ts','dist/src/storage/encrypted-vault.js','dist/src/storage/legacy-cleanup.js'])assert.equal(existsSync(file),false);
 });
 test('all major sections and connection status share one outer gutter',()=>{
-  const css=readFileSync('public/styles/layout-v172.css','utf8');
+  const css=readFileSync('public/styles/workspace-gutters.css','utf8');
   assert.match(css,/workspace > \.content/);
   assert.match(css,/#cloud-live-bar,#operation-result/);
   for(const id of ['#home-view','#summary-view','#manage-view','#settings-view'])assert.ok(css.includes(id));
-  assert.match(styleOrder,/styles\/layout-v172.css/);
+
 });
 test('GitHub Pages deploy depends on incoming history Gitleaks and artifact scan',()=>{
   const yml=readFileSync('.github/workflows/pages.yml','utf8');

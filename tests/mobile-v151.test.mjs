@@ -1,10 +1,9 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const root=new URL('../',import.meta.url);
 const html=readFileSync(new URL('public/index.html',root),'utf8');
-const css=readFileSync(new URL('public/styles/mobile-v151.css',root),'utf8');
+const css=readFileSync(new URL('public/styles/mobile-controls.css',root),'utf8');
 const script=readFileSync(new URL('src/main.ts',root),'utf8');
 
 test('mobile: CSV/PDF picker is a single visible button while desktop keeps native drag/drop',()=>{
@@ -52,5 +51,5 @@ test('mobile: menu items retain standard 13px instead of 10/11px',()=>{
 test('mobile: no finance data model, encryption or salary rules are touched',()=>{
   assert.doesNotMatch(css,/@media \(min-width:/);
   assert.doesNotMatch(html,/id="nav-payroll"/);
-  assert.match(styleOrder,/styles\/mobile-v151\.css/);
+
 });

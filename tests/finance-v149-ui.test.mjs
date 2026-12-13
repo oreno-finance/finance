@@ -5,7 +5,7 @@ const root=new URL('../',import.meta.url);
 const html=readFileSync(new URL('public/index.html',root),'utf8');
 const main=readFileSync(new URL('src/main.ts',root),'utf8');
 const monthly=readFileSync(new URL('src/ui/monthly-summary.ts',root),'utf8');
-const css=readFileSync(new URL('public/styles/layout-v149.css',root),'utf8');
+const css=readFileSync(new URL('public/styles/workspace-layout.css',root),'utf8');
 const sidebar=html.slice(html.indexOf('<aside id="finance-sidebar" class="sidebar">'),html.indexOf('</aside>'));
 
 test('sidebar exposes both statement routes directly, with settings at bottom',()=>{

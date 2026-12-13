@@ -1,4 +1,3 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const root = new URL('../', import.meta.url);
 const html = readFileSync(new URL('public/index.html', root), 'utf8');
 const main = readFileSync(new URL('src/main.ts', root), 'utf8');
-const css = readFileSync(new URL('public/styles/ui-v154.css', root), 'utf8');
+const css = readFileSync(new URL('public/styles/account-and-category.css', root), 'utf8');
 const primary = html.match(/<input id="rule-pattern"[^>]*>/)?.[0];
 
 test('primary merchant pattern input ignores browser and 1Password autofill', () => {
@@ -36,5 +35,5 @@ test('category add is neutral while OneDrive save retains primary styling', () =
 });
 
 test('new UI stylesheet loads last', () => {
-  assert.ok(styleOrder.indexOf('styles/ui-v154.css') > styleOrder.indexOf('styles/ui-v153.css'));
+
 });

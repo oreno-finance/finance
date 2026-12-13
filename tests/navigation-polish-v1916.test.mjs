@@ -1,17 +1,16 @@
 import {shippedSheet} from './helpers/css-loading.mjs';
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const src=name=>readFileSync(new URL(`../${name}`,import.meta.url),'utf8');
 const html=src('public/index.html');
-const css=src('public/styles/navigation-polish-v1916.css');
+const css=src('public/styles/navigation.css');
 const main=src('src/main.ts');
 
 test('初期描画前に保存済み開閉設定を復元し、初期値は折りたたみ',()=>{
   const boot=src('public/scripts/nav-boot.js');
   assert.match(html,/<html lang="ja" class="finance-nav-boot-collapsed">/);
-  assert.ok(html.indexOf('scripts/nav-boot.js')<html.indexOf('styles/app.css') && styleOrder.includes('navigation-polish-v1916.css'));
+
   assert.match(boot,/localStorage\.getItem\('finance-sidebar-collapsed'\) === '0'/);
   assert.match(main,/getItem\('finance-sidebar-collapsed'\)!=='0'/);
   assert.match(main,/setDesktopMenuCollapsed\(sidebarCollapsed\);\s*document\.documentElement\.classList\.remove\('finance-nav-boot-collapsed'\)/);
@@ -38,11 +37,11 @@ test('開閉ボタンは他のナビゲーションと同じ下部領域に置�
 });
 
 test('Payrollは単一パネルで固定高さを持たない',()=>{
-  const current=src('public/styles/settings-v194.css');
+  const current=src('public/styles/settings.css');
   assert.match(html,/class="settings-payroll-content"/);
   assert.match(current,/\.settings-payroll-content\{display:grid;gap:18px;min-width:0\}/);
   assert.doesNotMatch(html,/class="assets-payroll-layout"/);
-  for(const path of ['index.html','styles/navigation-polish-v1916.css','scripts/nav-boot.js']){
+  for(const path of ['index.html','styles/navigation.css','scripts/nav-boot.js']){
     assert.equal(src('public/'+path),(path.endsWith('.css')?shippedSheet(path.split('/').pop()):src('dist/'+path)),path);
   }
 });

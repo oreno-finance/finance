@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const read=path=>readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
 const script=read('dist/src/main.js');
 const source=read('src/main.ts');
-const css=read('public/styles/navigation-payroll-v1915.css');
+const css=read('public/styles/navigation.css');
 const combined=read('public/styles/app.css');
 
 function navHarness(initial=['nav-collapsed','nav-peeking']) {
@@ -79,6 +79,6 @@ test('normal expand and hover-to-pin animate distinct layout properties with red
   assert.match(css,/transition:width 260ms[\s\S]*?margin-right 260ms/);
   assert.match(combined,/margin-right 260ms cubic-bezier\(\.22,1,\.36,1\)/);
   assert.match(css,/@media\(prefers-reduced-motion:reduce\)/);
-  assert.equal(shippedSheet('navigation-payroll-v1915.css'),css);
+  assert.equal(shippedSheet('navigation.css'),css);
   assert.equal(read('dist/styles/app.css'),combined);
 });

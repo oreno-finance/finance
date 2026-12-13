@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=source('public/index.html');
-const css=source('public/styles/ui-v160.css');
+const css=source('public/styles/forms-and-dialogs.css');
 const main=source('src/main.ts');
 
 test('mobile PDF chooser uses an intrinsic compact width without stretching',()=>{
   assert.doesNotMatch(css,/#pdf-pane \.dropzone[^}]*width:100%!important/);
-  assert.match(source('public/styles/mobile-v151.css'),/#pdf-pane \.dropzone[^}]*width:auto!important;max-width:100%;height:44px!important/);
+  assert.match(source('public/styles/mobile-controls.css'),/#pdf-pane \.dropzone[^}]*width:auto!important;max-width:100%;height:44px!important/);
 });
 test('mobile manager statement list uses document scroll rather than nested scrolling',()=>{
   assert.match(css,/#manage-view \.manage-index \.statement-list\{height:auto!important;max-height:none!important;min-height:0!important/);

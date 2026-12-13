@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 test('card optional controls use one two-column row with only field labels',()=>{
- const card=read('src/ui/card-settings.ts'),css=read('public/styles/layout-v195.css');
+ const card=read('src/ui/card-settings.ts'),css=read('public/styles/period-controls.css');
  assert.match(card,/field\('還元率（%）',rate\)/);
  assert.match(card,/field\('ホームの明細確定案内',mode\)/);
  assert.match(card,/extras\.append\(points,reminder\);panel\.append\(extras\)/);
@@ -13,7 +13,7 @@ test('card optional controls use one two-column row with only field labels',()=>
 });
 test('monthly summary, reports and analytics all use same month navigator controls',()=>{
  const html=read('public/index.html');const reports=read('src/ui/monthly-reports.ts');const analysis=read('src/ui/analysis.ts');
- const navigator=read('src/ui/period-navigator.ts'),css=read('public/styles/layout-v195.css');
+ const navigator=read('src/ui/period-navigator.ts'),css=read('public/styles/period-controls.css');
  assert.match(html,/monthly-controls finance-period-nav/);
  assert.match(reports,/monthNavigator\(selected,choosePeriod/);
  assert.match(analysis,/monthNavigator\(end/);
@@ -24,7 +24,7 @@ test('monthly summary, reports and analytics all use same month navigator contro
  assert.match(css,/\.finance-period-nav>button,\.finance-period-nav>input,\.finance-period-nav>select/);
 });
 test('bank timeline expand link is neutral and import CSV notice has been removed',()=>{
- const bank=read('public/styles/bank-chart-v184.css'),html=read('public/index.html');
+ const bank=read('public/styles/bank-chart.css'),html=read('public/index.html');
  assert.match(bank,/\.monthly-bank-all>summary\{[^}]*color:var\(--ink\)/);
  assert.doesNotMatch(html,/三井住友カードNL・Amazon・ヨドバシは確定CSVに対応/);
 });
@@ -36,7 +36,7 @@ test('only navigation from home shows assets return control',()=>{
  assert.match(main,/\$\('assets-back-home'\)\.addEventListener\('click',\(\)=>showView\('home'\)\)/);
 });
 test('drilldown layout is isolated to analysis-origin manager and scrolls normally',()=>{
- const css=read('public/styles/drilldown-v190.css'),settings=read('public/styles/settings-v194.css');
+ const css=read('public/styles/drilldown.css'),settings=read('public/styles/settings.css');
  assert.match(css,/#manage-view\.manage-with-drilldown>\.manage-grid\{display:grid/);
  assert.doesNotMatch(css,/manage-breakdown-(?:totals|recurring)/);
  assert.match(css,/\.workspace>\.content:has\(#manage-view\.manage-with-drilldown:not\(\.hidden\)\)/);

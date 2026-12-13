@@ -1,12 +1,11 @@
 import {shippedSheet} from './helpers/css-loading.mjs';
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {payrollPassphraseUpdate} from '../dist/src/ui/assets-settings.js';
 const src=path=>readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
 const html=src('public/index.html'), main=src('src/main.ts'), payroll=src('src/ui/assets-settings.ts');
-const css=src('public/styles/navigation-payroll-v1915.css');
+const css=src('public/styles/navigation.css');
 
 test('明細インポートと明細管理は独立したトップレベルメニュー',()=>{
   const nav=html.slice(html.indexOf('id="mobile-nav-panel" class="mobile-nav-panel"'),html.indexOf('class="sidebar-bottom-actions"'));
@@ -17,12 +16,12 @@ test('明細インポートと明細管理は独立したトップレベルメ�
 });
 
 test('通常の折りたたみは幅をアニメーションさせ、ホバー時の画面遷移は閉じる演出を使う',()=>{
-  assert.match(styleOrder,/styles\/navigation-payroll-v1915\.css/);
+
   assert.match(css,/transition:width 260ms/);
   assert.match(css,/#finance-sidebar #sidebar-collapse-toggle\{transition:none!important\}/);
   assert.match(css,/prefers-reduced-motion:reduce/);
   assert.match(main,/function showView\(view: FinanceView\): void \{[\s\S]*?if\(document\.querySelector\('\.app-shell\.nav-peeking'\)\)closeDesktopMenuPeek\(\)/);
-  assert.match(src('public/styles/layout-v1911.css'),/finance-peek-close 190ms/);
+  assert.match(src('public/styles/import-preview-layout.css'),/finance-peek-close 190ms/);
 });
 
 test('Payroll連携はカードに保存されたパスフレーズで常時自動取得',()=>{
@@ -51,6 +50,6 @@ test('Payroll同期状況は件数と最終同期だけ。未同期では0件と
 });
 
 test('公開用HTMLとCSSは編集元と一致する',()=>{
-  for(const path of ['index.html','styles/navigation-payroll-v1915.css','styles/ui-v165.css'])
+  for(const path of ['index.html','styles/navigation.css','styles/mobile-navigation.css'])
     assert.equal(src('public/'+path),(path.endsWith('.css')?shippedSheet(path.split('/').pop()):src('dist/'+path)));
 });

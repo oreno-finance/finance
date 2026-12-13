@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 const shipped=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
-const style=readFileSync(new URL('../public/styles/settings-cleanup.css',import.meta.url),'utf8');
+const style=readFileSync(new URL('../public/styles/settings-layout.css',import.meta.url),'utf8');
 const bundled=readFileSync(new URL('../public/styles/app.css',import.meta.url),'utf8');
 const shippedCss=readFileSync(new URL('../dist/styles/app.css',import.meta.url),'utf8');
 

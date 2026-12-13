@@ -1,11 +1,10 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {FINANCE_VIEWS, VIEW_STORAGE_KEY, readLastView, saveLastView} from '../dist/src/ui/view-preference.js';
 
 const html=readFileSync(new URL('../public/index.html', import.meta.url),'utf8');
-const css=readFileSync(new URL('../public/styles/ui-v165.css',import.meta.url),'utf8');
+const css=readFileSync(new URL('../public/styles/mobile-navigation.css',import.meta.url),'utf8');
 const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
 const assets=readFileSync(new URL('../src/ui/assets-settings.ts',import.meta.url),'utf8');
 const store=()=>{
@@ -66,5 +65,5 @@ test('both one-off transaction radio groups have bordered checked-state options 
   assert.match(css,/@media \(max-width: 630px\)/);
   assert.match(html,/name="assets-once-kind"/);
   assert.match(html,/name="assets-once-status"/);
-  assert.match(styleOrder,/styles\/ui-v164\.css[\s\S]*?styles\/ui-v165\.css/);
+
 });

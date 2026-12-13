@@ -48,6 +48,8 @@ npm run build
 python3 -m http.server 5173 --directory dist
 ```
 
+`dist/` と `public/styles/app.css` はビルドで生成され、Gitでは管理しません。クローン直後やソース更新後はビルドしてから利用してください。
+
 ブラウザで [http://localhost:5173/](http://localhost:5173/) を開きます。認証設定の詳細は [MSAL v5設定](MSAL-v5-SETUP.md)、更新履歴は [CHANGELOG](CHANGELOG.md) を参照してください。
 
 開発時の指針は [AGENTS.md](AGENTS.md) を参照してください。

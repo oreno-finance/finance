@@ -135,7 +135,7 @@ test('failed OneDrive write cannot mutate local recorded one-time entries',async
 });
 test('UI registers the modal and shows recent balance history directly, without showing a full-sized form',()=>{
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-  const css=readFileSync(new URL('../public/styles/cloud-gate-v1980.css',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../public/styles/cloud-gate.css',import.meta.url),'utf8');
   const ui=readFileSync(new URL('../src/ui/assets-settings.ts',import.meta.url),'utf8');
   assert.match(html,/id="assets-once-add"/);
   assert.match(html,/<dialog id="assets-once-dialog"/);

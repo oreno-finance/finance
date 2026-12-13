@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const read = p => readFileSync(new URL('../'+p, import.meta.url), 'utf8');
-const html=read('public/index.html'), css=read('public/styles/ui-v152.css');
+const html=read('public/index.html'), css=read('public/styles/disclosures.css');
 test('disclosure icons use separate SVG states without transforming the chevron',()=>{
   assert.match(css,/details > summary::after/);
   assert.match(css,/details\[open\] > summary::after/);

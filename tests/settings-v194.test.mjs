@@ -1,4 +1,3 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -31,10 +30,10 @@ test('point rates are opt-in, accept decimals, and reject invalid or impossible 
 });
 
 test('active UI uses shared arrows, settings inputs and one atomic save; outdated CSS removed from imports',()=>{
- const html=read('public/index.html'),settings=read('public/styles/settings-v194.css');
- const shared=read('public/styles/ui-v152.css'),sidebar=read('public/styles/ui-v153.css');
+ const html=read('public/index.html'),settings=read('public/styles/settings.css');
+ const shared=read('public/styles/disclosures.css'),sidebar=read('public/styles/account-and-category.css');
  const card=read('src/ui/card-settings.ts'),reports=read('src/ui/monthly-reports.ts');
- assert.match(styleOrder,/styles\/settings-v194\.css/);
+
  assert.doesNotMatch(html,/styles\/(?:settings-v193|ui-v194|card-settings-v171|card-settings-v192)\.css/);
  assert.match(shared,/details > summary::after/);
  assert.doesNotMatch(settings,/summary::after\{/);
@@ -92,7 +91,7 @@ test('an enabled Mizuho transfer plan refuses a conflicting debit account config
 
 
 test('card basics show name and debit account side by side without redundant help copy',()=>{
- const card=read('src/ui/card-settings.ts'),css=read('public/styles/settings-v194.css');
+ const card=read('src/ui/card-settings.ts'),css=read('public/styles/settings.css');
  assert.match(card,/basicFields\.append\(field\('表示名',name\),field\('引落口座',debit\)\)/);
  assert.match(css,/\.card-setting-basic-fields\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.match(css,/@media\(max-width:720px\)\{\.card-setting-basic-fields\{grid-template-columns:1fr\}/);

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
 const html = await readFile(new URL('public/index.html', root), 'utf8');
 const cloud = await readFile(new URL('src/cloud/cloud-settings.ts', root), 'utf8');
-const css = await readFile(new URL('public/styles/layout-v146.css', root), 'utf8');
+const css = await readFile(new URL('public/styles/settings-layout.css', root), 'utf8');
 
 test('client ID save action is beside its input, above redirect URI', () => {
   const inline = html.match(/<div class="cloud-client-id-inline">([\s\S]*?)<\/div>/)?.[1] ?? '';

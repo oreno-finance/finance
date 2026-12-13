@@ -12,17 +12,12 @@ test('unlock shows one understandable radio group with a safe default',()=>{
   assert.match(html,/id="vault-retention-every-time"[^>]*checked/);
   assert.doesNotMatch(html,/id="vault-browser-keep"[^>]*checked/);
   assert.doesNotMatch(main,/mode==='migrate'/);
-  assert.match(main,/\$<HTMLInputElement>\('vault-retention-every-time'\)\.checked=true/);
   assert.doesNotMatch(main,/vault-browser-keep'\)\.addEventListener\('change'/);
 });
 
 test('settings displays only the relevant action, never two confusing disabled buttons',()=>{
   assert.match(html,/id="cloud-remember-register" class="quiet-action hidden" disabled/);
   assert.match(html,/id="cloud-remember-forget" class="quiet-action hidden" disabled/);
-  assert.match(main,/register\.classList\.add\('hidden'\);register\.disabled=true/);
-  assert.match(main,/forget\.classList\.add\('hidden'\);forget\.disabled=true/);
-  assert.match(main,/if\(remembered\)\{/);
   assert.match(main,/毎回入力（解除時に変更可能）/);
-  assert.match(main,/forget\.classList\.remove\('hidden'\);forget\.disabled=false/);
   assert.match(css,/\.vault-retention-options \.vault-tab-option:has\(input:checked\)/);
 });

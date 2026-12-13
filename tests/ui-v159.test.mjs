@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const read = file => readFileSync(new URL('../'+file, import.meta.url),'utf8');
 const html=read('public/index.html');
-const css=read('public/styles/ui-v159.css');
+const css=read('public/styles/forms-and-dialogs.css');
 const future=read('src/ui/future-projection.ts');
 const assetUi=read('src/ui/assets-settings.ts');
 
@@ -57,6 +57,6 @@ test('one-time modal confirms changed drafts on close and freezes background scr
   assert.match(assetUi, /onceDialog\.showModal\(\);\s*lockOncePage\(\)/);
   assert.match(assetUi, /async function closeOnce\(\):Promise<void> \{[\s\S]*?if\(onceHasChanges\(\)\)\{[\s\S]*?await requestConfirmation/);
   assert.match(css, /html\.assets-once-page-locked,html\.assets-once-page-locked body\{overflow:hidden!important/);
-  assert.match(read('public/styles/cloud-gate-v1980.css'), /body dialog \.finance-modal-x\{/);
+  assert.match(read('public/styles/cloud-gate.css'), /body dialog \.finance-modal-x\{/);
   assert.doesNotMatch(css, /#categories-dialog-close,#recent-merchants-close/);
 });

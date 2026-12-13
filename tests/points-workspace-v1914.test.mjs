@@ -5,7 +5,7 @@ import {monthlyPointBenefits,periodPointBenefits,pointBenefitsFromCards,pointsFo
 import {reportSnapshot,validateReportDocument,reportRevision,revisedDocument} from '../dist/src/reports/monthly-report.js';
 import {futureProjection} from '../dist/src/cloud/future-projection.js';
 const sourceFile=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
-const main=sourceFile('src/main.ts');const html=sourceFile('public/index.html');const css=sourceFile('public/styles/points-workspace-v1914.css');
+const main=sourceFile('src/main.ts');const html=sourceFile('public/index.html');const css=sourceFile('public/styles/points-and-inputs.css');
 const row=(id,merchant,amount)=>({id,usedOn:'2026-10-12',merchant,amount});
 const rec=(id,cardId,bill,payment,amount)=>({id,originalId:null,statement:{provider:cardId.startsWith('rakuten')?'rakuten':'smbc',cardId,sourceKind:'csv',sourceName:'source.csv',billingMonth:bill,paymentDate:payment,statedTotal:amount,confirmation:'confirmed',warnings:[],rows:[row(`r-${id}`,'SHOP',amount)]}});
 const records=[rec('a','rakuten-mizuho','2026-10','2026-11-27',10000),rec('b','smbc-nl','2026-10','2026-11-27',20000),rec('c','smbc-nl','2026-11','2026-12-27',10000)];
