@@ -113,7 +113,11 @@ jobs:
       - name: Exercise real desktop and mobile interactions (headless Chromium)
         if: github.event_name != 'schedule' && steps.previous.outputs.verified != 'true'
         run: |
-          "$RUNNER_TEMP/finance-playwright/bin/python" tests/e2e/run.py --parallel
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            "$RUNNER_TEMP/finance-playwright/bin/python" tests/e2e/run.py --parallel --critical
+          else
+            "$RUNNER_TEMP/finance-playwright/bin/python" tests/e2e/run.py --parallel
+          fi
       - name: Audit actual published files
         if: github.event_name != 'schedule'
         run: node scripts/audit-publication.mjs --dist

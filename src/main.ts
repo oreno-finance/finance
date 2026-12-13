@@ -16,7 +16,7 @@ import { cardPaymentDate,paymentTimingForMonth } from './importers/payment-date.
 import { prepareStatementRevision, isConfirmationOnlyRevision, type RevisionDiff } from './importers/revision-review.js';
 import { planStatementImport, statementSignature, statementMonthsConflict } from './importers/import-policy.js';
 import type { LocalSource } from './models/types.js';
-import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, localDisplayAccountContext, cloudConnectionNotice, cloudConnectionPending, MICROSOFT_AUTH_TIMEOUT_MESSAGE, recordCloudConnectionFailure, invalidateMicrosoftTokens, tryStartupMicrosoftReconnect, completeStartupMicrosoftReconnect, type CloudConnectPrompt } from './cloud/cloud-settings.js';
+import { graphClientWithoutRedirect, initCloudSettings, offerSettingsDraftRecovery, cloudConnectPrompt, activeMicrosoftAccountId, localDisplayAccountContext, cloudConnectionNotice, cloudConnectionPending, retryMicrosoftConnection, reauthenticateMicrosoft, recordCloudConnectionFailure, invalidateMicrosoftTokens, tryStartupMicrosoftReconnect, completeStartupMicrosoftReconnect, type CloudConnectPrompt } from './cloud/cloud-settings.js';
 import { syncFinanceCloudGates } from './ui/cloud-gate.js';
 import { LiveVault, CloudWriteUncertainError, CloudEditCancelledError, VaultScopeInvalidatedError, VaultIndexMissingError, type PendingBatchResult, type VaultRecordView, type PayrollCredentialHint, type SettingsRecoveryReview, type RuleEditBase, type SettingsRecoveryOutcome } from './cloud/live-vault.js';
 import { GraphError } from './cloud/onedrive-api.js';
@@ -997,8 +997,8 @@ function initCloudActionControls(): void {
     const reauthenticate=connectionDialog.dataset.reauthenticate==='true';
     cloudConnectDismissed=true;
     connectionDialog.close();
-    if(reauthenticate)$<HTMLButtonElement>('cloud-reauth').click();
-    else $<HTMLButtonElement>('cloud-login').click();
+    if(reauthenticate)reauthenticateMicrosoft();
+    else retryMicrosoftConnection();
   });
   $('import-inspect-batch').addEventListener('click',()=>$('cloud-inspect-batch').click());
   $('cloud-inspect-batch').addEventListener('click',()=>{void (async()=>{
@@ -1194,8 +1194,8 @@ function syncCloudGate():void {
     checking,progress,
     notice,
     onSetup:cloudConnectPrompt()==='setup'?()=>showCloudConnectDialog('setup',true):undefined,
-    onRetry:()=>{$<HTMLButtonElement>('cloud-login').click();},
-    onReauthenticate:()=>{$<HTMLButtonElement>('cloud-reauth').click();},
+    onRetry:retryMicrosoftConnection,
+    onReauthenticate:reauthenticateMicrosoft,
     onUnlock:()=>{void askVault('unlock');},
     onSettings:()=>showView('settings'),
   });
@@ -1370,7 +1370,7 @@ async function completeVaultOpening(vault:LiveVault,payrollHint?:PayrollCredenti
   if(!vault.recoveryOnly){
     void assetsUi?.refreshPayroll(payrollHint,payrollIndex).catch(()=>{
       if(epoch===lockSequence&&liveVault===vault&&vault.unlocked)
-        operationResult('給与データを取得できませんでした。設定から再接続してください。','warn');
+        operationResult('給与データを取得できませんでした。','warn');
     });
   }
   return epoch===lockSequence&&liveVault===vault&&vault.unlocked;
@@ -1607,10 +1607,11 @@ async function startCloud():Promise<void> {
       ? error.status===401?'Microsoftアカウントの再認証が必要です。':error.status===403?'OneDriveへのアクセス権限がありません。':
         [429,500,502,503,504].includes(error.status)?'OneDriveに一時的に接続できません。時間をおいて再試行してください。':error.message
       : error instanceof Error?error.message:'接続エラー';
-    updateCloudStatus(`OneDriveに接続してください：${issue}`,
-      !(error instanceof GraphError)&&issue===MICROSOFT_AUTH_TIMEOUT_MESSAGE
-        ?()=>showCloudConnectDialog(cloudConnectPrompt()??'reconnect',true):undefined);
-    if(!cacheOnly())showCloudConnectDialog(cloudConnectPrompt());
+    const kind=cloudConnectionNotice().kind;
+    const retry=['reauth','restore','mismatch'].includes(kind)?reauthenticateMicrosoft:retryMicrosoftConnection;
+    updateCloudStatus(`OneDrive接続に失敗しました：${issue}`,retry);
+    const prompt=cloudConnectPrompt();
+    if(!cacheOnly()&&(prompt==='setup'||prompt==='connect'))showCloudConnectDialog(prompt);
   } finally {finishActivity('最新データを同期中');cloudStartupRunning=false;if($('cloud-live-status').textContent==='自動復号中')updateCloudStatus();else syncCloudGate();if(!$('import-view').classList.contains('hidden')){if(!filesBusy){applyCsvPaymentSettings();renderSummary();}updateBatchStatus();}}
     });
   }
@@ -3259,7 +3260,7 @@ async function saveAllPending():Promise<void> {
   const epoch=lockSequence;
   let candidates=importBatchPlan().eligible;if(!candidates.length)return;
   const initialCount=candidates.length;
-  let confirmed=false;
+  let confirmed=false,scopedSave=false,scopedCompleted=0;
   batchBusy=true;updateBatchStatus();
   showBatchDetails([], '');
   operationResult(`${candidates.length}件の明細を保存中…`, 'working');
@@ -3270,29 +3271,42 @@ async function saveAllPending():Promise<void> {
     // Unlock may reveal saved records that conflict with a previously valid draft.
     if(managerScoped())await prepareImportEvidence();
     let latest=importBatchPlan().eligible;
-    let scopedSave=false;
     if(managerScoped()&&latest.length){
-      const item=latest[0]!,expected=scopedStatementBases.get(item);
-      scopedSave=latest.length===1&&item.sourceKind!=='manual'&&!!item.billingMonth&&(!savedIds.has(item)||!!expected&&expected.statement.sourceKind!=='manual'&&expected.statement.billingMonth===item.billingMonth&&!expected.storageYear);
+      scopedSave=latest.every(item=>{
+        const expected=scopedStatementBases.get(item);
+        return !!item.billingMonth&&(!savedIds.has(item)||!!expected&&item.sourceKind!=='manual'&&expected.statement.billingMonth===item.billingMonth&&!expected.storageYear);
+      });
       if(!scopedSave){await promoteImportDrafts();latest=importBatchPlan().eligible;}
     }
     if(!latest.length){operationResult('保存可能な明細がありません。取込待ちの内容を確認してください。','warn');return;}
     candidates=latest;
     const fingerprints=latest.map(s=>statementWorkingFingerprint(s));
-    const ids=scopedSave?[await vault.saveDisplayedImport(structuredClone(latest[0]!),openingDay(),savedIds.has(latest[0]!)?scopedStatementBases.get(latest[0]!):undefined,latest[0]!.sourceKind==='pdf'?pendingSources.get(latest[0]!):undefined,approvedConfirmationRegressions.has(latest[0]!))]:await vault.saveBatch(latest.map(s=>{
-      let id=savedIds.get(s)??pendingCloudIds.get(s);
-      if(!id){id=crypto.randomUUID();pendingCloudIds.set(s,id);}
-      return {id,statement:structuredClone(s),source:s.sourceKind==='pdf'?pendingSources.get(s):undefined,replace: savedIds.has(s)&&importStaged.has(s),...(approvedConfirmationRegressions.has(s)?{allowConfirmationRegression:true as const}:{})};
-    }),(phase,done,total)=>{if(epoch===lockSequence&&liveVault===vault&&vault.unlocked)showActivity(`明細を保存中… ${phase} ${done}/${total}`,'working');});
-    if(epoch!==lockSequence||liveVault!==vault||!vault.unlocked)return;
-    confirmed=true;
-    for(const [index,s]of latest.entries()){
-      savedIds.set(s,ids[index]!);
+    const markSaved=(s:ParsedStatement,id:string,index:number)=>{
+      savedIds.set(s,id);
       if(statementWorkingFingerprint(s)===fingerprints[index]){
         savedFingerprints.set(s,fingerprints[index]!);dirty.delete(s);pendingSources.delete(s);importStaged.delete(s);
         if(s.sourceKind==='pdf')originalSaved.add(s);
       }
+    };
+    if(scopedSave){
+      // Each independently validated bill gets its own conditional write. Record
+      // confirmed results immediately; a later failure must not requeue them.
+      for(const [index,s] of latest.entries()){
+        const id=await vault.saveDisplayedImport(structuredClone(s),openingDay(),savedIds.has(s)?scopedStatementBases.get(s):undefined,s.sourceKind==='pdf'?pendingSources.get(s):undefined,approvedConfirmationRegressions.has(s));
+        if(epoch!==lockSequence||liveVault!==vault||!vault.unlocked)return;
+        markSaved(s,id,index);scopedCompleted++;pageReads.clear();
+        if(index+1<latest.length&&vault.takeMutationWarning())throw new CloudEditCancelledError('保存後の最新データ取得が必要です。残りの明細は取込待ちに保持しています。');
+      }
+    }else{
+      const ids=await vault.saveBatch(latest.map(s=>{
+        let id=savedIds.get(s)??pendingCloudIds.get(s);
+        if(!id){id=crypto.randomUUID();pendingCloudIds.set(s,id);}
+        return {id,statement:structuredClone(s),source:s.sourceKind==='pdf'?pendingSources.get(s):undefined,replace:savedIds.has(s)&&importStaged.has(s),...(approvedConfirmationRegressions.has(s)?{allowConfirmationRegression:true as const}:{})};
+      }),(phase,done,total)=>{if(epoch===lockSequence&&liveVault===vault&&vault.unlocked)showActivity(`明細を保存中… ${phase} ${done}/${total}`,'working');});
+      if(epoch!==lockSequence||liveVault!==vault||!vault.unlocked)return;
+      for(const [index,s] of latest.entries())markSaved(s,ids[index]!,index);
     }
+    confirmed=true;
     if(scopedSave){pageReads.clear();if(!pending().length){statements.splice(0);activeIndex=-1;}}
     else if(!pending().length)replaceCloudRecords(vault.records(),false);
     let mutationWarning=vault.takeMutationWarning();
@@ -3310,8 +3324,8 @@ async function saveAllPending():Promise<void> {
       operationResult(`${candidates.length}件の保存は確認済みですが、画面の更新に失敗しました。最新データを確認してください。`,'warn');return;
     }
     const message=`${uncertain?'一括保存結果を確認できません':'一括保存に失敗しました'}：${error instanceof Error?error.message:'不明なエラー'}`;
-    showBatchDetails(candidates,uncertain?'保存結果未確認・照合が必要':'今回の保存失敗・取込待ちを保持');
-    let resultMessage=`${candidates.length}件：${message}。取込待ちを保持しています。`;
+    showBatchDetails(candidates,scopedSave?candidates.map((_,i)=>i<scopedCompleted?'保存確認済み':i===scopedCompleted&&uncertain?'保存結果未確認・照合が必要':'取込待ちを保持'):uncertain?'保存結果未確認・照合が必要':'今回の保存失敗・取込待ちを保持');
+    let resultMessage=`${scopedCompleted?`${scopedCompleted}件保存済み。残り` : ''}${candidates.length-scopedCompleted}件：${message}。取込待ちを保持しています。`;
     const vault=liveVault;
     if(uncertain&&vault?.hasPendingYearBatch){
       try{
@@ -3530,7 +3544,7 @@ async function prepareImportEvidence(incoming?:ParsedStatement):Promise<void>{
   if(!visible())throw new CloudEditCancelledError('明細の取り込み画面を開いてください。');
   const drafts=[...importQueue().filter(hasUnsavedChanges),...(incoming&&!importStaged.has(incoming)?[incoming]:[])];
   const periods=[...new Set(drafts.flatMap(s=>[s.billingMonth,statementPeriod(s)]).filter((p):p is string=>!!p&&/^\d{4}-(0[1-9]|1[0-2])$/.test(p)))];
-  const scope:YearSelection=drafts.some(s=>!s.billingMonth||!/^\d{4}-(0[1-9]|1[0-2])$/.test(s.billingMonth)||s.sourceKind==='manual')?{years:vault.displayAvailableYears()}:{years:[...new Set(periods.map(p=>p.slice(0,4)))],periods:periods.map(p=>({first:p,last:p}))};
+  const scope:YearSelection=drafts.some(s=>!s.billingMonth||!/^\d{4}-(0[1-9]|1[0-2])$/.test(s.billingMonth))?{years:vault.displayAvailableYears()}:{years:[...new Set(periods.map(p=>p.slice(0,4)))],periods:periods.map(p=>({first:p,last:p}))};
   const check=()=>{if(vault!==liveVault||epoch!==lockSequence||!vault.unlocked||!visible())throw new CloudEditCancelledError('取込状態が変更されました。');};
   const read=async()=>{const cached=vault.cachedDisplayYears(scope);if(cached)return cached;const view=await vault.readDisplayYears(scope);persistVerifiedDisplayCache(vault);return view;};
   showActivity('年度明細を取得中…','working');
@@ -3672,10 +3686,12 @@ function bindManualZeroDialog():void {
   const submit=dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   const busy=()=>batchBusy||filesBusy||revisionBusy||cloudRefreshing||!!liveVault?.hasPendingYearBatch||!liveVault?.unlocked||liveVault.recoveryOnly;
   const currentMonth=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7);
-  const occupied=(s:ParsedStatement)=>statements.some(other=>statementMonthsConflict(other,s));
+  let evidence:readonly VaultRecordView[]=[];let evidenceYear='',request=0;
+  const occupied=(s:ParsedStatement)=>(managerScoped()?statements.filter(hasUnsavedChanges):statements).some(other=>statementMonthsConflict(other,s))||evidence.some(r=>statementMonthsConflict(r.statement,s));
   let preferred='';
   const clearError=()=>{error.textContent='';error.classList.add('hidden');};
   const renderPeriods=()=>{
+    if(managerScoped()&&card.value&&year.value&&evidenceYear!==year.value){period.replaceChildren(new Option('年度明細を取得中…',''));period.disabled=true;submit.disabled=true;return;}
     const now=currentMonth();
     const options:HTMLOptionElement[]=[];
     if(card.value&&year.value){
@@ -3691,6 +3707,17 @@ function bindManualZeroDialog():void {
     period.disabled=!options.length;
     submit.disabled=!period.value;
   };
+  const loadPeriods=async()=>{
+    clearError();const wanted=year.value,vault=liveVault,epoch=lockSequence,serial=++request;
+    if(!managerScoped()||!card.value||!wanted||evidenceYear===wanted){renderPeriods();return;}
+    evidence=[];evidenceYear='';renderPeriods();
+    try{
+      const scope:YearSelection={years:[wanted],periods:[{first:`${wanted}-01`,last:`${wanted}-12`}]};
+      const view=vault!.cachedDisplayYears(scope)??await vault!.readDisplayYears(scope);
+      if(serial!==request||!dialog.open||epoch!==lockSequence||vault!==liveVault||!vault!.unlocked)return;
+      evidence=view.records;evidenceYear=wanted;renderPeriods();
+    }catch(e){if(serial!==request||!dialog.open||epoch!==lockSequence||vault!==liveVault||!vault!.unlocked)return;period.replaceChildren(new Option('年度明細を取得できませんでした',''));error.textContent=e instanceof Error?e.message:'年度明細を取得できませんでした。';error.classList.remove('hidden');}
+  };
   const open=(fromManager:boolean)=>{
     if(busy()||document.querySelector('dialog[open]'))return;
     card.replaceChildren(new Option('カードを選択',''),...CARDS.map(c=>new Option(cardDisplayName(c.id)??c.name,c.id)));
@@ -3700,22 +3727,24 @@ function bindManualZeroDialog():void {
     const currentYear=Number(now.slice(0,4));
     year.replaceChildren(...Array.from({length:currentYear-1899},(_,i)=>new Option(`${currentYear-i}年`,String(currentYear-i))));
     year.value=preferred.slice(0,4);
-    clearError();renderPeriods();dialog.showModal();card.focus();
+    evidence=[];evidenceYear='';request++;clearError();renderPeriods();dialog.showModal();card.focus();
   };
-  card.addEventListener('change',()=>{clearError();renderPeriods();});
-  year.addEventListener('change',()=>{clearError();preferred='';renderPeriods();});
+  card.addEventListener('change',()=>{void loadPeriods();});
+  year.addEventListener('change',()=>{preferred='';void loadPeriods();});
   period.addEventListener('change',()=>{clearError();preferred=period.value;submit.disabled=!period.value;});
-  $('import-manual-zero-open').addEventListener('click',()=>{if(!managerScoped()){open(false);return;}if(busy())return;revisionBusy=true;void promoteImportDrafts().then(()=>{revisionBusy=false;open(false);}).catch(error=>operationResult(error instanceof Error?error.message:'年度明細を取得できませんでした。','bad')).finally(()=>{revisionBusy=false;render();});});
-  $('manage-manual-zero-open').addEventListener('click',()=>afterCompleteOpening(()=>{if(!$('manage-view').classList.contains('hidden'))open(true);}));
+  $('import-manual-zero-open').addEventListener('click',()=>open(false));
+  $('manage-manual-zero-open').addEventListener('click',()=>open(true));
+  dialog.addEventListener('close',()=>{if(!dialog.open){request++;evidence=[];evidenceYear='';}});
   $('manual-zero-close').addEventListener('click',closeManualZeroDialog);
   $('manual-zero-cancel').addEventListener('click',closeManualZeroDialog);
   bindModalDismiss(dialog,closeManualZeroDialog);
   $('manual-zero-form').addEventListener('submit',event=>{
-    event.preventDefault();if(!dialog.open||busy())return;
+    event.preventDefault();if(!dialog.open||busy()||managerScoped()&&evidenceYear!==year.value)return;
     try{
       const s=createManualZeroStatement(card.value,period.value);
       if(occupied(s)){renderPeriods();throw new Error('同じカード・支払月の明細が既にあります。明細管理または取込待ちをご確認ください。');}
       closeManualZeroDialog();
+      if(managerScoped()&&!$('manage-view').classList.contains('hidden'))showView('import');
       void acceptStatement(s).then(accepted=>{if(accepted&&liveVault?.unlocked&&!$('manage-view').classList.contains('hidden'))showView('import');}).catch(e=>operationResult(e instanceof Error?e.message:'請求なしを追加できませんでした。','bad'));
     }catch(e){error.textContent=e instanceof Error?e.message:'請求なしを登録できませんでした。';error.classList.remove('hidden');}
   });

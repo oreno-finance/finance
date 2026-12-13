@@ -118,21 +118,21 @@ test('複数年度をすべて取得した後で、先に取得した年度の�
   async readPayrollPublishedMetadata(path,name){calls.push('check:'+name);return {id:name,etag:'old'};}};
  const session=await PayrollReadSession.connect(graph,passphrase);
  await assert.rejects(session.refresh(),/年度明細が取得中に更新/);
- assert.deepEqual(calls,['read:index.enc','read:index.enc','list','read:2025.enc','read:2026.enc','list']); // The parallel group may finish; the index is never accepted after a mismatch.
+ assert.deepEqual(calls,['read:index.enc','read:index.enc','list','read:2025.enc','read:2026.enc','list','check:index.enc']); // Both terminal observations start; a mismatch rejects the result.
 });
 
 
-test('Payroll lists years twice, reads bodies in bounded groups and checks index last',async()=>{
+test('Payroll lists years twice, reads bodies in bounded groups and overlaps closing metadata',async()=>{
  await setup();
  const years=['2020','2021','2022','2023','2024','2025'];
  const index=await encrypted('index',{format:'payroll-index-v1',years,incomeYears:years});
  const files=new Map();for(const [i,y] of years.entries())files.set(`${y}.enc`,await encrypted('year',annual([record(i+1,`${y}-05-25`,100)])));
- let active=0,peak=0,lists=0,readCount=0;
+ let active=0,peak=0,lists=0,readCount=0,indexChecked=false;
  const pause=()=>new Promise(resolve=>setImmediate(resolve));
- const graph={async readPayrollWriteLockMetadata(){return null;},async readPayrollPublishedFile(_path,name){if(name==='index.enc')return {id:name,etag:'same',text:index};
+ const graph={async readPayrollWriteLockMetadata(){if(lists===2)assert.equal(indexChecked,true);return null;},async readPayrollPublishedFile(_path,name){if(name==='index.enc')return {id:name,etag:'same',text:index};
    active++;peak=Math.max(peak,active);await pause();active--;readCount++;return {id:name,etag:'same',text:files.get(name)};},
-  async listPayrollYears(path){lists++;assert.equal(readCount,lists===1?0:years.length);return years.map(year=>({year,id:year+'.enc',etag:'same',read:()=>this.readPayrollPublishedFile(path,year+'.enc')}));},
-  async readPayrollPublishedMetadata(_path,name){assert.equal(name,'index.enc');assert.equal(readCount,years.length);assert.equal(lists,2);return {id:name,etag:'same'};}};
+  async listPayrollYears(path){lists++;assert.equal(readCount,lists===1?0:years.length);if(lists===2){await pause();assert.equal(indexChecked,true,'closing index starts before year listing returns');}return years.map(year=>({year,id:year+'.enc',etag:'same',read:()=>this.readPayrollPublishedFile(path,year+'.enc')}));},
+  async readPayrollPublishedMetadata(_path,name){assert.equal(name,'index.enc');assert.equal(readCount,years.length);assert.equal(lists,2);indexChecked=true;return {id:name,etag:'same'};}};
  const session=await PayrollReadSession.connect(graph,passphrase),entries=await session.refresh();
  assert.equal(entries.length,years.length);assert.ok(peak>1&&peak<=4);assert.equal(lists,2);
 });
@@ -157,8 +157,8 @@ test('Phase 8: v2 index does not read retired income; v1 uses exactly the same d
   assert.equal(items.length,2);assert.deepEqual(graph.calls,[[[],'index.enc'],[['statements'],'2026.enc']]);
  }
 });
-test('Phase 8: observed writer lock blocks before reading or before publishing',async()=>{
- for(const lockAt of [1,2]){const graph=await client({lockAt});await assert.rejects(PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{}),PayrollWriteBusyError);if(lockAt===1)assert.equal(graph.calls.length,1);}
+test('Phase 8: observed writer lock blocks before closing or before publishing',async()=>{
+ for(const lockAt of [1,2]){const graph=await client({lockAt});await assert.rejects(PayrollReadSession.connectAndRefresh(graph,passphrase,()=>{}),PayrollWriteBusyError);if(lockAt===1)assert.equal(graph.metadataCalls.length,0);}
 });
 test('Phase 8: fiscal year, payment year, employer, bonus, tombstone and latest revision match public projection',()=>{
  const moved=record(10,'2027-01-25',500,{targetMonth:'2026-12',grossPaymentYen:600,taxablePaymentYen:0,revision:3,employerId:'emp_'+'a'.repeat(32)});

@@ -378,7 +378,7 @@ function relativeDrive(){
     let node=f.entries.get('approot');
     for(const segment of match[1].split('/'))node=f.entries.get(node?.children?.get(segment));
     if(!node)return response({error:{code:'itemNotFound'}},404);
-    const metadata=item=>({id:item.id,name:item.name,eTag:`"${item.revision}"`,size:item.text?.length??0,...(item.folder?{folder:{}}:{'@microsoft.graph.downloadUrl':`https://download.test/${item.id}`})});
+    const metadata=item=>({id:item.id,name:item.name,parentReference:{id:[...f.entries.values()].find(p=>p.children?.get(item.name)===item.id)?.id},eTag:`"${item.revision}"`,size:item.text?.length??0,...(item.folder?{folder:{}}:{'@microsoft.graph.downloadUrl':`https://download.test/${item.id}`})});
     return match[2]?response({value:[...node.children.values()].map(id=>metadata(f.entries.get(id)))}):response(metadata(node));
   };
   return {...f,reader:()=>new OneDriveTestClient('token',http),reject(status){rejectStatus=status;}};
@@ -408,8 +408,14 @@ test('cold versioned Finance and Payroll reads skip folder walks, retain fresh m
   assert.equal((await reader.readAssetSettings(true)).text,'new-assets');
 });
 
-test('Payroll index uses one canonical metadata request on a warm app root, including the closing check',async()=>{
-  const f=relativeDrive();await f.client.writeNamedFile(['payroll'],'index.enc','encrypted-index',null,1024);
+test('Finance cold index uses a canonical path and reuses its parent; Payroll warm index uses one canonical metadata request',async()=>{
+  const f=relativeDrive();await f.client.writeFinanceIndex('finance-index',null);await f.client.writeNamedFile(['payroll'],'index.enc','encrypted-index',null,1024);
+  const cold=f.reader();f.calls.length=0;const finance=await cold.readFinanceIndex();
+  assert.equal(finance.text,'finance-index');
+  assert.deepEqual(f.calls.filter(c=>c.url.startsWith(root)).map(c=>c.url),[root+'/me/drive/special/approot',root+'/me/drive/items/approot:/finance/index.enc']);
+  f.calls.length=0;assert.deepEqual(await cold.readFinanceMetadata('index'),{id:finance.id,etag:finance.etag});
+  assert.equal(f.calls.length,1);assert.ok(f.calls[0].url.endsWith(':/index.enc'));
+  f.reject(400);const fallback=f.reader();assert.equal((await fallback.readFinanceIndex()).text,'finance-index');f.reject(0);
   const reader=f.reader();await reader.appFolderId();f.calls.length=0;
   const file=await reader.readPayrollPublishedFile([],'index.enc',1024);
   assert.equal(file.text,'encrypted-index');

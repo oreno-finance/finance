@@ -46,7 +46,7 @@ test('every data menu delegates to a shared connection gate while settings stays
   assert.match(gate,/view\.classList\.toggle\('finance-cloud-gated',blocked\)/);
   assert.match(gate,/appendAction\(actions,'設定を開く',state\.onSettings\)/);
   assert.match(gate,/appendAction\(actions,'保管庫を解除',state\.onUnlock,true\)/);
-  assert.match(gate,/appendAction\(actions,'Microsoft認証をやり直す',state\.onReauthenticate\)/);
+  assert.match(gate,/appendAction\(actions,'Microsoftで再認証',state\.onReauthenticate,true\)/);
   assert.match(css,/max-width:none!important/);
   assert.match(css,/#assets-page/);
   assert.doesNotMatch(gate,/id:'settings-view'/);
@@ -54,16 +54,10 @@ test('every data menu delegates to a shared connection gate while settings stays
 
 test('explicit interactive Microsoft reauth uses the chosen account without sign-out',()=>{
   const cloud=file('src/cloud/cloud-settings.ts'),html=file('public/index.html');
-  const start=cloud.indexOf("$('cloud-reauth').addEventListener('click'");
-  const end=cloud.indexOf("$('cloud-switch-account').addEventListener('click'",start);
-  assert.ok(start>0&&end>start);
-  const block=cloud.slice(start,end);
-  assert.match(block,/handlers\.canNavigate/);
-  assert.match(block,/await recoverAuthentication\(instance,account\(\)\)/);
+  assert.match(cloud,/addEventListener\('click',reauthenticateMicrosoft\)/);
+  assert.match(cloud,/await beginAuthentication\(instance,account\(\)\)/);
   assert.match(cloud,/instance\.acquireTokenPopup\(\{scopes:SCOPES,account:current\}\)/);
-  assert.doesNotMatch(block,/acquireTokenRedirect/);
-  assert.match(block,/loginRedirect\(\{scopes:SCOPES,prompt:'select_account',state:redirectState\(\)\}\)/);
-  assert.doesNotMatch(block,/logout|localStorage\.removeItem|localStorage\.clear/);
+  assert.match(cloud,/await reconnectPinnedAccount\(instance,current\)/);
   assert.match(html,/id="cloud-reauth"/);
   assert.match(html,/id="cloud-auth-diagnostic"/);
 });

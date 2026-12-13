@@ -332,11 +332,12 @@ window.financeImportTest={
     const vault=liveVault,years=[...new Set(records.map(r=>r.statement.billingMonth.slice(0,4)))],loaded=new Set(['2026']),calls=[],writes=[];
     const pick=scope=>[...new Set([...(scope.years??[]),...(scope.periods??[]).map(p=>p.first.slice(0,4))])];
     const snapshot=scope=>({records:structuredClone(records.filter(r=>pick(scope).includes(r.statement.billingMonth.slice(0,4)))),loadedYears:pick(scope)});
-    let promotions=0;
+    let promotions=0,rejectMonth=null;
     Object.assign(vault,{hasCompleteRecords:false,scopedOpening:snapshot({years:['2026']}),displayAvailableYears:()=>years,
       cachedDisplayYears:scope=>pick(scope).every(y=>loaded.has(y))?snapshot(scope):null,
       async readDisplayYears(scope){calls.push(pick(scope));for(const y of pick(scope))loaded.add(y);return snapshot(scope);},
       async saveDisplayedImport(next,_today,expected,source){
+        if(next.billingMonth===rejectMonth){rejectMonth=null;throw Error('fixture write rejected');}
         const current=records.find(r=>r.id===expected?.id);
         if(expected&&(!current||JSON.stringify(current)!==JSON.stringify(expected)))throw Error('fixture stale approval');
         const id=expected?.id??'new-'+next.billingMonth;
@@ -349,6 +350,7 @@ window.financeImportTest={
     analysisSourceProvider=()=>({records:vault.scopedOpening?.records??vault.readonlyRecords(),rules:[],categories:[],assets:{},payroll:{ready:false,syncedAt:null,entries:[]}});
     manageYear='2026';manageMonth='11';bindManagerControls();
     window.importScopeNavigate=showView;
+    window.rejectImportMonth=month=>{rejectMonth=month;};
     window.importScopeEditManager=()=>{active().rows[0].merchantOverride="LOCAL EDIT";render();};
     window.changeImportRemote=id=>{records.find(r=>r.id===id).statement.rows[0].merchant='REMOTE';};
     showView('import');
@@ -432,7 +434,7 @@ window.financeImportTest={
 """
             if mock_auth and file==module_root/'cloud/cloud-settings.js':
                 # Substitute only the external MSAL loader; run the real auth state machine.
-                loader="const url = new URL('../../vendor/msal/msal-browser.bundle.js', import.meta.url).href;\n            lib = await import(url);"
+                loader="const url = new URL('../../vendor/msal/msal-browser.bundle.js', import.meta.url).href;\n            lib = await withinMicrosoftAuthDeadline(() => import(url), 8000);"
                 assert source.count(loader)==1
                 source=source.replace(loader,"lib = {PublicClientApplication: window.fixtureMsal};")
                 # Supply only the MSAL instance and account. Exercise the real click handlers.
@@ -2381,17 +2383,13 @@ export function fixtureMicrosoft(instance, user, id){
             dialog=page.locator('#cloud-connect-dialog');expect(dialog).to_be_visible()
             page.locator('#cloud-connect-later').click();expect(dialog).not_to_be_visible()
             page.evaluate("async()=>{reconnectTest.prepare('network_error');await financeImportTest.retryCloud();}")
-            expect(page.locator('#toast .activity-message')).to_contain_text('ネットワークに接続できません')
-            expect(page.locator('#toast .activity-action')).to_have_count(0);expect(dialog).not_to_be_visible()
+            expect(page.locator('#toast .activity-action')).to_contain_text('ネットワークに接続できません');expect(dialog).not_to_be_visible()
             timeout=lambda:page.evaluate("async()=>{reconnectTest.prepare('auth_timeout');await financeImportTest.retryCloud();}")
             timeout();action=page.locator('#toast .activity-action')
             expect(action).to_contain_text('Microsoft認証が時間内に完了しませんでした')
             expect(dialog).not_to_be_visible()
             page.locator('#toast .activity-dismiss').click();expect(action).to_have_count(0);expect(dialog).not_to_be_visible()
-            timeout();action.click();expect(dialog).to_be_visible();expect(page.locator('#cloud-connect-title')).to_have_text('OneDriveに再接続')
-            page.locator('#cloud-connect-later').click();expect(dialog).not_to_be_visible()
-            action.focus();action.press('Enter');expect(dialog).to_be_visible()
-            page.locator('#cloud-connect-continue').click();expect(dialog).not_to_be_visible()
+            timeout();action.focus();action.press('Enter');expect(dialog).not_to_be_visible()
             page.wait_for_function('!document.getElementById("cloud-reauth").disabled')
             self.assertEqual(page.evaluate('reconnectTest.calls'),[['silent',None,'synthetic-account'],['popup',False,'synthetic-account']])
             expect(page.locator('#cloud-auth-state')).to_have_attribute('data-state','connected')
@@ -2408,7 +2406,7 @@ export function fixtureMicrosoft(instance, user, id){
                 try:
                     page=context.new_page();errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    def boot(cached,returned,pin='synthetic-account',failure=None,redirect=None,persisted=False,token_failures=0,auto=False,safe=True,redirect_other=False,reject_redirect=False,storage_blocked=False,cache_mode=None):
+                    def boot(cached,returned,pin='synthetic-account',failure=None,redirect=None,persisted=False,token_failures=0,auto=False,safe=True,redirect_other=False,reject_redirect=False,storage_blocked=False,cache_mode=None,offline=False):
                         nonlocal page
                         attempted=None
                         if persisted:
@@ -2419,7 +2417,9 @@ export function fixtureMicrosoft(instance, user, id){
                         return page.evaluate('''async options=>{
                           const id='78a9834b-ab02-4123-ad31-37ad28ee2050',key='finance-msal-selected-account-v1:'+id;
                           const user={homeAccountId:'synthetic-account'},other={homeAccountId:'other-account'};
+                          Object.defineProperty(navigator,'onLine',{value:!options.offline,configurable:true});
                           const t=window.authStartup={calls:[],failure:options.failure,returned:options.returned,lockCount:0,tokenFailures:options.tokenFailures,refreshFlags:[]};
+                          if(options.failure==='stall'){const schedule=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===8000?100:ms,...args);}
                           const stored=new Map();Object.defineProperty(window,'localStorage',{value:{getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},configurable:true});
                           const session=new Map();Object.defineProperty(window,'sessionStorage',{value:{getItem:k=>session.get(k)??null,setItem:(k,v)=>{if(options.storageBlocked)throw Error('storage unavailable');session.set(k,v);},removeItem:k=>session.delete(k)},configurable:true});
                           if(options.attempted!==null)sessionStorage.setItem('finance-msal-startup-reconnect-v1',options.attempted);
@@ -2427,7 +2427,7 @@ export function fixtureMicrosoft(instance, user, id){
                           localStorage.setItem('finance-onedrive-public-client-id-v1',id);
                           if(options.pin!==null)localStorage.setItem(key,options.pin);
                           let active=null;
-                          const instance={async initialize(){t.calls.push('initialize');},async handleRedirectPromise(){return options.redirect?{account:options.redirectOther?other:user,accessToken:'synthetic',state:options.redirect}:null;},getAllAccounts(){return options.cached?[user]:[];},getActiveAccount(){return active;},setActiveAccount(v){active=v;},async ssoSilent(request){t.calls.push('sso');if(request.scopes[0]!=='Files.ReadWrite.AppFolder')throw Error('scope');if(t.failure)throw {errorCode:t.failure};return {account:t.returned==='other'?other:user,accessToken:'synthetic'};},async acquireTokenSilent(request){t.calls.push('token');t.refreshFlags.push(!!request.forceRefresh);if(request.cacheLookupPolicy!==(request.forceRefresh?3:2))throw Error('unexpected silent cache policy');if(request.account.homeAccountId!==user.homeAccountId)throw Error('wrong account');if(t.tokenFailures>0){t.tokenFailures--;throw {errorCode:'timed_out',subError:'redirect_bridge_timeout',message:'synthetic private diagnostic text'};}return {account:user,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};},async loginRedirect(request){t.calls.push('redirect:'+request.state);if(options.rejectRedirect)throw {errorCode:'network_error'};},async logoutRedirect(){t.calls.push('logout');throw Error('synthetic interrupted logout');}};
+                          const instance={async initialize(){t.calls.push('initialize');},async handleRedirectPromise(){return options.redirect?{account:options.redirectOther?other:user,accessToken:'synthetic',state:options.redirect}:null;},getAllAccounts(){return options.cached?[user]:[];},getActiveAccount(){return active;},setActiveAccount(v){active=v;},async ssoSilent(request){t.calls.push('sso');if(request.scopes[0]!=='Files.ReadWrite.AppFolder')throw Error('scope');if(t.failure==='stall')return new Promise(()=>{});if(t.failure)throw {errorCode:t.failure};return {account:t.returned==='other'?other:user,accessToken:t.returned==='missing-token'?'':'synthetic'};},async acquireTokenSilent(request){t.calls.push('token');t.refreshFlags.push(!!request.forceRefresh);if(request.cacheLookupPolicy!==(request.forceRefresh?3:2))throw Error('unexpected silent cache policy');if(request.account.homeAccountId!==user.homeAccountId)throw Error('wrong account');if(t.tokenFailures>0){t.tokenFailures--;throw {errorCode:'timed_out',subError:'redirect_bridge_timeout',message:'synthetic private diagnostic text'};}return {account:user,accessToken:'synthetic',expiresOn:new Date(Date.now()+120000)};},async loginRedirect(request){t.calls.push('redirect:'+request.state);if(options.rejectRedirect)throw {errorCode:'network_error'};},async logoutRedirect(){t.calls.push('logout');throw Error('synthetic interrupted logout');}};
                           window.fixtureMsal=function(config){if(config.cache.cacheLocation!=='localStorage'||!config.auth.redirectUri.endsWith('auth-bridge.html')||config.system?.iframeBridgeTimeout!==undefined)throw Error('auth config');return instance;};
                           const settings=await import('finance-fixture/cloud/cloud-settings.js');
                           t.settings=settings;t.key=key;
@@ -2448,7 +2448,7 @@ export function fixtureMicrosoft(instance, user, id){
                             else t.automatic=await settings.tryStartupMicrosoftReconnect(()=>options.safe);
                           }
                           window.URL=NativeURL;return {calls:t.calls,ok,automatic:t.automatic,account:settings.activeMicrosoftAccountId(),state:settings.cloudConnectionNotice().kind,pin:localStorage.getItem(key),diagnostic:settings.cloudAuthDiagnostic(),prompt:settings.cloudConnectPrompt()};
-                        }''',{'cached':cached,'returned':returned,'pin':pin,'failure':failure,'redirect':redirect,'persisted':persisted,'tokenFailures':token_failures,'attempted':attempted,'auto':auto,'safe':safe,'redirectOther':redirect_other,'rejectRedirect':reject_redirect,'storageBlocked':storage_blocked,'cacheMode':cache_mode})
+                        }''',{'cached':cached,'returned':returned,'pin':pin,'failure':failure,'redirect':redirect,'persisted':persisted,'tokenFailures':token_failures,'attempted':attempted,'auto':auto,'safe':safe,'redirectOther':redirect_other,'rejectRedirect':reject_redirect,'storageBlocked':storage_blocked,'cacheMode':cache_mode,'offline':offline})
                     result=boot(True,'same');self.assertEqual(result['calls'],['initialize','token']);self.assertTrue(result['ok'])
                     # A warm Graph request shares the startup token, 401 forces one fresh token.
                     flags=page.evaluate("""async()=>{
@@ -2459,9 +2459,9 @@ export function fixtureMicrosoft(instance, user, id){
                     }""")
                     self.assertEqual(flags,{'calls':['initialize','token','token'],'flags':[False,True],'requests':2})
                     result=boot(True,'same',token_failures=1);self.assertTrue(result['ok']);self.assertEqual(result['calls'],['initialize','token','token'])
-                    result=boot(True,'same',token_failures=10);self.assertFalse(result['ok']);self.assertEqual(result['calls'],['initialize','token','token']);self.assertEqual(result['state'],'network');self.assertIsNone(result['prompt'])
+                    result=boot(True,'same',token_failures=10);self.assertFalse(result['ok']);self.assertEqual(result['calls'],['initialize','token','token']);self.assertEqual(result['state'],'reauth');self.assertEqual(result['prompt'],'reconnect')
                     self.assertIn('timed_out / redirect_bridge_timeout',result['diagnostic']);self.assertNotIn('synthetic private diagnostic text',result['diagnostic'])
-                    page.evaluate('authStartup.tokenFailures=0');page.locator('#cloud-login').click();page.wait_for_function('!document.getElementById("cloud-login").disabled')
+                    page.evaluate('authStartup.tokenFailures=0');page.evaluate('authStartup.settings.retryMicrosoftConnection()');page.wait_for_function('!document.getElementById("cloud-login").disabled')
                     self.assertEqual(page.evaluate('authStartup.calls'),['initialize','token','token','token','refresh'])
                     result=boot(True,'same',token_failures=10);self.assertFalse(result['ok'])
                     page.locator('#cloud-reauth').click();page.wait_for_function('!document.getElementById("cloud-reauth").disabled')
@@ -2470,7 +2470,7 @@ export function fixtureMicrosoft(instance, user, id){
                     result=boot(False,'same');self.assertEqual(result['calls'],['initialize','sso','token']);self.assertTrue(result['ok']);self.assertEqual(result['account'],'synthetic-account')
                     result=boot(False,'other');self.assertEqual(result['calls'],['initialize','sso']);self.assertFalse(result['ok']);self.assertEqual(result['state'],'mismatch');self.assertEqual(result['pin'],'synthetic-account')
                     result=boot(False,'same',failure='interaction_required');self.assertEqual(result['calls'],['initialize','sso']);self.assertEqual(result['state'],'reauth');self.assertFalse(result['ok'])
-                    page.evaluate('authStartup.failure=null');page.locator('#cloud-login').click();page.wait_for_function('!document.getElementById("cloud-login").disabled')
+                    page.evaluate('authStartup.failure=null');page.evaluate('authStartup.settings.retryMicrosoftConnection()');page.wait_for_function('!document.getElementById("cloud-login").disabled')
                     self.assertEqual(page.evaluate('authStartup.calls'),['initialize','sso','sso','token','refresh'])
                     page.locator('#cloud-logout').click();page.wait_for_function('authStartup.calls.includes("logout") && !document.getElementById("cloud-login").disabled')
                     self.assertEqual(page.evaluate('localStorage.getItem(authStartup.key)'), '');self.assertEqual(page.evaluate('authStartup.lockCount'),1)
@@ -2483,12 +2483,20 @@ export function fixtureMicrosoft(instance, user, id){
                     result=boot(True,'same',token_failures=1,auto=True);self.assertTrue(result['ok']);self.assertEqual(result['calls'],['initialize','token','token'])
                     result=boot(True,'same',token_failures=10,auto=True,safe=False);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','token','token'])
                     result=boot(False,'same',failure='network_error',auto=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','sso'])
+                    result=boot(True,'same',token_failures=10,auto=True,offline=True);self.assertFalse(result['automatic']);self.assertEqual(result['state'],'network')
+                    result=boot(False,'missing-token',auto=True);self.assertTrue(result['automatic']);self.assertEqual(result['pin'],'synthetic-account');self.assertNotEqual(result['state'],'mismatch')
                     result=boot(True,'same',pin='',auto=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize'])
                     result=boot(True,'same',token_failures=10,auto=True,storage_blocked=True);self.assertFalse(result['automatic']);self.assertEqual(result['calls'],['initialize','token','token'])
                     result=boot(True,'same',token_failures=10,auto=True)
-                    self.assertFalse(result['automatic'])
-                    self.assertEqual(result['calls'],['initialize','token','token'])
+                    self.assertTrue(result['automatic'])
+                    self.assertEqual(result['calls'],['initialize','token','token','redirect:finance-reconnect'])
                     self.assertFalse(page.evaluate('authStartup.settings.tryStartupMicrosoftReconnect(()=>true)'))
+                    result=boot(False,'same',failure='iframe_bridge_timeout',auto=True)
+                    self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','sso','redirect:finance-reconnect'])
+                    result=boot(False,'same',failure='auth_timeout',auto=True)
+                    self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
+                    result=boot(False,'same',failure='stall',auto=True)
+                    self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
                     result=boot(False,'same',failure='interaction_required',auto=True,storage_blocked=True)
                     self.assertFalse(result['automatic'])
                     self.assertEqual(result['calls'],['initialize','sso'])
@@ -2509,10 +2517,10 @@ export function fixtureMicrosoft(instance, user, id){
                     result=boot(False,'same',failure='interaction_required',auto=True);self.assertTrue(result['automatic']);self.assertEqual(result['calls'],['initialize','sso','redirect:finance-reconnect'])
                     # Exercise the real main.ts startup path with a cache-backed view.
                     result=boot(True,'same',token_failures=10,cache_mode='clean')
-                    self.assertEqual(result['calls'],['initialize','token','token'])
+                    self.assertEqual(result['calls'],['initialize','token','token','redirect:finance-reconnect'])
                     self.assertTrue(result['view']['cached'])
-                    self.assertIsNone(result['attempted'])
-                    self.assertIn('Microsoft認証が時間内に完了しませんでした',result['notice'])
+                    self.assertEqual(result['attempted'],'1')
+                    self.assertIsNone(result['notice'])
                     result=boot(True,'same',token_failures=10,cache_mode='clean',persisted=True,redirect='finance-reconnect')
                     self.assertEqual(result['calls'],['initialize','token','token']);self.assertIn('Microsoft認証が時間内に完了しませんでした',result['notice'])
                     for mode in ('draft','dialog'):
@@ -2752,10 +2760,10 @@ export function fixtureMicrosoft(instance, user, id){
                     }""")
                     self.assertEqual(result['ids'],['synthetic-1','synthetic-2','synthetic-3'])
                     self.assertEqual(result['peak'],2);self.assertEqual(result['started'],3)
-                    self.assertFalse(result['locked']);self.assertEqual(result['probes'],3)
+                    self.assertFalse(result['locked']);self.assertEqual(result['probes'],2)
                     self.assertEqual(result['lists'],[True,False]);self.assertEqual(result['count'],3)
-                    self.assertTrue(result['unlockedAfterConflict']);self.assertEqual(result['unlockProbes'],4)
-                    self.assertTrue(result['syncedAfterConflict']);self.assertEqual(result['syncProbes'],5)
+                    self.assertTrue(result['unlockedAfterConflict']);self.assertEqual(result['unlockProbes'],3)
+                    self.assertTrue(result['syncedAfterConflict']);self.assertEqual(result['syncProbes'],4)
                     self.assertEqual(result['original'],[37,80,68,70,2]);self.assertTrue(result['complete'])
                     self.assertEqual(result['scoped'],{'complete':False,'duplicate':True,'original':[37,80,68,70,5],'originalCount':5,'locked':False})
                     self.assertFalse(errors,errors)
@@ -3883,13 +3891,38 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(len(page.evaluate('importScopes().writes')),2)
                     expect(page.locator('#statement-list .statement-card')).to_have_count(1)
                     page.locator('#statement-list .statement-remove').click();expect(page.locator('#statement-list .statement-card')).to_have_count(0)
-                    # Multiple drafts still use the full, existing batch transaction.
+                    # Multiple drafts stay scoped; a rejected second write must not requeue the first.
+                    page.evaluate("importScopeNavigate('manage')")
+                    page.evaluate('importScopeEditManager()')
+                    page.evaluate("importScopeNavigate('import')")
                     page.evaluate("()=>financeImportTest.addStatement(fixtureBill('2024-12',250))")
                     page.evaluate("()=>financeImportTest.addStatement(fixtureBill('2025-11',300))")
-                    expect(page.locator('#batch-import')).to_be_enabled();page.locator('#batch-import').click()
+                    expect(page.locator('#batch-import')).to_be_enabled()
+                    page.evaluate("rejectImportMonth('2024-12')")
+                    page.locator('#batch-import').click()
+                    expect(page.locator('#statement-list .statement-card')).to_have_count(1)
+                    self.assertEqual(page.evaluate('importScopes().writes')[-1],{'id':'new-2025-11','original':False})
+                    expect(page.locator('#batch-import')).to_be_enabled()
+                    page.locator('#batch-import').click()
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
-                    self.assertEqual(page.evaluate('importScopes().writes')[-1],{'batch':2})
-                    self.assertEqual(page.evaluate('importScopes().promotions'),1)
+                    self.assertEqual(page.evaluate('importScopes().writes')[-2:],[{'id':'new-2025-11','original':False},{'id':'new-2024-12','original':False}])
+                    self.assertEqual(page.evaluate('importScopes().promotions'),0)
+                    page.evaluate("importScopeNavigate('manage')")
+                    expect(page.locator('#manage-rows input[aria-label="利用先"]')).to_have_value('LOCAL EDIT')
+                    expect(page.locator('#manage-save')).to_be_enabled()
+                    page.locator('#manage-clear-changes').click()
+                    page.evaluate("importScopeNavigate('import')")
+                    page.locator('#import-manual-zero-open').click()
+                    page.locator('#manual-zero-card').select_option('smbc-nl')
+                    page.locator('#manual-zero-year').select_option('2024')
+                    expect(page.locator('#manual-zero-period option[value="2024-11"]')).to_have_count(0)
+                    page.locator('#manual-zero-period').select_option('2024-10')
+                    page.locator('#manual-zero-form button[type=submit]').click()
+                    expect(page.locator('#batch-import')).to_be_enabled()
+                    page.locator('#batch-import').click()
+                    expect(page.locator('#statement-list .statement-card')).to_have_count(0)
+                    self.assertEqual(page.evaluate('importScopes().writes')[-1],{'id':'new-2024-10','original':False})
+                    self.assertEqual(page.evaluate('importScopes().promotions'),0)
                     # Simulate an existing remembered display and a stalled startup.
                     # Keep both an actual CSV parse and its selected draft through
                     # promotion to the confirmed data, without authorizing writes.
@@ -5335,7 +5368,7 @@ export function fixtureMicrosoft(instance, user, id){
                       sync(base);const connecting=panels().every(p=>p.children.length===1&&p.textContent==='OneDriveに接続中…');
                       const pendingStyles=[];for(const theme of ['light','dark']){document.documentElement.dataset.theme=theme;const style=getComputedStyle(panels()[0].querySelector('h2'));pendingStyles.push(style.fontSize==='14px'&&style.fontWeight==='600'&&style.color===getComputedStyle(document.getElementById('cloud-pending-status')).color);}
                       sync({...base,progress:'保管庫を復号中…'});const decrypting=panels().every(p=>p.children.length===1&&p.textContent==='保管庫を復号中…');
-                      sync({...base,checking:false});const locked=panels().every(p=>p.querySelectorAll('button').length===2);panels()[0].querySelector('button').click();
+                      sync({...base,checking:false});const locked=panels().every(p=>p.querySelectorAll('button').length===1);panels()[0].querySelector('button').click();
                       sync({...base,checking:false,locked:false,notice:{kind:'network',message:'通信失敗'}});
                       const settings=document.getElementById('settings-view');settings.classList.remove('hidden');
                       const pendingStatus=document.getElementById('cloud-pending-status');pendingStatus.textContent='OneDriveに接続中…';
@@ -5343,18 +5376,20 @@ export function fixtureMicrosoft(instance, user, id){
                       const waiting=getComputedStyle(pendingStatus).display!=='none'&&['.cloud-primary-actions','.cloud-account-actions','.cloud-remember-controls','.cloud-rotate-panel','#settings-card-disclosure','#settings-payroll-disclosure','#settings-nisa-panel','#cloud-advanced','#activity-log-panel'].every(q=>getComputedStyle(settings.querySelector(q)).display==='none');
                       settings.classList.remove('cloud-connection-pending');
                       const restored=getComputedStyle(pendingStatus).display==='none'&&getComputedStyle(settings.querySelector('.cloud-primary-actions')).display!=='none'&&getComputedStyle(settings.querySelector('#settings-payroll-disclosure')).display!=='none'&&getComputedStyle(settings.querySelector('#activity-log-panel')).display!=='none';
-                      const plain=document.createElement('button');plain.className='secondary-action';document.body.append(plain);
+                      const plain=document.createElement('button');plain.className='save-action';document.body.append(plain);
                       const styles=[];for(const theme of ['light','dark']){document.documentElement.dataset.theme=theme;const a=getComputedStyle(panels()[0].querySelector('button:last-child')),b=getComputedStyle(plain);styles.push(['color','backgroundColor','borderColor','borderRadius','fontSize'].every(k=>a[k]===b[k]));}
                       const buttons=[...panels()[0].querySelectorAll('button')];buttons.forEach(b=>b.click());
+                      sync({...base,checking:false,locked:false,notice:{kind:'reauth',message:'認証失敗'}});
+                      const auth=panels().every(p=>p.querySelectorAll('button').length===1&&p.querySelector('button').textContent==='Microsoftで再認証');panels()[0].querySelector('button').click();
                       sync({...base,checking:false,locked:false});const missing=panels().every(p=>p.querySelectorAll('button').length===1);
                       for(const x of pages)document.getElementById(x.id).classList.toggle('hidden',x.id!=='home-view');
                       sync({...base,checking:false,locked:true});
                       const singleGate=panels().filter(Boolean).length===1&&!!panels()[0];
                       sync({...base,blocked:false});const unlocked=pages.every(x=>!document.getElementById(x.id).querySelector('.finance-cloud-gate'));
-                      return {connecting,decrypting,locked,waiting,restored,styles,pendingStyles,calls,missing,unlocked,singleGate,payroll:!!document.getElementById('assets-payroll-connect'),menu:!!document.getElementById('nav-payroll')};
+                      return {connecting,decrypting,locked,waiting,restored,styles,pendingStyles,calls,auth,missing,unlocked,singleGate,payroll:!!document.getElementById('assets-payroll-connect'),menu:!!document.getElementById('nav-payroll')};
                     }""")
-                    for key in ('connecting','decrypting','locked','waiting','restored','missing','unlocked','singleGate','payroll'):self.assertTrue(result[key],result)
-                    self.assertEqual(result['styles'],[True,True]);self.assertEqual(result['pendingStyles'],[True,True]);self.assertEqual(result['calls'],['unlock','retry','reauth','settings']);self.assertFalse(result['menu'])
+                    for key in ('connecting','decrypting','locked','waiting','restored','auth','missing','unlocked','singleGate','payroll'):self.assertTrue(result[key],result)
+                    self.assertEqual(result['styles'],[True,True]);self.assertEqual(result['pendingStyles'],[True,True]);self.assertEqual(result['calls'],['unlock','retry','reauth']);self.assertFalse(result['menu'])
                 finally:context.close()
 
     def test_cloud_gate_all_ten_views_full_width_with_consistent_headings(self):
@@ -5422,10 +5457,10 @@ export function fixtureMicrosoft(instance, user, id){
                         self.assertIsNone(row.get('eyebrow'), row)
                         self.assertTrue(row['originalHidden'], row)
                         self.assertTrue(row['visible'], row)
-                        self.assertEqual(row['actionCount'], 3, row)
+                        self.assertEqual(row['actionCount'], 1, row)
                         self.assertGreater(row['panelWidth'], 260, row)
                         self.assertLess(abs(row['panelWidth'] - row['viewWidth']), 2, row)
-                    self.assertEqual(result['calls'], ['retry', 'reauth', 'settings'])
+                    self.assertEqual(result['calls'], ['retry'])
                     self.assertTrue(result['restored'])
                     self.assertFalse(errors, errors)
                 finally:
@@ -6021,7 +6056,7 @@ export function fixtureMicrosoft(instance, user, id){
             value=remote[path]
             result={k:v for k,v in value.items() if k!='text'}
             if 'text' in value:
-                result.update(size=len(value['text'].encode('utf-8')),**{'@microsoft.graph.downloadUrl':'https://fixture.1drv.com/'+value['id']})
+                result.update(size=len(value['text'].encode('utf-8')),parentReference={'id':remote[path.rpartition('/')[0]]['id']},**{'@microsoft.graph.downloadUrl':'https://fixture.1drv.com/'+value['id']})
             return result
         cors={'access-control-allow-origin':'*','access-control-allow-methods':'GET, OPTIONS','access-control-allow-headers':'authorization,content-type,if-none-match,cache-control,pragma,accept'}
         def serve(route):
@@ -6338,7 +6373,7 @@ export function fixtureMicrosoft(instance, user, id){
 
 
 def parallel_tests(names):
-    """Run the same discovered tests in two isolated processes, never retry or skip."""
+    """Run the selected tests in two isolated processes, without retries."""
     loader = unittest.TestLoader()
     suite = (loader.loadTestsFromNames(names, module=sys.modules[__name__]) if names
              else loader.loadTestsFromModule(sys.modules[__name__]))
@@ -6373,7 +6408,42 @@ def parallel_tests(names):
     return 1 if any(results) else 0
 
 
+# Daily PR coverage. The default CLI still runs every detailed scenario.
+CRITICAL = ['FixtureMarkupTests'] + ['FinanceBrowserTests.' + name for name in (
+    'test_first_connection_autofill_form_and_retry_without_settings',
+    'test_microsoft_reconnect_silent_first_preserves_draft',
+    'test_microsoft_startup_restores_only_pinned_session_and_respects_signout',
+    'test_security_confirmation_typed_cleanup_and_rotation',
+    'test_parallel_pdf_save_and_cold_unlock',
+    'test_import_duplicate_keeps_preview_card_choice_and_revision',
+    'test_manual_zero_registration_and_actual_replacement',
+    'test_manual_zero_only_offers_unregistered_payment_months',
+    'test_scoped_single_import_and_reviewed_replacement',
+    'test_manager_scoped_period_and_direct_edit',
+    'test_settings_recovery_keeps_card_drafts',
+    'test_ordinary_confirmations_preserve_drafts_and_targets',
+    'test_bank_warning_limits_save_and_show_uncertain_shortage',
+    'test_card_and_asset_inflight_form_protection',
+    'test_category_pending_input_saved_atomically_and_retried',
+    'test_grouped_navigation_reachable_in_short_viewports',
+    'test_mobile_import_preview_uses_document_scroll',
+    'test_polish_dashboard_coverage_and_report_preview',
+    'test_analysis_partial_totals_match_annual_comparison',
+    'test_future_nisa_schedule_and_card_rule_lifecycle',
+    'test_fixed_cost_editor_modes_and_account_separation',
+    'test_payroll_direct_annual_read_and_cutover',
+    'test_payroll_revocation_and_late_results',
+    'test_payroll_writer_busy_retries_without_discarding_income',
+    'test_scoped_year_index_publication',
+    'test_display_cache_real_indexeddb_reopen_and_revocation',
+    'test_startup_display_precedes_auth_and_lock_revokes_it',
+    'test_remembered_browser_cross_tab_lock_after_commit',
+    'test_cloud_gate_pending_and_recovery_action_styles',
+    'test_cloud_gate_all_ten_views_full_width_with_consistent_headings',
+    'test_pwa_install_metadata_under_project_path',
+)]
+
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--parallel']:
-        raise SystemExit(parallel_tests(sys.argv[2:]))
+        raise SystemExit(parallel_tests(CRITICAL if sys.argv[2:] == ['--critical'] else sys.argv[2:]))
     unittest.main(verbosity=2)

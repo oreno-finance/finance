@@ -216,14 +216,15 @@ export class PayrollReadSession {
   return this.readIncome(file,ix);
  }
  private async readIncome(file:{id:string;etag:string},ix:PayrollIndex):Promise<PayrollIncomeEntry[]>{
-  if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
   const paths=ix.generation?['versions',ix.generation,'statements']:['statements'];
   const next=new Map<string,VerifiedAnnual>();
   const unchanged=(before:{id:string;etag:string},after:{id:string;etag:string}|null)=>
     !!before.id&&!!before.etag&&!!after&&before.id===after.id&&before.etag===after.etag;
   const years=[...ix.years].sort();
   // A single year already requires only two metadata observations.
-  const listed=years.length>1?await measureFinancePhase('payroll.year-read',()=>this.client.listPayrollYears(paths,true)):null;
+  let listed:Awaited<ReturnType<OneDriveTestClient['listPayrollYears']>>|null=null;
+  try{
+  listed=years.length>1?await measureFinancePhase('payroll.year-read',()=>this.client.listPayrollYears(paths,true)):null;
   const listedByYear=new Map(listed?.map(item=>[item.year,item]));
   // Bound memory and parallel requests; retain only projected income, not annual detail.
   for(let start=0;start<years.length;start+=4){
@@ -248,17 +249,29 @@ export class PayrollReadSession {
    }));
    for(const {y,value} of group)next.set(y,value);
   }
-  await measureFinancePhase('payroll.closing-check',async()=>{
-  const versions=[...next.values()].map(x=>x.version);
-  if(listed){
-   const closing=new Map((await this.client.listPayrollYears(paths)).map(item=>[item.year,item]));
-   if([...next].some(([y,value])=>!unchanged(value.version,closing.get(y)??null)))throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
-  }else for(let start=0;start<versions.length;start+=4){
-   const checks=await Promise.all(versions.slice(start,start+4).map(async before=>
-    unchanged(before,await this.client.readPayrollPublishedMetadata(paths,before.name))));
-   if(checks.some(valid=>!valid))throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
+  }catch(error){
+   // Only a failed body read needs this extra observation. If a writer is
+   // actually present, preserve the existing bounded busy-retry path.
+   const busy=await this.client.readPayrollWriteLockMetadata().catch(()=>null);
+   if(busy)throw new PayrollWriteBusyError();
+   throw error;
   }
-  const closingIndex=await this.client.readPayrollPublishedMetadata([],'index.enc');
+  // A lock-free boundary after the body reads is necessary before parallel
+  // closing observations: otherwise a writer could complete between them.
+  if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();
+  await measureFinancePhase('payroll.closing-check',async()=>{
+  const verifyYears=async()=>{
+   const versions=[...next.values()].map(x=>x.version);
+   if(listed){
+    const closing=new Map((await this.client.listPayrollYears(paths)).map(item=>[item.year,item]));
+    if([...next].some(([y,value])=>!unchanged(value.version,closing.get(y)??null)))throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
+   }else for(let start=0;start<versions.length;start+=4){
+    const checks=await Promise.all(versions.slice(start,start+4).map(async before=>
+     unchanged(before,await this.client.readPayrollPublishedMetadata(paths,before.name))));
+    if(checks.some(valid=>!valid))throw new PayrollReadChangedError('Payrollの年度明細が取得中に更新されました。再取得してください。');
+   }
+  };
+  const [,closingIndex]=await Promise.all([verifyYears(),this.client.readPayrollPublishedMetadata([],'index.enc')]);
   if(!closingIndex||closingIndex.id!==file.id)throw Error('Payrollの索引が取得中に更新されました。再取得してください。');
   if(!unchanged(file,closingIndex))throw new PayrollReadChangedError('Payrollの索引が取得中に更新されました。再取得してください。');
   if(await this.client.readPayrollWriteLockMetadata())throw new PayrollWriteBusyError();

@@ -624,9 +624,12 @@ export class LiveVault {
     guard();
     const source=this.currentDisplaySource();
     if(source&&typeof this.client.readFinanceMetadata==='function'){
-      const assets=await this.readActiveScope(()=>this.client.readFinanceMetadata('assets'));guard();
+      const [assets,index]=await this.readActiveScope(async()=>{
+        const refs=await Promise.all([this.client.readFinanceMetadata('assets'),this.client.readFinanceMetadata('index')]);
+        if(!refs[1])throw new VaultIndexMissingError();
+        return refs;
+      });guard();
       if(sameRef(assets,source.input.assetsRef)&&this.currentDisplaySource()===source){
-        const index=await this.readActiveScope(async()=>{const current=await this.client.readFinanceMetadata('index');if(!current)throw new VaultIndexMissingError();return current;});guard();
         if(sameRef(index,source.input.indexRef)&&this.currentDisplaySource()===source)return source.input.assets.payrollAutoPassphrase;
         // The settings observation still matches; only the index needs a body.
         await this.assertActiveGeneration();guard();
@@ -980,8 +983,11 @@ export class LiveVault {
       const stable=()=>{guard();if(this.activeMutation||this.mutationRevision!==revision||this.settingsRevision!==settings)throw new CloudEditCancelledError('取得中に保存状態が変更されました。最新データを取得してください。');};
       const inspect=async()=>{if(typeof this.client.inspectVaultMutationLock==='function'&&(await this.client.inspectVaultMutationLock()).state==='present')throw new RemoteReadLockError();};
       const {result:snapshot,refs}=await retryLockedRead(async()=>{
-        stable();await inspect();stable();
+        stable();
         const result=await this.readYearSnapshot(key,salt,undefined,stable,normalized);
+        // Observe absence after all body reads: matching closing revisions then
+        // prove a coherent snapshot at this boundary, even if a writer ran
+        // during the initial reads. Retain the last observation before adoption.
         await inspect();stable();const refs=await this.readClosingYearMetadata(result.indexRef,result.files,stable);stable();
         if(this.openingView&&(!sameRef(refs.rules,this.rulesRef)||!sameRef(refs.assets,this.assetsRef)||this.openingView.loadedYears.some(year=>!sameRef(result.files.get(year)??null,this.shards.get(year)?.ref??null))))throw new CloudEditCancelledError('明細または設定が更新されました。最新データを取得してください。');
         await inspect();stable();return {result,refs};
@@ -1117,7 +1123,6 @@ export class LiveVault {
           }
         }
       };
-      await checkRemoteLock();guard();
       // A writer may have replaced the index while we waited. Never reuse the
       // prefetched index on retry or silently adopt a changed key generation.
       const file=attempt===0?initial:await this.client.readFinanceIndex(true);guard();
@@ -1136,6 +1141,9 @@ export class LiveVault {
       const selectedRead=homeDay?measureFinancePhase('vault.years',()=>this.readYearSnapshot(key,salt,file,guard,Promise.all([assets,rules]).then(([a,r])=>homeYearSelection(a.document,homeDay,r.document.rules.some(rule=>!!rule.fixedCost))))):Promise.resolve(null);
       const fullRead=homeDay?Promise.resolve(null):measureFinancePhase('vault.years',()=>this.readCurrent(key,salt,file,guard));
       const [current,selected,ruleState,assetState]=await measureFinancePhase(homeDay?'vault.load-scoped':'vault.load-all',()=>Promise.all([fullRead,selectedRead,rules,assets]));
+      // A lock-free boundary between body reads and closing metadata proves
+      // the matching revisions were coherent at that boundary. An extra
+      // initial probe cannot strengthen that proof; keep the final probe too.
       await checkRemoteLock();guard();
       if(selected){
         const refs=await this.readClosingYearMetadata(selected.indexRef,selected.files,guard,assetState.document.cardNoUseMonths?.length?assetState.ref:undefined);guard();
@@ -2881,7 +2889,7 @@ export class LiveVault {
   }
   /** Single issuer bill (including a new year). A replacement requires the
    * exact reviewed record; a new bill receives a fresh ID, never a caller-supplied one.
-   * Multi-year batches and manual no-use still use the full workflow. */
+   * A new manual no-use record uses the same payment-period evidence. */
   async saveDisplayedImport(next:ParsedStatement,today:string,expected?:CloudRecord,source?:LocalSource,allowConfirmationRegression=false):Promise<string>{
     const id=expected?.id??crypto.randomUUID();
     await this.writeDisplayedStatement(id,expected??null,next,today,true,source,allowConfirmationRegression);
@@ -2906,7 +2914,7 @@ export class LiveVault {
       year=statementBucket(wanted.billingMonth);
     }
     if(importing){
-      if(!wanted||wanted.sourceKind==='manual'||year==='undated'||
+      if(!wanted||(wanted.sourceKind==='manual'&&!!baseline)||year==='undated'||
         (baseline&&!statementMonthsConflict(baseline.statement,wanted))||statementBucket(wanted.billingMonth)!==year||
         (source&&(wanted.sourceKind!=='pdf'||source.mime!=='application/pdf'))||
         (isConfirmationRegression(baseline?.statement,wanted)&&!(allowConfirmationRegression&&source&&wanted.sourceKind==='pdf'))||importErrors(wanted,!!source).length)
@@ -3230,7 +3238,10 @@ export class LiveVault {
     }
     // Retry the read phase only, not a reconciliation decision or any write.
     const [current,rules,assets]=await retryLockedRead(async()=>{
-      await verifyRemoteLock();guard();
+      // Pending-write recovery retains the early remote check; ordinary reads
+      // establish consistency at the boundary after the data reads instead.
+      if(recovery||inspectPending||this.hasPendingYearBatch||this.hasUnconfirmedSettings)await verifyRemoteLock();
+      else {verifyLocalRevision();guard();verifyDraft();}
       const targeted=hint&&lease&&!this.hasUnconfirmedSettings&&typeof this.client.readFinanceMetadata==='function';
       const [current,rules,assets]=await measureFinancePhase('vault.refresh',async()=>{
         if(targeted){

@@ -15,9 +15,9 @@ function mockDrive(){
   const http=async (url,init={})=>{
     if(url===GRAPH+'/me/drive/special/approot')return Response.json({id:'root'});
     if(url===GRAPH+'/me/drive/items/root:/finance')return Response.json({id:'folder',folder:{}});
-    if(url===GRAPH+'/me/drive/items/folder:/index.enc'){
+    if(url===GRAPH+'/me/drive/items/folder:/index.enc'||url===GRAPH+'/me/drive/items/root:/finance/index.enc'){
       calls.metadata++;
-      return Response.json({id:'index-item',eTag:file.etag,'@microsoft.graph.downloadUrl':'https://download.test/finance-index'});
+      return Response.json({id:'index-item',name:'index.enc',parentReference:{id:'folder'},eTag:file.etag,'@microsoft.graph.downloadUrl':'https://download.test/finance-index'});
     }
     if(url==='https://download.test/finance-index'){
       calls.downloads++;
@@ -123,11 +123,12 @@ test('fresh index bypasses a pre-lock read, forwards no-store and reuses only ve
       seen.push(['download',init.cache]);
       return new Response(url.endsWith('/2')?'new-index':'old-index');
     }
-    if(url.endsWith(':/index.enc')){
+    if(url===GRAPH+'/me/drive/special/approot')return Response.json({id:'root'});
+    if(url.endsWith(':/index.enc')||url.endsWith(':/finance/index.enc')){
       seen.push(['metadata',init.cache]);
       const revision=++serial===1?1:2;
       if(revision===1){started();await gate;}
-      return Response.json({id:'index',eTag:`"${revision}"`,'@microsoft.graph.downloadUrl':`https://download.test/${revision}`});
+      return Response.json({id:'index',name:'index.enc',parentReference:{id:'folder'},eTag:`"${revision}"`,'@microsoft.graph.downloadUrl':`https://download.test/${revision}`});
     }
     throw new Error('unexpected fixture request');
   });

@@ -32,7 +32,8 @@ test('cloud connection and pending-save controls are registered once, not per re
     };
   };
   const $=(id)=>{if(!nodes.has(id))nodes.set(id,create(id));return nodes.get(id);};
-  const context={$,bindModalDismiss,
+  let retries=0,reauths=0;
+  const context={$,bindModalDismiss,retryMicrosoftConnection:()=>retries++,reauthenticateMicrosoft:()=>reauths++,
     previewSort:null,cloudConnectDismissed:false,
     liveVault:null,batchBusy:false,filesBusy:false,
   };
@@ -45,7 +46,7 @@ test('cloud connection and pending-save controls are registered once, not per re
   const dialog=nodes.get('cloud-connect-dialog');
   for(const fn of nodes.get('cloud-connect-form').listeners.get('submit'))fn({preventDefault(){}});
   assert.equal(dialog.closeCount,1);
-  assert.equal(nodes.get('cloud-login').clickCount,1);
+  assert.equal(retries,1);assert.equal(reauths,0);assert.equal(nodes.get('cloud-login')?.clickCount??0,0);
 });
 
 test('editing a field preserves the edit row and its delete button through change and click',()=>{
