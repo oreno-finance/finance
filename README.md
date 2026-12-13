@@ -48,7 +48,11 @@ npm run build
 python3 -m http.server 5173 --directory dist
 ```
 
+`dist/` と `public/styles/app.css` はビルドで生成され、Gitでは管理しません。クローン直後やソース更新後はビルドしてから利用してください。
+
 ブラウザで [http://localhost:5173/](http://localhost:5173/) を開きます。認証設定の詳細は [MSAL v5設定](MSAL-v5-SETUP.md)、更新履歴は [CHANGELOG](CHANGELOG.md) を参照してください。
+
+依存関係を導入済みであれば、通常の変更後は `npm run build` のみでプレビューを更新できます。テストを任意で行う場合は、ビルド済みなら `npm run test:unit`、未ビルドなら `npm test` を使用します。コミットではステージ内容と作者情報、pushでは送出履歴とGitleaksを検査します。全履歴監査・全E2Eは通常のローカル操作に含めません。
 
 開発時の指針は [AGENTS.md](AGENTS.md) を参照してください。
 

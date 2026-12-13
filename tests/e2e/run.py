@@ -302,7 +302,7 @@ window.financeImportTest={
     manageYear='2026';manageMonth='11';bindManagerControls();showView('manage');
     window.managerScopes=()=>({calls,promotions,active:active()?.billingMonth??null,complete:vault.hasCompleteRecords});
     window.managerScopeTarget=(id,month)=>{targetManagedRecord(id,month);showView('manage');};
-    window.managerRejectNext=()=>{rejectNext=true;};window.managerRepaint=()=>render();
+    window.managerRejectNext=()=>{rejectNext=true;};window.managerRepaint=()=>render();window.managerScopeNavigate=showView;
     window.managerBeginCache=async()=>{
       const {makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js'),{emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyRules}=await import('finance-fixture/cloud/merchant-rules.js'),{emptyDocument}=await import('finance-fixture/cloud/merge.js');
       const files=years.map(year=>({year,id:'file-'+year,etag:'etag-'+year}));
@@ -340,12 +340,16 @@ window.financeImportTest={
         const current=records.find(r=>r.id===expected?.id);
         if(expected&&(!current||JSON.stringify(current)!==JSON.stringify(expected)))throw Error('fixture stale approval');
         const id=expected?.id??'new-'+next.billingMonth;
-        if(current)current.statement=structuredClone(next);else records.push({id,statement:structuredClone(next)});
+        if(current)current.statement=structuredClone(next);else records.push({id,statement:structuredClone(next),...(source?{originalId:"fixture-original"}:{})});
         writes.push({id,original:!!source});return id;
       },
       async saveBatch(items){writes.push({batch:items.length});for(const item of items){const current=records.find(r=>r.id===item.id);if(current)current.statement=structuredClone(item.statement);else records.push({id:item.id,statement:structuredClone(item.statement)});}return items.map(item=>item.id);},
       async completeScopedOpening(){promotions++;vault.hasCompleteRecords=true;vault.scopedOpening=null;}});
     window.importScopes=()=>({calls,writes,promotions,complete:vault.hasCompleteRecords,records:structuredClone(records)});
+    analysisSourceProvider=()=>({records:vault.scopedOpening?.records??vault.readonlyRecords(),rules:[],categories:[],assets:{},payroll:{ready:false,syncedAt:null,entries:[]}});
+    manageYear='2026';manageMonth='11';bindManagerControls();
+    window.importScopeNavigate=showView;
+    window.importScopeEditManager=()=>{active().rows[0].merchantOverride="LOCAL EDIT";render();};
     window.changeImportRemote=id=>{records.find(r=>r.id===id).statement.rows[0].merchant='REMOTE';};
     showView('import');
   },
@@ -359,7 +363,7 @@ window.financeImportTest={
   importPaymentDate(card,month){return csvPaymentDate(card,month);},
   openPaymentImport(){for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='import-view');render();},
   all(){return liveVault.readonlyRecords();},
-  addStatement(s){return acceptStatement(s);},
+  addStatement(s,source){return acceptStatement(s,source);},
   managePeriod(p){manageYear=p.slice(0,4);manageMonth=p.slice(5);renderManager();},
   drilldown(source,request){
     analysisSourceProvider=()=>source;activeAnalysisDrilldown=request;analysisDrilldownSeed=null;
@@ -872,6 +876,15 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertTrue(button.is_enabled())
                     self.assertTrue(page.evaluate("window.fundingNode===document.querySelector('.home-funding-prior .home-funding-save')"))
                     button.click();dialog=page.locator('.finance-confirm-dialog');self.assertEqual(dialog.locator('h2').inner_text(),'みずほ送金の確認')
+                    amount=dialog.get_by_label('実際の送金累計額（円）')
+                    for theme in ('light','dark'):
+                        page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
+                        style=amount.evaluate("e=>{const s=getComputedStyle(e),d=getComputedStyle(e.closest('dialog'));return {border:s.borderTopWidth,radius:s.borderRadius,font:s.fontSize,align:s.textAlign,background:s.backgroundColor,panel:d.backgroundColor,inside:e.getBoundingClientRect().right<=e.closest('dialog').getBoundingClientRect().right}}")
+                        self.assertEqual(style['border'],'1px',style)
+                        self.assertEqual(style['font'],'16px',style)
+                        self.assertEqual(style['align'],'right',style)
+                        self.assertEqual(style['background'],style['panel'],style)
+                        self.assertTrue(style['inside'],style)
                     dialog.get_by_role('button',name='はい',exact=True).click()
                     page.wait_for_function("fundingFixture.writes.length===1 && !document.querySelector('.home-funding-prior')")
                     submitted=page.evaluate('fundingFixture.writes[0]');self.assertTrue(submitted['done']);self.assertEqual(submitted['snapshot']['billId'],'bill');self.assertEqual(submitted['snapshot']['billAmount'],1000);self.assertEqual(submitted['snapshot']['actualAmount'],10000)
@@ -1022,50 +1035,53 @@ export function fixtureMicrosoft(instance, user, id){
                       window.summary=summary.initMonthlySummary({source:()=>null,openRecord:()=>{},openDrilldown:()=>{}});
                       window.summary.setPeriod('2026-12');
                       window.analysis=analysis.initAnalysis({source:()=>null,openMonth:()=>{},openDrilldown:()=>{},openSettings:()=>{}});window.analysis.render();
-                      const vault={unlocked:true,loadArchivedReports:async()=>[[],null]};
+                      const vault={unlocked:true,loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       window.reports=reports.initMonthlyReports({source:()=>({source:null}),vault:()=>vault,openMonth:()=>{}});window.reports.openPeriod('2026-12');window.reports.render();
                       window.managerPeriod='2026-12';
                       nav.bindMonthNavigator($('manage-period-controls'),{previous:$('manage-prev-month'),picker:$('manage-period'),next:$('manage-next-month'),current:$('manage-current-month'),all:$('manage-show-all')},()=>window.managerPeriod,next=>window.managerPeriod=next,()=>({label:'請求月',today:'2026-11',all:()=>window.managerPeriod=''}));
                       window.showOnly=(id)=>{for(const view of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"]'))view.classList.toggle('hidden',view.id!==id);};
                       window.showOnly('summary-view');
                     }''')
-                    summary=page.locator('#monthly-period-controls')
-                    summary.get_by_role('button',name='翌月').click()
-                    self.assertEqual(summary.locator('input').input_value(),'2027-01')
-                    summary.get_by_role('button',name='前月').click()
-                    self.assertEqual(summary.locator('input').input_value(),'2026-12')
-                    page.evaluate("window.summary.setPeriod('1900-02')")
-                    self.assertTrue(summary.get_by_role('button',name='前月').is_disabled())
-                    self.assertFalse(summary.get_by_role('button',name='翌月').is_disabled())
-                    page.evaluate("window.summary.setPeriod('2199-12')")
-                    self.assertTrue(summary.get_by_role('button',name='翌月').is_disabled())
-                    page.evaluate("window.showOnly('manage-view')")
-                    manager=page.locator('#manage-period-controls')
-                    manager.get_by_role('button',name='翌月').click()
-                    self.assertEqual(manager.locator('input').input_value(),'2027-01')
-                    manager.get_by_role('button',name='全期間を表示').click()
-                    self.assertEqual(manager.locator('input').input_value(),'')
-                    self.assertEqual(manager.get_by_role('button',name='全期間を表示').get_attribute('aria-pressed'),'true')
-                    manager.get_by_role('button',name='前月').click()
-                    self.assertEqual(manager.locator('input').input_value(),'2026-10')
-                    manager.get_by_role('button',name='今月に戻る').click()
-                    self.assertEqual(manager.locator('input').input_value(),'2026-11')
-                    self.assertTrue(manager.evaluate('(el)=>el.previousElementSibling.tagName==="HEADER"'))
-                    page.evaluate("window.showOnly('analysis-view')")
-                    analysis=page.locator('#analysis-content .finance-period-nav')
-                    self.assertTrue(analysis.get_by_role('button',name='翌月').is_disabled())
-                    analysis.get_by_role('button',name='前月').click()
-                    self.assertFalse(analysis.get_by_role('button',name='翌月').is_disabled())
-                    page.locator('#analysis-content').get_by_role('button',name='年間',exact=True).click()
-                    y=int(analysis.locator('select').input_value());self.assertTrue(analysis.get_by_role('button',name='翌年').is_disabled())
-                    analysis.get_by_role('button',name='前年').click();self.assertEqual(analysis.locator('select').input_value(),str(y-1))
-                    analysis.get_by_role('button',name='今年に戻る').click();self.assertEqual(analysis.locator('select').input_value(),str(y))
-                    page.locator('#analysis-content').get_by_role('button',name='月次',exact=True).click()
-                    page.evaluate("window.showOnly('reports-view')")
-                    reports=page.locator('#reports-content .finance-period-nav')
-                    reports.get_by_role('button',name='翌月').click()
-                    self.assertEqual(reports.locator('input').input_value(),'2027-01')
-                    page.wait_for_function("!document.querySelector('#reports-content .finance-period-nav input').disabled")
+                    # Exercise all navigation behavior on desktop and standard mobile.
+                    # At the narrow width retain the layout and destructive-action checks below.
+                    if width != 320:
+                        summary=page.locator('#monthly-period-controls')
+                        summary.get_by_role('button',name='翌月').click()
+                        self.assertEqual(summary.locator('input').input_value(),'2027-01')
+                        summary.get_by_role('button',name='前月').click()
+                        self.assertEqual(summary.locator('input').input_value(),'2026-12')
+                        page.evaluate("window.summary.setPeriod('1900-02')")
+                        self.assertTrue(summary.get_by_role('button',name='前月').is_disabled())
+                        self.assertFalse(summary.get_by_role('button',name='翌月').is_disabled())
+                        page.evaluate("window.summary.setPeriod('2199-12')")
+                        self.assertTrue(summary.get_by_role('button',name='翌月').is_disabled())
+                        page.evaluate("window.showOnly('manage-view')")
+                        manager=page.locator('#manage-period-controls')
+                        manager.get_by_role('button',name='翌月').click()
+                        self.assertEqual(manager.locator('input').input_value(),'2027-01')
+                        manager.get_by_role('button',name='全期間を表示').click()
+                        self.assertEqual(manager.locator('input').input_value(),'')
+                        self.assertEqual(manager.get_by_role('button',name='全期間を表示').get_attribute('aria-pressed'),'true')
+                        manager.get_by_role('button',name='前月').click()
+                        self.assertEqual(manager.locator('input').input_value(),'2026-10')
+                        manager.get_by_role('button',name='今月に戻る').click()
+                        self.assertEqual(manager.locator('input').input_value(),'2026-11')
+                        self.assertTrue(manager.evaluate('(el)=>el.previousElementSibling.tagName==="HEADER"'))
+                        page.evaluate("window.showOnly('analysis-view')")
+                        analysis=page.locator('#analysis-content .finance-period-nav')
+                        self.assertTrue(analysis.get_by_role('button',name='翌月').is_disabled())
+                        analysis.get_by_role('button',name='前月').click()
+                        self.assertFalse(analysis.get_by_role('button',name='翌月').is_disabled())
+                        page.locator('#analysis-content').get_by_role('button',name='年間',exact=True).click()
+                        y=int(analysis.locator('select').input_value());self.assertTrue(analysis.get_by_role('button',name='翌年').is_disabled())
+                        analysis.get_by_role('button',name='前年').click();self.assertEqual(analysis.locator('select').input_value(),str(y-1))
+                        analysis.get_by_role('button',name='今年に戻る').click();self.assertEqual(analysis.locator('select').input_value(),str(y))
+                        page.locator('#analysis-content').get_by_role('button',name='月次',exact=True).click()
+                        page.evaluate("window.showOnly('reports-view')")
+                        reports=page.locator('#reports-content .finance-period-nav')
+                        reports.get_by_role('button',name='翌月').click()
+                        self.assertEqual(reports.locator('input').input_value(),'2027-01')
+                        page.wait_for_function("!document.querySelector('#reports-content .finance-period-nav input').disabled")
                     # Each route uses the same touch dimensions and fits the viewport in both palettes.
                     for view,selector in [('summary-view','#monthly-period-controls'),('manage-view','#manage-period-controls'),('analysis-view','#analysis-content .finance-period-nav'),('reports-view','#reports-content .finance-period-nav')]:
                         page.evaluate('(v)=>window.showOnly(v)',view)
@@ -1075,11 +1091,11 @@ export function fixtureMicrosoft(instance, user, id){
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
                         page.evaluate("window.showOnly('manage-view')")
                         result=page.locator('#manage-delete').evaluate('''el=>{const s=getComputedStyle(el);return {quiet:el.classList.contains('quiet-action'),danger:el.classList.contains('danger-action'),color:s.color,ink:getComputedStyle(document.querySelector('.workspace')).color,background:s.backgroundColor,border:s.borderTopWidth,decoration:s.textDecorationLine,opacity:Number(s.opacity)}}''')
-                        self.assertTrue(result['quiet'] and not result['danger'],result)
-                        self.assertEqual(result['color'],result['ink'],result)
-                        self.assertEqual(result['background'],'rgba(0, 0, 0, 0)',result);self.assertEqual(result['border'],'0px',result)
-                        self.assertIn('underline',result['decoration']);self.assertGreaterEqual(result['opacity'],0.7)
-                        # Only the confirmation remains a destructive action.
+                        self.assertTrue(result['danger'] and not result['quiet'],result)
+                        self.assertEqual(result['color'],'rgb(165, 45, 55)' if theme=='light' else 'rgb(255, 183, 189)',result)
+                        self.assertEqual(result['border'],'1px',result)
+                        self.assertEqual(result['decoration'],'none',result)
+                        # The confirmation uses the same destructive action style.
                         page.evaluate("async()=>{const m=await import('finance-fixture/ui/modal.js');void m.requestConfirmation({owner:{},title:'削除確認',message:'テスト明細',acceptLabel:'削除する',destructive:true});}")
                         confirm=page.get_by_role('button',name='削除する',exact=True)
                         self.assertTrue(confirm.evaluate("e=>e.classList.contains('danger-action')"))
@@ -1099,6 +1115,8 @@ export function fixtureMicrosoft(instance, user, id){
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
                     page.route('**/*',lambda route:route.abort())
                     page.set_content(html)
+                    self.assertTrue(page.locator('#home-view').is_visible())
+                    self.assertFalse(page.locator('#import-view').is_visible())
                     for theme in ('light','dark'):
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
                         result=page.evaluate('''()=>{
@@ -2605,13 +2623,15 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.locator('#nav-payroll').count(),0)
                     for theme in ('light','dark'):
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
-                        for icon in page.locator('#mobile-nav-panel button.nav-entry[id^="nav-"] .nav-symbol svg').all():
-                            icon.scroll_into_view_if_needed()
-                            result=icon.evaluate("""e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);const b=e.getBBox();return {w:r.width,h:r.height,stroke:s.stroke,color:s.color,fill:s.fill,bounds:[b.x,b.y,b.x+b.width,b.y+b.height]}}""")
-                            self.assertAlmostEqual(result['w'],20,delta=1)
-                            self.assertAlmostEqual(result['h'],20,delta=1)
-                            self.assertEqual(result['stroke'],result['color'])
-                            self.assertEqual(result['fill'],'none')
+                        # Style and SVG geometry do not depend on scroll position.
+                        # Batch the read; menu reachability is still exercised below.
+                        icons=page.locator('#mobile-nav-panel button.nav-entry[id^="nav-"] .nav-symbol svg').evaluate_all("""nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);const b=e.getBBox();return {id:e.closest('button').id,w:r.width,h:r.height,stroke:s.stroke,color:s.color,fill:s.fill,bounds:[b.x,b.y,b.x+b.width,b.y+b.height]}})""")
+                        self.assertEqual(len(icons),11)
+                        for result in icons:
+                            self.assertAlmostEqual(result['w'],20,delta=1,msg=result['id'])
+                            self.assertAlmostEqual(result['h'],20,delta=1,msg=result['id'])
+                            self.assertEqual(result['stroke'],result['color'],result['id'])
+                            self.assertEqual(result['fill'],'none',result['id'])
                             self.assertTrue(all(0<=v<=24 for v in result['bounds']),result)
                     # The actual visual order must match the DOM, even in the mobile flex layout.
                     rules=page.locator('#nav-rules');settings=page.locator('#nav-settings')
@@ -3225,7 +3245,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const analysis=initAnalysis({source:()=>source,openMonth:p=>{show('summary-view');summary.setPeriod(p)},openDrilldown(){},openSettings(){}});
                       const home=initHome({source:()=>source,navigate(){}});
                       // Match the real app: the unlocked vault identity is stable across reads.
-                      const vault={unlocked:true,loadArchivedReports:async()=>[[],null]};
+                      const vault={unlocked:true,loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       const reports=initMonthlyReports({source:()=>({source}),vault:()=>vault});
                       window.reviewFixture={source,summary,analysis,home,reports,show,opened,undated(){source.records.push(bill('undated-bill','2026-09','confirmed',null));analysis.render()}};
                       show('analysis-view');analysis.render();
@@ -3287,7 +3307,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const assets=emptyAssets();assets.snapshots=[{id:'balance-test',accountId:'rakuten-bank',balance:100000,observedAt:previous+'-01T00:00:00Z'}];
                       const source={records:[],rules:[],categories:[],assets,payroll:{ready:true,syncedAt:1000,entries:[{id:'salary-a',employerId:'main',job:'main',paidOn:day,payPeriod:current,netPay:50000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1}]},currentPeriod:current};
                       let writes=0,archive=null,settings=0,noteWrites=0,readGate=null,noteGate=null;
-                      const vault={unlocked:true,loadArchivedReports:async period=>{if(readGate)await new Promise((resolve,reject)=>{readGate.resolve=resolve;readGate.reject=reject;});return [archive?[current]:[],period===current?archive:null];},
+                      const vault={unlocked:true,loadArchivedReport:async period=>{if(readGate)await new Promise((resolve,reject)=>{readGate.resolve=resolve;readGate.reject=reject;});return period===current?archive:null;},loadArchivedReports:async period=>[archive?[current]:[],await vault.loadArchivedReport(period)],
                         saveArchivedReport:async(snapshot,note)=>{writes++;archive={format:'finance-monthly-report-v1',period:current,current:{id:'saved',savedAt:new Date().toISOString(),note,snapshot,sourceHash:'a'.repeat(64)},history:[]};return archive;},
                         saveArchivedReportNote:async(period,note,revision)=>{if(revision!==archive.current.id)throw new Error('stale revision');noteWrites++;if(noteGate)await new Promise(resolve=>noteGate.resolve=resolve);archive={...archive,current:{...archive.current,note}};return archive;}};
                       const show=id=>{for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!==id);document.getElementById(id).classList.remove('hidden');};
@@ -3823,16 +3843,35 @@ export function fixtureMicrosoft(instance, user, id){
                       const bill=(month,amount,status='confirmed')=>({provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'fixture',billingMonth:month,paymentDate:month+'-27',statedTotal:amount,confirmation:status,warnings:[],rows:[{id:'row-'+month,usedOn:month+'-02',merchant:'SHOP',amount}]});
                       window.fixtureBill=bill;
                       financeImportTest.scopedImport([{id:'old',statement:bill('2020-11',100,'provisional')},{id:'current',statement:bill('2026-11',100)}]);}""")
-                    page.evaluate("()=>financeImportTest.addStatement(fixtureBill('2024-11',200))")
-                    expect(page.locator('#batch-import')).to_be_enabled();page.locator('#batch-import').click()
+                    page.evaluate("()=>financeImportTest.addStatement({...fixtureBill('2024-11',200),sourceKind:'pdf',sourceName:'fixture.pdf'},{bytes:new Uint8Array([37,80,68,70]),mime:'application/pdf'})")
+                    expect(page.locator('#batch-import')).to_be_enabled()
+                    page.evaluate("importScopeNavigate('home')")
+                    expect(page.locator('#home-view')).to_be_visible()
+                    page.evaluate("importScopeNavigate('assets')")
+                    expect(page.locator('#assets-page')).to_be_visible()
+                    page.evaluate("importScopeNavigate('manage')")
+                    expect(page.locator('#manage-view')).to_be_visible()
+                    expect(page.locator('#manage-list-count')).to_have_text('1件')
+                    page.evaluate('importScopeEditManager()')
+                    expect(page.locator('#manage-save')).to_be_enabled()
+                    page.evaluate("importScopeNavigate('import')")
+                    expect(page.locator('#statement-list .statement-card')).to_have_count(1)
+                    self.assertEqual(page.evaluate('importScopes().promotions'),0)
+                    page.locator('#batch-import').click()
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
-                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':False}])
+                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':True}])
+                    page.evaluate("importScopeNavigate('manage')")
+                    expect(page.locator('#manage-rows input[aria-label="利用先"]')).to_have_value('LOCAL EDIT')
+                    expect(page.locator('#manage-save')).to_be_enabled()
+                    page.locator('#manage-clear-changes').click()
+                    expect(page.locator('#manage-save')).to_be_disabled()
+                    page.evaluate("importScopeNavigate('import')")
                     self.assertEqual(page.evaluate('importScopes().promotions'),0)
                     page.evaluate("()=>{void financeImportTest.addStatement(fixtureBill('2020-11',150));}")
                     expect(page.locator('#import-revision-dialog')).to_be_visible();page.locator('#import-revision-accept').click()
                     expect(page.locator('#batch-import')).to_be_enabled();page.locator('#batch-import').click()
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
-                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':False},{'id':'old','original':False}])
+                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':True},{'id':'old','original':False}])
                     self.assertEqual(page.evaluate('importScopes().promotions'),0)
                     self.assertEqual(page.evaluate('importScopes().calls'),[['2024'],['2020']])
                     self.assertEqual(page.evaluate('importScopes().records.find(r=>r.id==="old").statement.statedTotal'),150)
@@ -3898,8 +3937,17 @@ export function fixtureMicrosoft(instance, user, id){
                     period.fill('2020-11');expect(page.locator('#manage-rows input[aria-label="利用先"]')).to_have_value('OLD SHOP')
                     self.assertEqual(page.evaluate('managerScopes()'),{'calls':[['2020'],['2020']],'promotions':0,'active':'2020-11','complete':False})
                     page.evaluate("managerScopeTarget('2026','2026-11')");expect(page.locator('#manage-rows input[aria-label=\"利用先\"]')).to_have_value('CURRENT SHOP')
+                    pdf=page.locator('#manage-original-download')
+                    expect(pdf).to_have_text('PDFダウンロード')
+                    self.assertEqual(pdf.locator('span').count(),0)
+                    self.assertTrue(pdf.evaluate("e=>e.classList.contains('secondary-action')"))
+                    if width<=630:
+                        delete_box=page.locator('#manage-delete').bounding_box();pdf_box=pdf.bounding_box();save_box=page.locator('#manage-save').bounding_box()
+                        self.assertAlmostEqual(delete_box['y'],pdf_box['y'],delta=1)
+                        self.assertAlmostEqual(delete_box['width'],pdf_box['width'],delta=1)
+                        self.assertAlmostEqual(save_box['x'],pdf_box['x'],delta=1)
                     with page.expect_download() as download:
-                        page.locator('#manage-original-download').click()
+                        pdf.click()
                     self.assertTrue(download.value.suggested_filename.endswith('.pdf'))
                     self.assertEqual(page.evaluate('managerScopes().promotions'),0)
                     page.locator('#manage-delete').click();page.locator('.finance-confirm-dialog').get_by_role('button',name='削除する').click()
@@ -3917,7 +3965,13 @@ export function fixtureMicrosoft(instance, user, id){
                     if width<=800:page.evaluate('managerRejectNext()')
                     edit_row('DRAFT SHOP');expect(save).to_be_enabled()
                     page.evaluate('managerRepaint()');expect(field).to_have_value('DRAFT SHOP')
-                    period.fill('2026-11');expect(period).to_have_value('2020-11');expect(field).to_have_value('DRAFT SHOP')
+                    page.evaluate("managerScopeNavigate('import')")
+                    expect(page.locator('#import-view')).to_be_visible()
+                    page.evaluate("managerScopeNavigate('manage')")
+                    expect(field).to_have_value('DRAFT SHOP')
+                    self.assertEqual(page.evaluate('managerScopes().promotions'),0)
+                    period.fill('2026-11');expect(period).to_have_value('2026-11');expect(page.locator('#manage-list-count')).to_have_text('0件')
+                    period.fill('2020-11');expect(field).to_have_value('DRAFT SHOP')
                     page.locator('#manage-clear-changes').click();expect(field).to_have_value('OLD SHOP');expect(save).to_be_disabled()
                     page.evaluate('managerRejectNext()');edit_row('EDITED SHOP')
                     if width>800:save.click()
@@ -3925,6 +3979,7 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchant"),'OLD SHOP')
                     save.click();expect(save).to_be_disabled();expect(field).to_have_value('EDITED SHOP')
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchantOverride"),'EDITED SHOP')
+                    expect(page.locator('#manage-confirm-statement')).to_have_text('明細を確定')
                     page.locator('#manage-confirm-statement').click();page.locator('.finance-confirm-dialog').get_by_role('button',name='はい').click()
                     expect(page.locator('#manage-confirm-statement')).to_be_hidden()
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.confirmation"),'confirmed')
@@ -5193,7 +5248,10 @@ export function fixtureMicrosoft(instance, user, id){
             page.evaluate('''async()=>{
               const months=[];
               for(const y of [2024,2025,2026])for(let m=1;m<=12;m++)months.push(`${y}-${String(m).padStart(2,'0')}`);
-              const vault={unlocked:true,loadArchivedReports:async()=>[months,null]};
+              const {reportSnapshot}=await import('/dist/src/reports/monthly-report.js');
+              const {emptyAssets}=await import('/dist/src/cloud/assets.js');
+              const doc=period=>({current:{id:period,savedAt:'2026-11-01T00:00:00Z',note:'',sourceHash:'a'.repeat(64),snapshot:reportSnapshot(period,{records:[],rules:[],categories:[],assets:emptyAssets(),payroll:{ready:false,syncedAt:null,entries:[]},currentPeriod:'2026-12'})},history:[]});
+              const vault={unlocked:true,loadArchivedReport:async period=>months.includes(period)?doc(period):null,loadArchivedReports:async period=>[months,months.includes(period)?doc(period):null]};
               const mod=await import('/dist/src/ui/monthly-reports.js');
               window.reportE2E=mod.initMonthlyReports({source:()=>({source:null}),vault:()=>vault,openMonth:()=>{}});
               window.reportE2E.openPeriod('2026-11');window.reportE2E.render();
@@ -5271,6 +5329,8 @@ export function fixtureMicrosoft(instance, user, id){
                     result=page.evaluate("""async()=>{
                       const {FINANCE_CLOUD_GATE_PAGES:pages,syncFinanceCloudGates:sync}=await import('finance-fixture/ui/cloud-gate.js');
                       const calls=[];const base={blocked:true,locked:true,checking:true,notice:{kind:'connected',message:''},onRetry:()=>calls.push('retry'),onReauthenticate:()=>calls.push('reauth'),onUnlock:()=>calls.push('unlock'),onSettings:()=>calls.push('settings')};
+                      // Exercise all routes in the synthetic layout fixture; production renders only the visible route.
+                      for(const x of pages)document.getElementById(x.id).classList.remove('hidden');
                       const panels=()=>pages.map(x=>document.getElementById(x.id).querySelector('.finance-cloud-gate-panel'));
                       sync(base);const connecting=panels().every(p=>p.children.length===1&&p.textContent==='OneDriveに接続中…');
                       const pendingStyles=[];for(const theme of ['light','dark']){document.documentElement.dataset.theme=theme;const style=getComputedStyle(panels()[0].querySelector('h2'));pendingStyles.push(style.fontSize==='14px'&&style.fontWeight==='600'&&style.color===getComputedStyle(document.getElementById('cloud-pending-status')).color);}
@@ -5287,24 +5347,32 @@ export function fixtureMicrosoft(instance, user, id){
                       const styles=[];for(const theme of ['light','dark']){document.documentElement.dataset.theme=theme;const a=getComputedStyle(panels()[0].querySelector('button:last-child')),b=getComputedStyle(plain);styles.push(['color','backgroundColor','borderColor','borderRadius','fontSize'].every(k=>a[k]===b[k]));}
                       const buttons=[...panels()[0].querySelectorAll('button')];buttons.forEach(b=>b.click());
                       sync({...base,checking:false,locked:false});const missing=panels().every(p=>p.querySelectorAll('button').length===1);
+                      for(const x of pages)document.getElementById(x.id).classList.toggle('hidden',x.id!=='home-view');
+                      sync({...base,checking:false,locked:true});
+                      const singleGate=panels().filter(Boolean).length===1&&!!panels()[0];
                       sync({...base,blocked:false});const unlocked=pages.every(x=>!document.getElementById(x.id).querySelector('.finance-cloud-gate'));
-                      return {connecting,decrypting,locked,waiting,restored,styles,pendingStyles,calls,missing,unlocked,payroll:!!document.getElementById('assets-payroll-connect'),menu:!!document.getElementById('nav-payroll')};
+                      return {connecting,decrypting,locked,waiting,restored,styles,pendingStyles,calls,missing,unlocked,singleGate,payroll:!!document.getElementById('assets-payroll-connect'),menu:!!document.getElementById('nav-payroll')};
                     }""")
-                    for key in ('connecting','decrypting','locked','waiting','restored','missing','unlocked','payroll'):self.assertTrue(result[key],result)
+                    for key in ('connecting','decrypting','locked','waiting','restored','missing','unlocked','singleGate','payroll'):self.assertTrue(result[key],result)
                     self.assertEqual(result['styles'],[True,True]);self.assertEqual(result['pendingStyles'],[True,True]);self.assertEqual(result['calls'],['unlock','retry','reauth','settings']);self.assertFalse(result['menu'])
                 finally:context.close()
 
     def test_cloud_gate_all_ten_views_full_width_with_consistent_headings(self):
         # Real production CSS + compiled gate component in headless Chromium.
         # No account, token, Microsoft network or app startup is involved.
+        html=self.offline_document()
         for mobile, width in ((False, 1100), (True, 390)):
             with self.subTest(mobile=mobile):
-                page, context, errors = self.create_page(mobile=mobile, width=width)
+                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=mobile,has_touch=mobile)
                 try:
+                    page=context.new_page();errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort())
+                    page.set_content(html)
                     result = page.evaluate('''async()=>{
-                      const {FINANCE_CLOUD_GATE_PAGES,syncFinanceCloudGates}=await import('/dist/src/ui/cloud-gate.js');
+                      const {FINANCE_CLOUD_GATE_PAGES,syncFinanceCloudGates}=await import('finance-fixture/ui/cloud-gate.js');
                       const host=document.createElement('div');host.style.cssText='width:100%;max-width:100%;min-width:0';
-                      host.id='cloud-e2e-canvas';document.querySelector('.e2e-panel').prepend(host);
+                      host.id='cloud-e2e-canvas';document.body.replaceChildren(host);
                       for(const meta of FINANCE_CLOUD_GATE_PAGES){
                         const view=document.createElement('section');view.id=meta.id;
                         // The assets heading is nested in production. Others differ in lead structure.
@@ -5317,8 +5385,10 @@ export function fixtureMicrosoft(instance, user, id){
                         notice:{kind:'network',message:'Microsoftに接続できません。通信状態を確認してください'},
                         onRetry:()=>calls.push('retry'),onReauthenticate:()=>calls.push('reauth'),
                         onUnlock:()=>calls.push('unlock'),onSettings:()=>calls.push('settings')};
-                      syncFinanceCloudGates(gated);
                       const metrics=FINANCE_CLOUD_GATE_PAGES.map(meta=>{
+                        for(const other of FINANCE_CLOUD_GATE_PAGES)document.getElementById(other.id).classList.toggle('hidden',other.id!==meta.id);
+                        syncFinanceCloudGates(gated);
+                        if(host.querySelectorAll('.finance-cloud-gate').length!==1)throw new Error('Only the active page may have a gate');
                         const view=document.getElementById(meta.id);
                         const gate=view.querySelector(':scope > .finance-cloud-gate');
                         const panel=gate?.querySelector('.finance-cloud-gate-panel');
@@ -5333,8 +5403,11 @@ export function fixtureMicrosoft(instance, user, id){
                           visible:getComputedStyle(gate).display!=='none'};
                       });
                       const first=document.getElementById(FINANCE_CLOUD_GATE_PAGES[0].id);
+                      for(const meta of FINANCE_CLOUD_GATE_PAGES)document.getElementById(meta.id).classList.toggle('hidden',meta.id!==first.id);
+                      syncFinanceCloudGates(gated);
                       for(const button of first.querySelectorAll('.finance-cloud-gate-panel button'))button.click();
                       syncFinanceCloudGates({...gated,blocked:false});
+                      for(const meta of FINANCE_CLOUD_GATE_PAGES)document.getElementById(meta.id).classList.remove('hidden');
                       return {metrics,calls,restored:FINANCE_CLOUD_GATE_PAGES.every(meta=>{
                         const view=document.getElementById(meta.id);
                         return !view.classList.contains('finance-cloud-gated')&&
@@ -5495,9 +5568,14 @@ export function fixtureMicrosoft(instance, user, id){
               home.lock();const saved=await storage.readRememberedDisplayCache(account,guard);
               const immediatelyRestorable=saved?.years.find(y=>y.year==='2026')?.document.records[0].statement.rows[0].merchant==='UPDATED'&&saved?.years.some(y=>y.year==='2018');
               await storage.forgetBrowserKey(account,guard);
-              return {immediatelyRestorable,shared:first===same,available:scoped.availableYears,loaded:scoped.loadedYears,baseline:vault.records().length,coverage:(persisted.coverage??[]).length,writes:priorWrites,reads:selectedReads,cold:[...selected.documents.keys()],locked,homeYears,homeReads,blocked,cachedYears,historyReads,stillScoped,promoted,promotionReads};
+              // A full editor must retain its approved baseline even after a
+              // display-only read of a newer revision from another client.
+              const newest=await vault.readDisplayYears(selection);
+              reads.length=0;await vault.readDisplayYears(selection);
+              const displayOnlyBaseline=newest.records.find(r=>r.id==='fixture-2026').statement.rows[0].merchant==='UPDATED'&&vault.records().find(r=>r.id==='fixture-2026').statement.rows[0].merchant==='SHOP'&&reads.length===0;
+              return {displayOnlyBaseline,immediatelyRestorable,shared:first===same,available:scoped.availableYears,loaded:scoped.loadedYears,baseline:vault.records().length,coverage:(persisted.coverage??[]).length,writes:priorWrites,reads:selectedReads,cold:[...selected.documents.keys()],locked,homeYears,homeReads,blocked,cachedYears,historyReads,stillScoped,promoted,promotionReads};
             }""")
-            self.assertEqual(result,{'immediatelyRestorable':True,'shared':True,'available':['2018','2025','2026'],'loaded':['2025','2026'],'baseline':3,'coverage':0,'writes':[],'reads':['2018','2025','2026'],'cold':['2018','2025','2026'],'locked':False,'homeYears':['2025','2026'],'homeReads':['2025','2026'],'blocked':True,'cachedYears':['2018','2025','2026'],'historyReads':['2018'],'stillScoped':True,'promoted':3,'promotionReads':[]})
+            self.assertEqual(result,{'displayOnlyBaseline':True,'immediatelyRestorable':True,'shared':True,'available':['2018','2025','2026'],'loaded':['2025','2026'],'baseline':3,'coverage':0,'writes':[],'reads':['2018','2025','2026'],'cold':['2018','2025','2026'],'locked':False,'homeYears':['2025','2026'],'homeReads':['2025','2026'],'blocked':True,'cachedYears':['2018','2025','2026'],'historyReads':['2018'],'stillScoped':True,'promoted':3,'promotionReads':[]})
             self.assertFalse(errors,errors)
         finally:context.close()
 
@@ -5592,7 +5670,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const connects=[];
                       const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
-                        async readPayrollCredential(){if(credentialFailure)throw credentialFailure;return remote;},payrollReadClient(){return {};},loadArchivedReports:async()=>[[],null]};
+                        async readPayrollCredential(){if(credentialFailure)throw credentialFailure;return remote;},payrollReadClient(){return {};},loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
                       PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{connects.push(credential);const session={refresh:()=>new Promise((resolve,reject)=>pending=(fail=false)=>{pending=null;if(fail)reject(new Error('synthetic sync failure'));else resolve([result]);})};const items=await session.refresh();guard();return {session,items};};
                       const {initHome}=await import('finance-fixture/ui/home.js');

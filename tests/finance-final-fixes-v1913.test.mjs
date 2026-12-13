@@ -50,7 +50,7 @@ test('unknown provider and invalid cards are real errors, not a pending Vpass ch
 test('Vpass card choice UI matches Rakuten selectable cards and is wired to import draft',()=>{
   const html=source('public/index.html');
   const main=source('src/main.ts');
-  const css=source('public/styles/layout-v1911.css');
+  const css=source('public/styles/import-preview-layout.css');
   assert.match(html,/id="import-smbc-choice"[^>]+class="import-rakuten-choice hidden"/);
   for(const id of ['smbc-nl','amazon'])assert.match(html,new RegExp('name="import-smbc-card" value="'+id+'"'));
   assert.match(main,/smbcChoice\.classList\.toggle\('hidden',s\.provider!=='smbc'\|\|s\.sourceKind==='csv'\|\|s\.sourceKind==='manual'\)/);
@@ -90,8 +90,8 @@ test('Gitleaks action pins existing 64-character digest and blocks deployment on
 });
 
 test('Settings 720px CSS breakpoint is not preceded by unfinished selector; generated CSS agrees',()=>{
-  const original=source('public/styles/settings-v194.css');
-  const built=shippedSheet('settings-v194.css');
+  const original=source('public/styles/settings.css');
+  const built=shippedSheet('settings.css');
   assert.equal(built,original);
   assert.doesNotMatch(original,/\.settings-card-picker\s+\.settings-card-picker\s+@media/);
   assert.match(original,/\n@media\(max-width:720px\)\{/);

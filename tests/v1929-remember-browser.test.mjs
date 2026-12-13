@@ -36,8 +36,9 @@ const fauxDb={
     return tx;
   },
 };
+let opens=0;
 globalThis.indexedDB={open:()=>{
-  const request={result:fauxDb};
+  opens++;const request={result:fauxDb};
   queueMicrotask(()=>request.onsuccess?.());
   return request;
 }};
@@ -62,6 +63,7 @@ test('non-extractable key survives IndexedDB serialization and simulated browser
   const reread=await readBrowserKey(alpha);
   assert.equal(reread.key.extractable,false);
   assert.equal(await isBrowserRemembered(alpha),true);
+  assert.equal(opens,1,'reuse the open DB but read a fresh committed key for each operation');
   const plain=new TextEncoder().encode('Financial data stays in OneDrive');
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},reread.key,plain);

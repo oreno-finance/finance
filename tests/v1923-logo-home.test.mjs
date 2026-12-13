@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 const read=(path)=>readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
 const html=read('public/index.html');
 const main=read('src/main.ts');
-const css=read('public/styles/mobile-finish-v1922.css');
+const css=read('public/styles/mobile-polish.css');
 
 test('Finance brand is a keyboard-accessible Home button on both desktop and mobile',()=>{
   assert.match(html,/<button id="brand-home" class="brand" type="button" aria-label="ホームへ戻る"/);
@@ -24,5 +24,5 @@ test('wordmark remains aligned, dark-mode-safe and keyboard focusable',()=>{
   assert.match(css, /#finance-sidebar #brand-home:focus-visible/);
   assert.doesNotMatch(css, /#finance-sidebar #brand-home\{[^}]*?(?:width:|padding-left:|position:)/);
   assert.equal(html,read('dist/index.html'));
-  assert.equal(css,shippedSheet('mobile-finish-v1922.css'));
+  assert.equal(css,shippedSheet('mobile-polish.css'));
 });

@@ -38,7 +38,7 @@ import { initFutureProjection, type FutureProjectionUi } from './ui/future-proje
 import { canonicalStatementFilename } from './ui/statement-filename.js';
 import { initMonthlySummary, type MonthlySummaryUi } from './ui/monthly-summary.js'; /* finance-monthly-v140 */
 import { initPasswordFields, hidePasswordField, clearPasswordField } from './ui/password-fields.js';
-import { saveLastView, type FinanceView } from './ui/view-preference.js';
+import { FINANCE_VIEWS, type FinanceView } from './ui/view-preference.js';
 import { initHome, type HomeUi } from './ui/home.js';
 import { initAnalysis, type AnalysisUi } from './ui/analysis.js';
 import {analysisDrilldownMatches,drilldownPeriodLabel,type AnalysisDrilldown,type AnalysisReportContext} from './ui/analysis-drilldown.js';
@@ -226,7 +226,6 @@ let lastCloudCheckAt = 0;
 let openingCompletion:Promise<void>|null=null;
 let navigationRequest=0;
 const homeVisible=()=>!$('home-view').classList.contains('hidden');
-const scopedPage=(view:FinanceView)=>view==='home'||view==='summary'||view==='analysis'||view==='rules'||view==='settings'||view==='manage'||view==='import'||view==='assets'||view==='future'||view==='subscriptions'||view==='reports';
 const scopedViewVisible=()=>homeVisible()||['summary-view','analysis-view','rules-view','settings-view','manage-view','import-view','assets-page','future-view','subscriptions-view','reports-view'].some(id=>!$(id).classList.contains('hidden'));
 const pageReads=new Map<string,{vault:LiveVault;opening:LiveVault['scopedOpening'];key:string;pending:boolean;error?:string}>();
 /** A view never receives a partial or stale result for a different period.
@@ -1234,14 +1233,17 @@ function attachSource(statement: ParsedStatement, source?: LocalSource): void {
   if (source) pendingSources.set(statement, source);
 }
 
-function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSelection=false): void {
+function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSelection=false,preserveDrafts=false): void {
   // Never discard an unsaved local draft while reloading remote data.
-  if (pending().length && statements.length) throw new Error('未保存の編集があるため再読み込みできません。');
-  const selected=preserveSelection&&active()?savedIds.get(active()!):undefined;
+  const drafts=pending();
+  if (drafts.length&&!preserveDrafts) throw new Error('未保存の編集があるため再読み込みできません。');
+  const selectedDraft=preserveSelection?active():undefined;
+  const selected=selectedDraft?savedIds.get(selectedDraft):undefined;
   const selectedYear=selected&&active()?conflictStorageYears.get(active()!):undefined;
-  statements.splice(0);
+  statements.splice(0,statements.length,...drafts);
   activeIndex=-1;
   for(const record of records) {
+    if(drafts.some(s=>savedIds.get(s)===record.id&&conflictStorageYears.get(s)===record.storageYear))continue;
     const statement=record.statement;
     rememberStorageConflict(record);
     if(liveVault?.hasCompleteRecords===false)scopedStatementBases.set(statement,structuredClone(record));
@@ -1251,7 +1253,7 @@ function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSele
     importedSignatures.set(statement,statementSignature(statement));
     statements.push(statement);
   }
-  if(statements.length){const index=selected?statements.findIndex(s=>savedIds.get(s)===selected&&conflictStorageYears.get(s)===selectedYear):-1;activeIndex=index>=0?index:0;}
+  if(statements.length){const index=selectedDraft&&drafts.includes(selectedDraft)?statements.indexOf(selectedDraft):selected?statements.findIndex(s=>savedIds.get(s)===selected&&conflictStorageYears.get(s)===selectedYear):-1;activeIndex=index>=0?index:0;}
   if(redraw)render();
 }
 function appendCloudRecordsKeepingDrafts(records:VaultRecordView[],redraw=true):void {
@@ -1361,7 +1363,7 @@ async function completeVaultOpening(vault:LiveVault,payrollHint?:PayrollCredenti
   if(!$('settings-view').classList.contains('hidden'))cardSettingsUi?.render();
   if(keepHome){homeUi?.syncWriteAvailability();markFinanceStartup('homeOnline');syncCloudGate();}
   else render();
-  if(!$('reports-view').classList.contains('hidden'))reportsUi?.render();
+  reportsUi?.refreshArchive();
   updateCloudStatus();
   persistVerifiedDisplayCache(vault,upgradeRaw?cached??undefined:undefined);
   if(!vault.recoveryOnly&&!vault.hasUnconfirmedSettings&&epoch===lockSequence&&liveVault===vault&&vault.unlocked)markFinanceStartup('oneDriveVerified');
@@ -1660,7 +1662,7 @@ async function refreshCloud(interactive=true):Promise<boolean> {
           if(pending().length&&pending().every(s=>importStaged.has(s)&&!savedIds.has(s)))appendCloudRecordsKeepingDrafts(current.records(),false);
           else replaceCloudRecords(current.records(),false);
         }
-        lastCloudCheckAt=Date.now();cloudRefreshing=false;if(!current.recoveryOnly&&startupDisplay)discardStartupDisplay(false);if(!same)render();void assetsUi?.refreshPayroll(current.payrollCredentialHint());updateCloudStatus();persistVerifiedDisplayCache(current);
+        lastCloudCheckAt=Date.now();cloudRefreshing=false;if(!current.recoveryOnly&&startupDisplay)discardStartupDisplay(false);if(!same)render();reportsUi?.refreshArchive();void assetsUi?.refreshPayroll(current.payrollCredentialHint());updateCloudStatus();persistVerifiedDisplayCache(current);
         return false;
       }finally{finishActivity('最新データを取得中');}
     }
@@ -1689,6 +1691,7 @@ async function refreshCloud(interactive=true):Promise<boolean> {
       if(!$('settings-view').classList.contains('hidden'))cardSettingsUi?.render();
     }
     lastCloudCheckAt=Date.now();
+    reportsUi?.refreshArchive();
     void assetsUi?.refreshPayroll(payrollHint);
     updateCloudStatus(keepStatementBaseline
       ?current.hasSettingsWriteRecovery?'設定の保存結果は未確認です。明細の下書きは保持しています。':'設定の保存結果を確認しました。明細の下書きは保持しています。'
@@ -1865,16 +1868,10 @@ function initReleaseHistoryNavigation():void {
 }
 
 function showView(view: FinanceView): void {
-  if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&!$('import-view').classList.contains('hidden')&&view!=='import'){
-    if(filesBusy||revisionBusy||batchBusy)return;
-    if(pending().length){
-      revisionBusy=true;render();
-      void promoteImportDrafts().then(()=>{revisionBusy=false;showView(view);}).catch(error=>operationResult(error instanceof Error?error.message:'年度明細を取得できませんでした。','bad')).finally(()=>{revisionBusy=false;render();});return;
-    }
-  }
-  if(view!=='manage'&&scopedManagerDraftBlocks())return;
-  if(scopedPage(view))navigationRequest++;
-  if(!scopedPage(view)&&liveVault?.unlocked&&!liveVault.hasCompleteRecords){afterCompleteOpening(()=>showView(view));return;}
+  if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&view!=='import'&&!$('import-view').classList.contains('hidden')&&(filesBusy||revisionBusy||batchBusy))return;
+  // Both editors retain their own drafts in the working collection. Navigation
+  // must not promote the vault or discard an edit just to show another page.
+  navigationRequest++;
   // Acquire the guard before any rerender or retract, even for routes that
   // bypass the sidebar click listener. This is navigation, not a manual pin.
   const sidebar=document.getElementById('finance-sidebar');
@@ -1911,7 +1908,7 @@ function showView(view: FinanceView): void {
   $('subscriptions-view').classList.toggle('hidden', view !== 'subscriptions');
   // The overview already shows the cloud state; avoid repeating the global banner.
   $('cloud-live-bar').classList.add('hidden');
-  for (const mode of ['home', 'import', 'manage', 'summary', 'analysis', 'subscriptions', 'reports', 'rules', 'assets', 'future', 'settings'] as const) {
+  for (const mode of FINANCE_VIEWS) {
     const nav = $<HTMLButtonElement>(`nav-${mode}`);
     nav.classList.toggle('active', view === mode);
     if (view === mode) nav.setAttribute('aria-current', 'page');
@@ -1938,7 +1935,6 @@ function showView(view: FinanceView): void {
   const content = document.querySelector<HTMLElement>('.workspace > .content');
   if (content) content.scrollTop = 0;
   window.scrollTo(0, 0);
-  saveLastView(sessionStorageSafe(), view);
 }
 
 function managerIndices(context?:AnalysisReportContext|null): number[] {
@@ -1988,9 +1984,9 @@ function renderManagerFilters(context?:AnalysisReportContext|null): number[] { /
   return indices;
 }
 let syncManagerPeriod:(()=>void)|undefined;
-const managerPeriodOptions=()=>({label:'請求月',today:localMonth(),all:()=>{if(managerIntentBlocks()||scopedManagerDraftBlocks())return;navigationRequest++;managerRequestedId=null;manageYear='all';manageMonth='all';selectVisibleManagerStatement();renderManager();}});
+const managerPeriodOptions=()=>({label:'請求月',today:localMonth(),all:()=>{if(managerIntentBlocks())return;navigationRequest++;managerRequestedId=null;manageYear='all';manageMonth='all';selectVisibleManagerStatement();renderManager();}});
 function manageChangePeriod(period:string):void {
-  if (!monthInRange(period,managerPeriodOptions())||managerIntentBlocks()||scopedManagerDraftBlocks()){syncManagerPeriod?.();return;}
+  if (!monthInRange(period,managerPeriodOptions())||managerIntentBlocks()){syncManagerPeriod?.();return;}
   navigationRequest++;managerRequestedId=null;manageYear=period.slice(0,4);manageMonth=period.slice(5);
   selectVisibleManagerStatement();renderManager();
 }
@@ -2071,7 +2067,7 @@ function updateManagerMerchantMetadata(control:HTMLElement,row:ImportRow,meta:Re
 async function openManagerRule(statement:ParsedStatement,row:ImportRow):Promise<void>{
   const vault=liveVault,storedId=savedIds.get(statement),epoch=lockSequence;
   const available=()=>liveVault===vault&&epoch===lockSequence&&!!vault?.unlocked&&!vault.recoveryOnly&&!!storedId&&savedIds.get(statement)===storedId&&active()===statement&&statement.rows.includes(row)&&!importStaged.has(statement)&&!conflictStorageYears.has(statement)&&!batchBusy&&!filesBusy&&!cloudRefreshing&&!rulesBusy&&!confirmationPending()&&!$('manage-view').classList.contains('hidden');
-  if(!available()||scopedManagerDraftBlocks())return;
+  if(!available())return;
   const before=matchingSortedRule(row.merchant,statement.cardId,sortedRules(rules()));
   const reuse=!!before&&editingRuleId===before.id&&ruleFormHasChanges();
   if(!reuse&&!await allowRuleReplacement())return;
@@ -2114,10 +2110,6 @@ function managerScope(years:readonly string[]):YearSelection {
   return {years:[manageYear]};
 }
 function managerScoped():boolean{return liveVault?.hasCompleteRecords===false;}
-function scopedManagerDraftBlocks():boolean{
-  if(!canWriteOnline()||cloudStartupRunning||!managerScoped()||!pending().some(s=>!importStaged.has(s))||!$('import-view').classList.contains('hidden'))return false;
-  operationResult('未保存の明細を先に保存または変更取消してください。','warn');return true;
-}
 function managedRecordBase(s:ParsedStatement):VaultRecordView|undefined{
   return managerScoped()?scopedStatementBases.get(s):liveVault?.readonlyRecords().find(record=>record.id===savedIds.get(s));
 }
@@ -2227,12 +2219,7 @@ function renderManager(): void {
   }else if(!cachedManagerDirty())cachedManagerDraft=null;
   $<HTMLButtonElement>('manage-manual-zero-open').disabled=false;
   const request=activeAnalysisDrilldown,base=(request||managerScoped())?analysisSourceProvider?.()??null:null;
-  // A dirty scoped editor pins its displayed snapshot until saved or discarded.
-  // Background rerenders must not replace mutable inputs with a fresh read.
-  const keepDrafts=managerScoped()&&pending().length>0;
-  const scoped:ReturnType<typeof scopedReportSource>|null=managerScoped()?(keepDrafts&&base
-    ?{source:{...base,records:statements.flatMap(s=>{const record=scopedStatementBases.get(s);return record?[record]:[];})}}
-    :scopedReportSource('manage',base,managerYearSelection)):null;
+  const scoped=managerScoped()?scopedReportSource('manage',base,managerYearSelection):null;
   if(scoped&&!scoped.source){
     $('manage-list-count').textContent='—';
     $('manage-content').classList.add('hidden');$('manage-empty').classList.remove('hidden');
@@ -2241,8 +2228,8 @@ function renderManager(): void {
     if(scoped.status&&scoped.status!=='年度明細を取得中…'&&scoped.retry){const retry=document.createElement('button');retry.type='button';retry.className='secondary-action';retry.textContent='再試行';retry.addEventListener('click',scoped.retry);message.append(retry);}
     $('manage-list').replaceChildren(message);syncManagerPeriod?.();return;
   }
-  if(scoped?.source&&!keepDrafts){
-    replaceCloudRecords(structuredClone([...scoped.source.records]),false,true);
+  if(scoped?.source){
+    replaceCloudRecords(structuredClone([...scoped.source.records]),false,true,true);
   }
   if(managerRequestedId){
     const index=statements.findIndex(s=>savedIds.get(s)===managerRequestedId);
@@ -2266,7 +2253,7 @@ function renderManager(): void {
   const indices = renderManagerFilters(context);
   $('manage-list-count').textContent = `${indices.length}件`;
   const managerList = $('manage-list');
-  if (!indices.includes(activeIndex)) activeIndex = indices[0] ?? -1;
+  if (!indices.includes(activeIndex)) activeIndex = indices.find(index=>hasUnsavedChanges(statements[index]!))??indices[0]??-1;
   managerList.replaceChildren();
   for (const index of indices) managerList.append(createStatementEntry(index, false));
   if (!indices.length) managerList.append(div('empty-list', activeAnalysisDrilldown?'この条件に一致する明細はありません。':manageProvisionalOnly?'暫定明細はありません。':statements.length?'この年月の明細はありません。':'明細がありません。'));
@@ -3514,11 +3501,12 @@ function sameImportBase(a:VaultRecordView|undefined,b:VaultRecordView|undefined)
   return !!a&&!!b&&canonical(a)===canonical(b);
 }
 function installImportEvidence(records:readonly VaultRecordView[],complete=false):void {
-  const selected=importActive(),drafts=importQueue().filter(hasUnsavedChanges);
+  const selected=importActive(),drafts=pending();
   let invalidated=false;
   // Never silently retarget an approved replacement. If promotion has already
   // happened, restore it as an unapproved draft against the new complete baseline.
   for(const draft of drafts){
+    if(!importStaged.has(draft))continue;
     const id=savedIds.get(draft);if(!id)continue;
     const matches=records.filter(r=>r.id===id);
     if(matches.length===1&&sameImportBase(scopedStatementBases.get(draft),matches[0]))continue;
@@ -3527,13 +3515,13 @@ function installImportEvidence(records:readonly VaultRecordView[],complete=false
   }
   statements.splice(0,statements.length,...drafts);
   for(const record of records){
-    if(drafts.some(d=>savedIds.get(d)===record.id))continue;
+    if(drafts.some(d=>savedIds.get(d)===record.id&&conflictStorageYears.get(d)===record.storageYear))continue;
     const r=structuredClone(record),s=r.statement;
     rememberStorageConflict(r);scopedStatementBases.set(s,structuredClone(r));savedIds.set(s,r.id);
     if(r.originalId)originalSaved.add(s);
     savedFingerprints.set(s,statementWorkingFingerprint(s));importedSignatures.set(s,statementSignature(s));statements.push(s);
   }
-  activeIndex=selected?statements.indexOf(selected):drafts.length?0:-1;
+  activeIndex=selected?statements.indexOf(selected):statements.findIndex(s=>importStaged.has(s));
   if(invalidated)throw new CloudEditCancelledError('差し替え対象が更新されました。取込待ちを再確認してください。');
 }
 async function prepareImportEvidence(incoming?:ParsedStatement):Promise<void>{
@@ -3553,6 +3541,9 @@ async function prepareImportEvidence(incoming?:ParsedStatement):Promise<void>{
  * Preserve draft/source identities and invalidate approval if a remote changed. */
 async function promoteImportDrafts():Promise<void>{
   const vault=liveVault;if(!vault?.unlocked||vault.hasCompleteRecords!==false)return;
+  // Full-mode mutations still require a complete editing baseline. Do not
+  // implicitly replace a separate manager draft during a multi-import save.
+  if(pending().some(s=>!importStaged.has(s)))throw new Error('明細管理の未保存編集を保存または変更取消してから実行してください。');
   const epoch=lockSequence;
   await vault.completeScopedOpening();
   if(vault!==liveVault||epoch!==lockSequence||!vault.unlocked||!vault.hasCompleteRecords)throw new CloudEditCancelledError('保管庫が変更されました。');
@@ -3957,7 +3948,7 @@ function bindManagerControls():void{
     window.scrollTo(0,analysisReturnPageY);
   });
   $('manage-drilldown-clear').addEventListener('click',()=>{
-    if(managerIntentBlocks()||scopedManagerDraftBlocks())return;
+    if(managerIntentBlocks())return;
     navigationRequest++;managerRequestedId=null;activeAnalysisDrilldown=null;drilldownRows.clear();activeIndex=-1;selectVisibleManagerStatement();renderManager();
     $('manage-back-analysis').classList.add('hidden');
   });
@@ -3975,7 +3966,7 @@ function bindManagerControls():void{
     });
   }
   $('manage-provisional-only').addEventListener('click',()=>{
-    if(managerIntentBlocks()||scopedManagerDraftBlocks())return;
+    if(managerIntentBlocks())return;
     navigationRequest++;managerRequestedId=null;manageProvisionalOnly=!manageProvisionalOnly;
     if(manageProvisionalOnly){manageYear='all';manageMonth='all';}
     selectVisibleManagerStatement();renderManager();
@@ -4036,7 +4027,7 @@ function init(): void {
   $('import-back-home').addEventListener('click',()=>showView('home'));
   $('assets-back-home').addEventListener('click',()=>showView('home'));
   $('nav-import').addEventListener('click',()=>showView('import'));
-  $('nav-manage').addEventListener('click',()=>{if(scopedManagerDraftBlocks())return;manageReturnToSummary=false;activeAnalysisDrilldown=null;showView('manage');});
+  $('nav-manage').addEventListener('click',()=>{manageReturnToSummary=false;activeAnalysisDrilldown=null;showView('manage');});
   $('nav-summary').addEventListener('click',()=>showView('summary'));
   $('nav-analysis').addEventListener('click',()=>showView('analysis'));
   $('nav-reports').addEventListener('click',()=>showView('reports'));
@@ -4180,7 +4171,7 @@ function init(): void {
     openPayrollSettings:()=>{homeNavigationPending=true;showView('settings');const panel=document.getElementById('settings-payroll-disclosure') as HTMLDetailsElement|null;if(panel){panel.open=true;panel.scrollIntoView({block:'start'});}},
     openBalanceAccount:id=>{homeNavigationPending=true;showView('assets');document.querySelector(`[data-balance-account="${id}"]`)?.scrollIntoView({block:'start'});},
     openOneTimeMovements:()=>{homeNavigationPending=true;showView('assets');document.getElementById('assets-once-title')?.scrollIntoView({block:'start'});},
-    openFundingMovement:snapshot=>{if(homeVisible())homeNavigationPending=true;showView('assets');assetsUi?.openFundingMovement(snapshot);},navigate:(destination,recordId,period)=>{const navigate=()=>{
+    openFundingMovement:snapshot=>{if(homeVisible())homeNavigationPending=true;showView('assets');assetsUi?.openFundingMovement(snapshot);},navigate:(destination,recordId,period)=>{
     activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();
     if(destination==='manage'&&recordId){
       const record=(cacheOnly()?cachedHomeSource():scopedReportSource('home',homeSource(),vault=>homeYearSelection(vault.assetSettings(),openingDay(),vault.merchantRules().some(rule=>!!rule.fixedCost)))).source?.records.find(item=>item.id===recordId);
@@ -4189,7 +4180,7 @@ function init(): void {
     }
     if(destination==='summary'&&period)summaryUi?.setPeriod(period);
     homeNavigationPending=true;showView(destination);
-  };if(scopedPage(destination))navigate();else afterCompleteOpening(navigate);},saveMizuhoFunding:async(month,done,snapshot)=>{
+  },saveMizuhoFunding:async(month,done,snapshot)=>{
     if(!liveVault?.unlocked||!canWriteOnline())throw new Error('OneDrive保管庫を解除してください。');
     const vault=liveVault,epoch=lockSequence;
     await vault.setMizuhoFundingChecked(month,done,snapshot);
@@ -4562,7 +4553,6 @@ function init(): void {
   // Every fresh app load starts on Home, regardless of the prior tab route.
   showView('home');
   void refreshVaultControls();
-  render();
   document.documentElement.dataset.financeReady='true';
   void startCloud();
   let focusChecking=false;
@@ -4584,6 +4574,7 @@ function init(): void {
             lastCloudCheckAt=Date.now();
             if(!hasInterruptionRisk(refreshInterruptionState())){
               if($('cloud-live-status').textContent!=='解除済み')updateCloudStatus();
+              reportsUi?.refreshArchive();
               void assetsUi?.refreshPayroll(vault.payrollCredentialHint());
             }
           }

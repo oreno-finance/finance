@@ -29,7 +29,7 @@ test('silent errors distinguish user interaction from offline, timeout and servi
   assert.equal(classifyMicrosoftAuthError({errorCode:'unexpected'}),'unknown');
 });
 
-test('concurrent silent renewals share one pending request; expiry governs short memory reuse',async()=>{
+test('concurrent silent renewals share one pending request; expiry governs memory reuse',async()=>{
   let now=100000,count=0,release;
   const jobs=new MicrosoftTokenRequests(()=>now);
   const pending=new Promise(resolve=>{release=resolve;});
@@ -38,6 +38,8 @@ test('concurrent silent renewals share one pending request; expiry governs short
   assert.equal(count,0);
   release({accessToken:'fresh',expiresOn:new Date(now+120000)});
   assert.deepEqual((await Promise.all(calls)).map(r=>r.accessToken),Array(5).fill('fresh'));
+  now+=29999;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
+  now++;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
   now+=29999;assert.equal((await get()).accessToken,'fresh');assert.equal(count,1);
   now++;assert.equal((await get()).accessToken,'renewed');assert.equal(count,2);
   now+=4999;await get();assert.equal(count,2);
@@ -247,7 +249,15 @@ test('silent SSO verifies the pinned account, refuses missing identity and disca
   const success=async()=>({account:one,accessToken:'fixture-token'});let calls=0;
   const run=()=>{calls++;return success();};
   assert.equal(await restoreMicrosoftSession('',run,()=>{}),null);assert.equal(calls,0);
-  assert.equal(await restoreMicrosoftSession(one.homeAccountId,run,()=>{}),one);
+  assert.equal((await restoreMicrosoftSession(one.homeAccountId,run,()=>{})).account,one);
+  const now=Date.now(),jobs=new MicrosoftTokenRequests(()=>now);
+  const result={account:one,accessToken:'fixture-restored',expiresOn:new Date(now+3600000)};
+  jobs.reuse('one',result);
+  let acquired=0;const acquire=async()=>{acquired++;return {...result,accessToken:'fixture-new'};};
+  assert.equal((await jobs.acquire('one',false,acquire,()=>{})).accessToken,'fixture-restored');
+  assert.equal(acquired,0);
+  jobs.rejectToken('one');jobs.reuse('one',result);
+  assert.equal((await jobs.acquire('one',false,acquire,()=>{})).accessToken,'fixture-new');assert.equal(acquired,1);
   assert.equal(await restoreMicrosoftSession(two.homeAccountId,run,()=>{}),null);
   assert.equal(await restoreMicrosoftSession(one.homeAccountId,async()=>({account:one,accessToken:''}),()=>{}),null);
   let signedOut=false;

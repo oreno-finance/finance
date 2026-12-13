@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout complete Git history
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified GitHub tag on 2026-11-22
@@ -40,6 +41,7 @@ jobs:
           node-version: '22'
           cache: npm
       - name: Install dependencies from locked versions
+        if: github.event_name != 'schedule'
         run: npm ci
       - name: Inspect tracked source before building
         if: github.event_name != 'schedule'
@@ -78,20 +80,38 @@ jobs:
             ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb \
             git --redact --no-banner --log-opts="$range" .
       - name: Audit dependencies for high and critical vulnerabilities
-        run: npm audit --audit-level=high
+        env:
+          FINANCE_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && git diff --quiet "$FINANCE_PR_BASE_SHA" "$GITHUB_SHA" -- package.json package-lock.json; then
+            echo "Dependency manifests unchanged; dependency audit runs on main and weekly."
+          else
+            npm audit --audit-level=high
+          fi
+      - name: Check exact previously verified PR merge tree
+        id: previous
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FINANCE_PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/reuse-ci-result.mjs reuse
       - name: Build once, typecheck and run regressions
         if: github.event_name != 'schedule'
         run: |
-          npm test
+          if [ "${{ steps.previous.outputs.verified }}" = "true" ]; then
+            npm run build
+          else
+            npm test
+          fi
           npm run verify:cloud
       - name: Install pinned Playwright in an isolated Python environment
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && steps.previous.outputs.verified != 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/finance-playwright"
           "$RUNNER_TEMP/finance-playwright/bin/python" -m pip install --disable-pip-version-check playwright==1.57.0
           "$RUNNER_TEMP/finance-playwright/bin/python" -m playwright install --with-deps chromium
       - name: Exercise real desktop and mobile interactions (headless Chromium)
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && steps.previous.outputs.verified != 'true'
         run: |
           "$RUNNER_TEMP/finance-playwright/bin/python" tests/e2e/run.py --parallel
       - name: Audit actual published files
@@ -103,6 +123,21 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb \
             dir --redact --no-banner dist
+      - name: Record fully verified PR merge tree
+        id: receipt
+        if: github.event_name == 'pull_request'
+        env:
+          FINANCE_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FINANCE_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/reuse-ci-result.mjs record
+      - name: Preserve successful PR verification receipt
+        if: github.event_name == 'pull_request' && steps.receipt.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (same pin used by upload-pages-artifact v4)
+        with:
+          name: finance-tested-tree-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/finance-ci-receipt.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload exactly the audited Pages build
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4

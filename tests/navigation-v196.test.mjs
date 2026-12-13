@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const root=new URL('../',import.meta.url);
 const html=readFileSync(new URL('public/index.html',root),'utf8');
-const css=readFileSync(new URL('public/styles/layout-v196.css',root),'utf8');
+const css=readFileSync(new URL('public/styles/import-workspace.css',root),'utf8');
 const js=readFileSync(new URL('src/main.ts',root),'utf8');
 test('sidebar supports desktop collapse, persistent accessibility labels, and distinct icons',()=>{
   assert.match(html,/id="sidebar-collapse-toggle"[^>]*aria-expanded="true"/);

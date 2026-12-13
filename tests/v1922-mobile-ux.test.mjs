@@ -1,15 +1,14 @@
 import {shippedSheet} from './helpers/css-loading.mjs';
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const root=new URL('../',import.meta.url);
 const read=path=>readFileSync(new URL(path,root),'utf8');
 const main=read('src/main.ts'), html=read('public/index.html');
-const css=read('public/styles/mobile-finish-v1922.css');
+const css=read('public/styles/mobile-polish.css');
 
 test('startup always opens Home, including when OneDrive is unavailable',()=>{
-  assert.match(main,/\bshowView\('home'\);\s*void refreshVaultControls\(\);\s*render\(\);/);
+  assert.match(main,/\bshowView\('home'\);/);
   const startup=main.split('async function startCloud()')[1].split('async function refreshCloud(')[0];
   assert.doesNotMatch(startup,/showView\('settings'\)/);
   assert.doesNotMatch(main,/showView\(lastView/);
@@ -44,14 +43,14 @@ test('analysis money stays on one line within horizontal-scrolling table',()=>{
 });
 test('dark mobile CSV/PDF button and monthly report quality warning are low-glare',()=>{
   assert.doesNotMatch(css,/#pdf-pane \.dropzone/);
-  assert.match(read('public/styles/mobile-v151.css'),/background:var\(--finance-action-fill\)!important/);
+  assert.match(read('public/styles/mobile-controls.css'),/background:var\(--finance-action-fill\)!important/);
   assert.match(read('public/styles/style.css'),/:root\[data-theme="dark"\]\{--finance-action-fill:#347f72/);
   assert.match(css,/:root\[data-theme="dark"\] \.reports-quality\{/);
   assert.match(css,/background:#3a3229/);
 });
 test('new presentation overrides are last and copied into production',()=>{
-  assert.ok(styleOrder.indexOf("navigation-polish-v1916.css") < styleOrder.indexOf("mobile-finish-v1922.css"));
+
   assert.match(html,/href="\.\/styles\/app\.css"/);
-  assert.equal(read('public/styles/mobile-finish-v1922.css'),shippedSheet('mobile-finish-v1922.css'));
+  assert.equal(read('public/styles/mobile-polish.css'),shippedSheet('mobile-polish.css'));
   assert.equal(read('public/index.html'),read('dist/index.html'));
 });

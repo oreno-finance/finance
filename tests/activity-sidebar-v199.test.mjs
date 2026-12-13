@@ -5,7 +5,7 @@ import {showActivity,finishActivity,simpleActivity} from '../dist/src/ui/activit
 const read=path=>readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
 
 test('sidebar text is a single nowrap layer and all icons keep a fixed horizontal rail',()=>{
- const html=read('public/index.html'),css=read('public/styles/layout-v196.css');
+ const html=read('public/index.html'),css=read('public/styles/import-workspace.css');
  for(const id of ['home','import','manage','summary','analysis','subscriptions','reports','rules','assets','future','settings']){
   const tag=html.match(new RegExp(`id="nav-${id}"[^>]*>[\\s\\S]*?<span class="nav-text">([^<]+)</span>`));
   assert.ok(tag,`the ${id} label must be wrapped independently of its SVG`);
@@ -21,7 +21,7 @@ test('sidebar text is a single nowrap layer and all icons keep a fixed horizonta
 });
 
 test('only the floating bottom-right card owns global save and loading feedback',()=>{
- const html=read('public/index.html'),css=read('public/styles/activity-v199.css');
+ const html=read('public/index.html'),css=read('public/styles/activity.css');
  const main=read('src/main.ts'),cards=read('src/ui/card-settings.ts');
  const assets=read('src/ui/assets-settings.ts'),cloud=read('src/cloud/cloud-settings.ts');
  const reports=read('src/ui/monthly-reports.ts'),subs=read('src/ui/subscriptions.ts');

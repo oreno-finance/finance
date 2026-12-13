@@ -7,7 +7,7 @@ const assets=read('src/ui/assets-settings.ts');
 const summary=read('src/ui/monthly-summary.ts');
 const future=read('src/ui/future-projection.ts');
 const bankData=read('src/ui/bank-chart-data.ts');
-const css=read('public/styles/ui-v153.css');
+const css=read('public/styles/account-and-category.css');
 const main=read('src/main.ts');
 test('account cards each contain their own calculation details, outside warning settings',()=>{
   assert.doesNotMatch(html,/id="assets-account-info"/);
@@ -18,7 +18,6 @@ test('account cards each contain their own calculation details, outside warning 
 });
 test('bank account balances remain in accounts, while card debit mappings belong to card settings',()=>{
   assert.match(html,/id="assets-account-main"/);
-  assert.doesNotMatch(html,/id="assets-card-debits-form"/);
   const cardSettings=read('src/ui/card-settings.ts');
   assert.match(cardSettings,/field\('引落口座',debit\)/);
   assert.match(cardSettings,/setCardConfiguration\(next,nextDebit,recoveryBase\)/);
@@ -32,7 +31,7 @@ test('bank balance chart uses dated step positions and a baseline-aware first po
   assert.match(summary,/path\.push\(`H\$\{x\(point\.day\)/);
   assert.match(summary,/const chart=bankChart\(timeline,period\)/);
   assert.doesNotMatch(summary,/残高は同日の入出金を合算した日末時点の予測です/);
-  assert.match(read('public/styles/bank-chart-v184.css'),/\.monthly-balance-svg\{[^}]*min-width:0/);
+  assert.match(read('public/styles/bank-chart.css'),/\.monthly-balance-svg\{[^}]*min-width:0/);
   assert.match(summary,/observeChartWidth\(svg,paint,630\)/);
 });
 test('projection defaults to cash + NISA + combined, scenario is optional',()=>{

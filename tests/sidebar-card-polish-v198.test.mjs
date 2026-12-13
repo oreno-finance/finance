@@ -8,7 +8,7 @@ const root=new URL('../',import.meta.url);
 const file=path=>readFileSync(new URL(path,root),'utf8');
 
 test('sidebar has a delayed, temporary mouse peek, with hover-only animation and reduced-motion support',()=>{
- const source=file('src/main.ts'),css=file('public/styles/layout-v196.css');
+ const source=file('src/main.ts'),css=file('public/styles/import-workspace.css');
  assert.match(source,/function scheduleDesktopMenuPeek\(\):void/);
  assert.match(source,/window\.setTimeout\([\s\S]*?,340\)/);
  assert.match(source,/event\.pointerType==='mouse'/);
@@ -17,7 +17,7 @@ test('sidebar has a delayed, temporary mouse peek, with hover-only animation and
  assert.match(source,/function clearDesktopMenuPeek\(preserveManualTransition=false\):void[\s\S]*?classList\.remove\('nav-peeking','nav-peek-closing'\)/);
  assert.match(css,/\.app-shell\.nav-collapsed/);
  assert.match(css,/transition:width 320ms/);
- assert.match(file('public/styles/layout-v1911.css'),/@keyframes finance-peek-open/);
+ assert.match(file('public/styles/import-preview-layout.css'),/@keyframes finance-peek-open/);
  assert.match(css,/@media\(prefers-reduced-motion:reduce\)/);
  // Storing a collapsed preference must only happen from an explicit toggle, never a peek.
  const peekBody=source.split('function scheduleDesktopMenuPeek():void {')[1].split('/** Mobile disclosure')[0];

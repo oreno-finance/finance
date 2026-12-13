@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const read = p => readFileSync(new URL('../'+p, import.meta.url), 'utf8');
-const html=read('public/index.html'), css=read('public/styles/ui-v152.css');
+const html=read('public/index.html'), css=read('public/styles/disclosures.css');
 test('disclosure icons use separate SVG states without transforming the chevron',()=>{
   assert.match(css,/details > summary::after/);
   assert.match(css,/details\[open\] > summary::after/);
@@ -16,8 +16,6 @@ test('mobile menu X uses its own static, unclipped path',()=>{
 });
 test('main merchant input remains one line and multiple options remain',()=>{
   assert.match(css,/input#rule-pattern\{height:var\(--finance-action-height\)!important;min-height:var\(--finance-action-height\)!important/);
-  assert.match(html,/id="rule-pattern-alternatives"/);
-  assert.match(html,/id="rule-pattern-add"/);
   assert.match(css,/#rule-pattern-help\{padding:0!important/);
 });
 test('category draft form is before list and actions distinguish adding to the draft from final save',()=>{

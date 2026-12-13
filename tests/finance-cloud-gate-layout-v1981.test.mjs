@@ -20,17 +20,13 @@ test('one canonical heading and subtitle exists for all ten data routes',()=>{
 });
 
 test('the disconnected view hides original headings and gives every page full width',()=>{
-  const css=read('public/styles/cloud-gate-v1980.css');
-  const module=read('src/ui/cloud-gate.ts');
+  const css=read('public/styles/cloud-gate.css');
   const main=read('src/main.ts');
   assert.match(css,/finance-cloud-gated > :not\(\.finance-cloud-gate\)/);
   assert.match(css,/\.finance-cloud-gate\{[^}]*width:100%;max-width:none!important/s);
   assert.match(css,/\.finance-cloud-gate-panel\{[^}]*width:100%;max-width:none/s);
   assert.match(css,/#import-view\.finance-cloud-gated:not\(\.hidden\)/);
   assert.match(css,/#assets-page/);
-  assert.match(module,/view\.prepend\(gate\)/);
-  assert.match(module,/gate\.replaceChildren\(heading,panel\)/);
-  assert.match(module,/if\(!blocked\)\{gate\?\.remove\(\);continue;\}/);
   assert.match(main,/syncFinanceCloudGates\(\{/);
   assert.doesNotMatch(main,/maxWidth\s*=\s*650/);
 });
@@ -46,7 +42,7 @@ test('locked and checking states preserve an explicit accessible title and safe 
 });
 
 test('only the disconnected manager stops stretching; authenticated scroll rules stay intact',()=>{
-  const gateCss=read('public/styles/cloud-gate-v1980.css');
+  const gateCss=read('public/styles/cloud-gate.css');
   const appCss=read('public/styles/app.css');
   assert.match(gateCss, /@media \(min-width:981px\) \{\s*#manage-view\.finance-cloud-gated:not\(\.hidden\) \{\s*flex:0 0 auto!important;/s);
   assert.match(appCss, /#manage-view \.manage-index > \.statement-list \{[^}]*overflow-y:auto!important;/s);
@@ -56,7 +52,7 @@ test('only the disconnected manager stops stretching; authenticated scroll rules
 
 test('checking takes precedence over locked on every page, then manual unlock returns',async()=>{
   const {syncFinanceCloudGates}=await import('../dist/src/ui/cloud-gate.js');
-  const node=(tag)=>({tag,dataset:{},classList:{toggle(){}},children:[],textContent:'',append(...items){this.children.push(...items);},prepend(item){this.children.unshift(item);},replaceChildren(...items){this.children=items;},setAttribute(){},addEventListener(_,fn){this.click=fn;},querySelector(){return this.children.find(x=>x.className==='finance-cloud-gate')??null;}});
+  const node=(tag)=>({tag,dataset:{},classList:{toggle(){},contains(name){return name==='hidden'&&this.hidden===true;}},children:[],textContent:'',append(...items){this.children.push(...items);},prepend(item){this.children.unshift(item);item.remove=()=>{this.children=this.children.filter(n=>n!==item);};},replaceChildren(...items){this.children=items;},setAttribute(){},addEventListener(_,fn){this.click=fn;},querySelector(){return this.children.find(x=>x.className==='finance-cloud-gate')??null;}});
   const roots=new Map(pages.map(id=>[id,node()]));const old=globalThis.document;
   globalThis.document={getElementById:id=>roots.get(id),createElement:node,createTextNode:text=>({textContent:text,children:[]})};
   const flatten=n=>[n,...n.children.flatMap(flatten)];let unlocks=0,retries=0,settings=0;
@@ -85,6 +81,15 @@ test('checking takes precedence over locked on every page, then manual unlock re
     syncFinanceCloudGates({...base,checking:false,locked:false,notice:{kind:'network',message:'通信失敗'}});
     for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.className),['save-action','secondary-action','secondary-action']);buttons[0].click();buttons[2].click();}
     assert.equal(retries,pages.length);assert.equal(settings,pages.length);
+    // Navigate between two blocked pages: only the visible page needs its DOM.
+    for(const [id,root] of roots)root.classList.hidden=id!=='home-view';
+    syncFinanceCloudGates({...base,checking:false});
+    assert.deepEqual([...roots].filter(([,root])=>root.querySelector()).map(([id])=>id),['home-view']);
+    roots.get('home-view').classList.hidden=true;roots.get('manage-view').classList.hidden=false;
+    syncFinanceCloudGates({...base,checking:false});
+    assert.deepEqual([...roots].filter(([,root])=>root.querySelector()).map(([id])=>id),['manage-view']);
+    // Restore the synthetic all-visible fixture for the remaining cases.
+    for(const root of roots.values())root.classList.hidden=false;
     syncFinanceCloudGates({...base,checking:false,locked:false});
     for(const root of roots.values()){assert.deepEqual(flatten(root).filter(n=>n.tag==='button').map(n=>n.textContent),['設定を開く']);}
     syncFinanceCloudGates({...base,checking:false,locked:false,recovery:true});

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 const html=readFileSync('public/index.html','utf8');
 const main=readFileSync('src/main.ts','utf8');
 const cloud=readFileSync('src/cloud/cloud-settings.ts','utf8');
-const css=readFileSync('public/styles/settings-cleanup.css','utf8');
+const css=readFileSync('public/styles/settings-layout.css','utf8');
 
 test('settings shows OneDrive above Payroll without duplicating the sections',()=>{
   const settings=html.slice(html.indexOf('id="settings-view"'),html.indexOf('<footer>'));

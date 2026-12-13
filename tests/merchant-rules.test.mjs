@@ -114,9 +114,13 @@ class FakeGraph {
 }
 
 test('LiveVault syncs encrypted rule file, auto-merges independent device additions and leaves annual files alone',async()=>{
-  const store=new Map();const a=new LiveVault(new FakeGraph(store)),b=new LiveVault(new FakeGraph(store));
+  const store=new Map(),graph=new FakeGraph(store);const a=new LiveVault(graph),b=new LiveVault(new FakeGraph(store));
   await a.create(secret);await b.unlock(secret);
   await a.upsertMerchantRule(item('rule-1','AMAZON','Amazon'));
+  const before=structuredClone(store.get('rules')),read=graph.readMerchantRules;
+  graph.readMerchantRules=async()=>{throw new Error('unexpected remote read for unchanged rules');};
+  try{await a.upsertMerchantRule(item('rule-1','AMAZON','Amazon'));}finally{graph.readMerchantRules=read;}
+  assert.deepEqual(store.get('rules'),before,'unchanged rules must not create a new revision');
   await b.upsertMerchantRule(item('rule-2','SEVEN','セブン'));
   assert.equal(store.has('rules'),true);
   assert.equal(store.get('rules').text.includes('AMAZON'),false);

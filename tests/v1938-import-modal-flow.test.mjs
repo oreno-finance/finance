@@ -6,8 +6,8 @@ import vm from 'node:vm';
 const source=readFileSync(new URL('../dist/src/main.js',import.meta.url),'utf8');
 const sourceTs=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
 const markup=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-const css=readFileSync(new URL('../public/styles/import-v192.css',import.meta.url),'utf8');
-const draftCss=readFileSync(new URL('../public/styles/points-workspace-v1914.css',import.meta.url),'utf8');
+const css=readFileSync(new URL('../public/styles/import.css',import.meta.url),'utf8');
+const draftCss=readFileSync(new URL('../public/styles/points-and-inputs.css',import.meta.url),'utf8');
 const handleFilesSource=source.slice(source.indexOf('function importBatchIsClean('),source.indexOf('const THEME_KEY =',source.indexOf('function importBatchIsClean(')));
 
 function createHarness({accept=()=>true,decode=()=>'',parse=()=>({}),pdf=()=>({})}={}){
@@ -37,7 +37,7 @@ test('first upload and later modal use one file input; modal never overlays the 
   assert.match(markup,/id="import-add-open"/);
   assert.doesNotMatch(markup,/id="entry-accordion"/);
   assert.doesNotMatch(draftCss,/#entry-accordion|position:absolute;z-index:5/);
-  assert.match(readFileSync(new URL('../public/styles/cloud-gate-v1980.css',import.meta.url),'utf8'),/\.finance-modal::backdrop/);
+  assert.match(readFileSync(new URL('../public/styles/cloud-gate.css',import.meta.url),'utf8'),/\.finance-modal::backdrop/);
   assert.match(sourceTs,/\$\('import-dialog-content'\)\.append\(\$\('import-upload-panel'\)\)/);
   assert.match(sourceTs,/\$\('import-inline-entry'\)\.append\(\$\('import-upload-panel'\)\)/);
 });

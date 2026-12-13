@@ -97,7 +97,7 @@ test('Phase 4B: 同期後は表示中の画面だけ一度描画し、給与同�
   const ctx=vm.createContext({initialPayrollVault:null,cacheOnly:()=>false,traceFinanceOperation,filesBusy:false,revisionBusy:false,$:id=>({classList:{contains:()=>id!==visible}}),
     liveVault:vault,vaultDiscoveryCompleted:true,cloudStartupRunning:false,currentModal:null,cloudRefreshing:false,lastCloudCheckAt:Date.now(),lockSequence:0,browserKeyContext:()=>null,liveVaultRememberContext:null,scopeReadGuard:()=>()=>{},openingDay:()=>new Date().toLocaleDateString('sv-SE'),pageReads:new Map(),renderDuringCloudRefresh:false,startupDisplay:null,confirmedScopeLoss:()=>false,assertRefreshSafe(){},refreshInterruptionState:()=>({busy:[],unsaved:[]}),pending:()=>[],
     renderRules:()=>counts.rules++,assetsUi:{render:()=>counts.assets++,refreshPayroll:async()=>{counts.payroll++;}},
-    cardSettingsUi:{render:()=>counts.cards++},futureUi:{render:()=>counts.future++},homeUi:{render:()=>counts.home++,renderFundingHistory:()=>counts.fundingHistory++},summaryUi:null,analysisUi:null,subscriptionsUi:null,
+    cardSettingsUi:{render:()=>counts.cards++},futureUi:{render:()=>counts.future++},homeUi:{render:()=>counts.home++,renderFundingHistory:()=>counts.fundingHistory++},summaryUi:null,analysisUi:null,subscriptionsUi:null,reportsUi:null,
     syncCloudGate(){},updateCloudStatus(){},persistVerifiedDisplayCache:()=>counts.cache++});
   vm.runInContext(render+refresh+'\nthis.doRefresh=refreshCloud;this.replaceCloudRecords=()=>render();',ctx);
   ctx.cloudStartupRunning=true;await assert.rejects(ctx.doRefresh(),/保管庫を確認中/);ctx.cloudStartupRunning=false;

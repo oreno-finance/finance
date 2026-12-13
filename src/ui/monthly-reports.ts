@@ -11,7 +11,7 @@ import {monthNavigator,localMonth} from './period-navigator.js';
 import { pointBenefitsSection,archivedPointCoverage } from './point-benefits.js';
 
 type ReportComparisonState='unchecked'|'checking'|'unchanged'|'changed'|'unavailable';
-export interface MonthlyReportsUi { render():void; refreshSource():void; openPeriod(period:string):void; reset():void; isBusy():boolean; isDirty():boolean }
+export interface MonthlyReportsUi { render():void; refreshSource():void; refreshArchive():void; openPeriod(period:string):void; reset():void; isBusy():boolean; isDirty():boolean }
 interface ReportSource {source:MonthlySource|null;status?:string;retry?:()=>void}
 export interface MonthlyReportsDeps { source(period:string):ReportSource; vault():LiveVault|null }
 const today=localMonth;
@@ -67,20 +67,23 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
   const root=document.getElementById('reports-content');if(!root)throw new Error('月次レポート画面がありません。');
   const container:HTMLElement=root;
   let selected=today();let loadedPeriod='';let archive:MonthlyReportDocument|null=null;
-  let periods:string[]=[];let archiveYear=today().slice(0,4);let busy=false;let saving=false;let message='';let draft='';let chosenRevision:string|null=null;
+  let periods:string[]=[];let listValid=false;let listRevision=0;let archiveYear=today().slice(0,4);let busy=false;let saving=false;let message='';let draft='';let chosenRevision:string|null=null;
   let request=0;let comparisonRequest=0;let comparison:ReportComparisonState='unchecked';let loadFailed=false;let draftConflict=false;
   const confirmationOwner={};
   const drafts=new Map<string,{note:string;revision:string|null;baseNote:string}>();
   const active=()=>deps.vault()?.unlocked===true;
-  function reset():void {++request;cancelConfirmation(confirmationOwner);selected=today();archiveYear=selected.slice(0,4);loadedPeriod='';archive=null;periods=[];busy=false;saving=false;message='';draft='';comparison='unchecked';++comparisonRequest;loadFailed=false;draftConflict=false;chosenRevision=null;drafts.clear();container.replaceChildren();}
+  function reset():void {++request;cancelConfirmation(confirmationOwner);selected=today();archiveYear=selected.slice(0,4);loadedPeriod='';archive=null;periods=[];listValid=false;++listRevision;busy=false;saving=false;message='';draft='';comparison='unchecked';++comparisonRequest;loadFailed=false;draftConflict=false;chosenRevision=null;drafts.clear();container.replaceChildren();}
   async function fetch():Promise<void>{
     return traceFinanceOperation('report-read',async()=>{
     const vault=deps.vault();if(!vault?.unlocked||busy)return;
-    const period=selected,id=++request;busy=true;message='';loadFailed=false;showActivity('月次レポートを読み込み中…','working');render();
+    const period=selected,id=++request,revision=listRevision,needList=!listValid;busy=true;message='';loadFailed=false;showActivity('月次レポートを読み込み中…','working');render();
     try{
-      const [list,document]=await vault.loadArchivedReports(period);
+      const [list,document]=needList?await vault.loadArchivedReports(period):[null,await vault.loadArchivedReport(period)] as const;
       if(id!==request||vault!==deps.vault()||!vault.unlocked)return;
-      periods=list;archive=document;loadedPeriod=selected;
+      if(list){periods=list;listValid=revision===listRevision;}
+      if(document&&!periods.includes(period))periods=[period,...periods].sort().reverse();
+      if(!document)periods=periods.filter(item=>item!==period);
+      archive=document;loadedPeriod=selected;
       if(drafts.get(selected)?.note===(document?.current.note??''))drafts.delete(selected);
       const held=drafts.get(selected);
       const remoteNote=document?.current.note??'';
@@ -126,13 +129,20 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     try {
       const result=deps.source(period),source=result.source;
       if(!source){if(valid()){comparison=result.status&&!result.retry?'checking':'unavailable';syncSourceNotice();}return;}
+      const {records,...inputs}=source;
+      // Vault read views are deeply frozen. Other sources retain the existing
+      // snapshot comparison; mutable settings and Payroll are compared by value.
+      const inputsBefore=Object.isFrozen(records)?JSON.stringify(inputs):null;
       const snapshot=reportSnapshot(period,source);
       const hash=await snapshotHash(snapshot);
       if(!valid())return;
       // Source updates normally start a new comparison through render(). Also
       // reject a changed snapshot when a source update has not rendered yet.
       const latest=deps.source(period).source;
-      if(!latest||JSON.stringify(reportSnapshot(period,latest))!==JSON.stringify(snapshot)){
+      const unchanged=latest&&inputsBefore!==null&&latest.records===records&&(()=>{
+        const {records:_,...next}=latest;return JSON.stringify(next)===inputsBefore;
+      })();
+      if(!latest||!unchanged&&JSON.stringify(reportSnapshot(period,latest))!==JSON.stringify(snapshot)){
         comparison='unavailable';syncSourceNotice();return;
       }
       comparison=hash===revision.sourceHash?'unchanged':'changed';syncSourceNotice();
@@ -210,6 +220,10 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
       const details=container.querySelector<HTMLDetailsElement>('details.reports-live-preview');if(details)details.open=wasOpen;
     }
   }
+  function refreshArchive():void{
+    listValid=false;++listRevision;
+    if(active()&&!busy&&!document.getElementById('reports-view')?.classList.contains('hidden'))void fetch();
+  }
   function render():void{
     const openDetails=renderedPeriod===selected?Array.from(container.querySelectorAll<HTMLDetailsElement>('details.reports-detail')).map(node=>node.open):[];
     renderedPeriod=selected;container.replaceChildren();
@@ -217,7 +231,7 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     const top=el('div','reports-controls');
     const choosePeriod=(period:string)=>{if(selectPeriod(period))void fetch();};
     const nav=monthNavigator(selected,choosePeriod,{label:'レポート対象年月',min:'1900-02',max:'2199-12',today:today()});
-    const refresh=button(busy&&!saving&&loadedPeriod!==selected?'取得中…':'最新を取得',()=>{if(!refresh.isConnected||busy)return;const result=loadedPeriod===selected&&!loadFailed?liveSource():null;if(result?.retry){result.retry();return;}void fetch();});
+    const refresh=button(busy&&!saving&&loadedPeriod!==selected?'取得中…':'最新を取得',()=>{if(!refresh.isConnected||busy)return;const result=loadedPeriod===selected&&!loadFailed?liveSource():null;if(result?.retry){result.retry();return;}refreshArchive();});
     refresh.disabled=busy;
     if(saving)for(const control of nav.querySelectorAll<HTMLInputElement|HTMLButtonElement>('button,input'))control.disabled=true;
     top.append(nav,refresh);container.append(top,el('p','reports-purpose','保存時点の収支・メモを記録'));
@@ -235,6 +249,7 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
       else if(!busy)void fetch();
       return;
     }
+    if(!listValid&&!busy&&!loadFailed){void fetch();return;}
     if(periods.length){
       const years=[...new Set(periods.map(period=>period.slice(0,4)))].sort().reverse();
       if(!years.includes(archiveYear))archiveYear=years.includes(selected.slice(0,4))?selected.slice(0,4):years[0]!;
@@ -321,6 +336,6 @@ export function initMonthlyReports(deps:MonthlyReportsDeps):MonthlyReportsUi {
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))return;
     selectPeriod(period);
   }
-  return {render:()=>{render();if(archive&&!busy)void compareSource();},refreshSource:()=>{refreshSource();if(archive&&!busy)void compareSource();},openPeriod,reset,
+  return {render:()=>{render();if(archive&&!busy)void compareSource();},refreshSource:()=>{refreshSource();if(archive&&!busy)void compareSource();},refreshArchive,openPeriod,reset,
     isBusy:()=>busy||confirmationPending(confirmationOwner),isDirty:()=>drafts.size>0};
 }

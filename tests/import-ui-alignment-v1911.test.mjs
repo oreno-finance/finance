@@ -1,14 +1,13 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const html=readFileSync('public/index.html','utf8');
 const main=readFileSync('src/main.ts','utf8');
-const css=readFileSync('public/styles/layout-v1911.css','utf8');
+const css=readFileSync('public/styles/import-preview-layout.css','utf8');
 
 test('new UI refinements load after the existing layout styles',()=>{
-  assert.ok(styleOrder.indexOf('layout-v1910.css') < styleOrder.indexOf('layout-v1911.css'));
+
   assert.match(css,/#import-view \.transactions-panel-inner\s*\{border-top:0\}/);
 });
 

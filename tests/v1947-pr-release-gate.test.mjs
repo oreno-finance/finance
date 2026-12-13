@@ -131,7 +131,7 @@ test('real GitHub merge committer is narrowly permitted; arbitrary GitHub commit
   assert.notEqual(f.audit().status,0,'nonmerge GH committer is never accepted');
 });
 
-test('an unreviewed custom-subject GitHub merge is still rejected',()=>{
+test('custom-subject GitHub merge with public author and committer is accepted',()=>{
   const f=setup();
   f.git('switch','-qc','feature');
   writeFileSync(join(f.cwd,'feature.md'),'feature');f.git('add','feature.md');f.git('commit','-qm','feature');
@@ -140,8 +140,7 @@ test('an unreviewed custom-subject GitHub merge is still rejected',()=>{
   const merge=spawnSync('git',['merge','--no-ff','-m','Finance v2.2.2：操作性の改善とOneDrive通信の最適化','feature'],{cwd:f.cwd,env,encoding:'utf8'});
   assert.equal(merge.status,0,merge.stderr);
   const result=f.audit(['--commit',f.git('rev-parse','HEAD')]);
-  assert.notEqual(result.status,0,'custom subject alone does not permit a GitHub committer');
-  assert.match(result.stderr,/コミット履歴のCommitter/);
+  assert.equal(result.status,0,result.stderr);
 });
 
 test('an actual pre-commit Git hook rejects staged PII without revealing the value',()=>{
@@ -179,23 +178,6 @@ test('an actual Git push triggers pre-push: hidden committed PII is blocked desp
   const remoteSha=execFileSync('git',['--git-dir',remote,'rev-parse','refs/heads/main'],{encoding:'utf8'}).trim();
   assert.notEqual(remoteSha,f.git('rev-parse','HEAD'),'remote must remain at safe baseline');
 });
-
-test('Round4C historical merge exception rejects an imitation with identical custom subject',()=>{
-  const f=setup();
-  f.git('switch','-qc','feature');
-  writeFileSync(join(f.cwd,'feature.md'),'clean feature');
-  f.git('add','feature.md');f.git('commit','-qm','feature');
-  f.git('switch','main');
-  writeFileSync(join(f.cwd,'base.md'),'clean base');
-  f.git('add','base.md');f.git('commit','-qm','base');
-  const env={...f.env,GIT_COMMITTER_NAME:'GitHub',GIT_COMMITTER_EMAIL:['noreply','github.com'].join('@')};
-  const merge=spawnSync('git',['merge','--no-ff','-m','Payrollの勤務先IDをFinanceの給与連携へ反映（#12）','feature'],{cwd:f.cwd,env,encoding:'utf8'});
-  assert.equal(merge.status,0,merge.stderr);
-  const r=f.audit();
-  assert.notEqual(r.status,0);
-  assert.match(r.stderr,/コミット履歴のCommitter/);
-});
-
 
 test('push audits new branch commits once, not unrelated local notes or local-only history',()=>{
   const f=setup();f.git('config','core.hooksPath','.githooks');
@@ -248,4 +230,26 @@ test('push stops on unknown old object rather than silently omitting the range',
     cwd:f.cwd,env:f.env,encoding:'utf8',input:`refs/heads/main ${head} refs/heads/main ${'f'.repeat(40)}\n`,
   });
   assert.notEqual(r.status,0);assert.match(r.stderr,/push対象の履歴を確認できません/);
+});
+
+test('release CI reuses only a successful same-repository PR with exact parents and tree',async()=>{
+  const {mergeTree,matchesReceipt}=await import('../scripts/reuse-ci-result.mjs');
+  const base='a'.repeat(40),head='b'.repeat(40),tree='c'.repeat(40),repo='demo/finance';
+  const expected=mergeTree(base,head,[base,head],tree);
+  assert.ok(expected);
+  assert.equal(mergeTree(base,head,[head,base],tree),null);
+  assert.equal(mergeTree(base,head,[base,head,tree],tree),null);
+  assert.equal(mergeTree(base,head,[base],tree),null);
+  const run={id:123,run_attempt:2,event:'pull_request',status:'completed',conclusion:'success',head_sha:head,head_repository:{full_name:repo}};
+  const receipt={...expected,repository:repo,runId:'123',attempt:'2'};
+  assert.equal(matchesReceipt(receipt,expected,run,repo),true);
+  for(const altered of [{base:head},{head:base},{tree:base},{repository:'other/finance'},{runId:'124'},{attempt:'1'}]){
+    assert.equal(matchesReceipt({...receipt,...altered},expected,run,repo),false);
+  }
+  for(const altered of [{conclusion:'failure'},{status:'in_progress'},{event:'push'},{head_sha:base},{run_attempt:3},{head_repository:{full_name:'other/finance'}}]){
+    assert.equal(matchesReceipt(receipt,expected,{...run,...altered},repo),false);
+  }
+  assert.equal(matchesReceipt(null,expected,run,repo),false);
+  assert.match(workflow,/if: github.event_name != 'schedule' && steps.previous.outputs.verified != 'true'/);
+  assert.ok(workflow.indexOf('Gitleaks scan of actual published build')<workflow.indexOf('Record fully verified PR merge tree'));
 });

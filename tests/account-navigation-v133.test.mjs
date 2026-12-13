@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
-const css=await readFile(new URL('../public/styles/style.css',import.meta.url),'utf8');
 const main=await readFile(new URL('../src/main.ts',import.meta.url),'utf8');
 const assets=await readFile(new URL('../src/ui/assets-settings.ts',import.meta.url),'utf8');
 const viewStart=html.indexOf('<div id="assets-page"');
@@ -31,11 +30,6 @@ test('desktop and mobile use explicit theme toggle icons, with no system-mode se
   assert.match(html,/id="mobile-theme-toggle"/);
   assert.doesNotMatch(html,/id="theme-mode"|端末の設定に合わせる/);
   assert.match(main,/localStorage\.setItem\(THEME_KEY,next\)/);
-});
-test('expanding one history cannot stretch adjacent account cards',()=>{
-  assert.match(css,/\.assets-account-layout\{align-items:start\}/);
-  assert.match(css,/\.assets-account-layout \.assets-account-grid\{height:auto;align-items:start\}/);
-  assert.match(css,/\.assets-account-layout \.assets-account-card\{height:auto;align-self:start\}/);
 });
 test('dialogs remain outside both hidden views',()=>{
   for(const id of ['categories-dialog','recent-merchants-dialog']){

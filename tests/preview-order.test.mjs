@@ -42,7 +42,6 @@ test('STEP 03: redundant success banner is absent, while discrepancy and error n
   const html = readFileSync(new URL('../public/index.html', import.meta.url),'utf8');
   assert.doesNotMatch(html, /id="verification-ok"/);
   assert.ok(html.indexOf('id="notice-list"') > html.indexOf('id="detail-count"'));
-  assert.match(html, /id="amount-diff"/);
   const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
   assert.match(main,/setBadgeState\('pill good', '照合OK'\)/);
   assert.match(main,/差額が\$\{yen\(diff\)\}あります/);

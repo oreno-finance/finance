@@ -10,7 +10,7 @@ const fixture=()=>({
   confirmation:'confirmed',warnings:[],rows:[{id:'one',usedOn:'2026-09-01',merchant:'架空店舗',amount:3000}],
 });
 const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
-const css=readFileSync(new URL('../public/styles/layout-v1911.css',import.meta.url),'utf8');
+const css=readFileSync(new URL('../public/styles/import-preview-layout.css',import.meta.url),'utf8');
 const parser=readFileSync(new URL('../src/importers/statement-parser.ts',import.meta.url),'utf8');
 
 test('unselected Rakuten is a pending user choice in UI, but still blocks saving',()=>{

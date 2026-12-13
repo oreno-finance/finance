@@ -1,4 +1,3 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -71,13 +70,13 @@ test('no snapshot and invalid period never invent a zero-based chart',()=>{
 test('chart DOM supports tap, accessible date buttons, arrow keys, and a complete event panel',()=>{
  const ui=readFileSync(new URL('../src/ui/monthly-summary.ts',import.meta.url),'utf8');
  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
- const css=readFileSync(new URL('../public/styles/bank-chart-v184.css',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../public/styles/bank-chart.css',import.meta.url),'utf8');
  assert.match(ui,/group\.addEventListener\('click',\(\)=>choose\(index\)\)/);
  assert.match(ui,/button\.addEventListener\('keydown'/);
  assert.match(ui,/ArrowRight/);assert.match(ui,/ArrowLeft/);assert.match(ui,/Home/);assert.match(ui,/End/);
  assert.match(ui,/aria-pressed/);assert.match(ui,/bankChartData\(timeline,period\)/);
  assert.match(ui,/point\.items\.length/);assert.match(ui,/monthly-bank-all/);
  assert.match(css,/min-height:44px/);
- assert.match(styleOrder,/bank-chart-v184\.css/);
+
  assert.doesNotMatch(ui,/localStorage\.setItem|sessionStorage\.setItem/);
 });

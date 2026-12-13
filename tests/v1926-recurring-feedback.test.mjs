@@ -53,7 +53,7 @@ test('monthly report load/save errors survive redraw locally and clear only on n
   assert.match(source,/error instanceof CloudWriteUncertainError\?'保存結果未確認':'保存失敗'/);
   assert.match(source,/showActivity\(message,'bad'\)/);
   assert.match(source,/async function fetch\(\).*message='';loadFailed=false/s);
-  assert.match(read('public/styles/monthly-reports-v182.css'),/\[data-theme="dark"\] \.reports-feedback-error/);
+  assert.match(read('public/styles/monthly-reports.css'),/\[data-theme="dark"\] \.reports-feedback-error/);
 });
 
 test('fixed-cost failures stay visible across tabs and preserve the current navigation label',()=>{
@@ -75,5 +75,5 @@ test('fixed-cost failures stay visible across tabs and preserve the current navi
   assert.match(source,/error\.textContent=e instanceof CloudWriteUncertainError\?'保存結果未確認です。/);
   assert.match(html,/data-nav-label="固定費管理"/);
   assert.match(html,/<h1>固定費管理<span class="accent-dot">/);
-  assert.match(read('public/styles/subscriptions-v183.css'),/\[data-theme="dark"\] \.subscriptions-notice\.error/);
+  assert.match(read('public/styles/subscriptions.css'),/\[data-theme="dark"\] \.subscriptions-notice\.error/);
 });

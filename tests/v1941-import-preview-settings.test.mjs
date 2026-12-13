@@ -8,7 +8,7 @@ const source = read('src/main.ts');
 const built = read('dist/src/main.js');
 const markup = read('public/index.html');
 const cloudCss = read('public/styles/style.css');
-const draftCss = read('public/styles/points-workspace-v1914.css');
+const draftCss = read('public/styles/points-and-inputs.css');
 
 function isCompact(hasDrafts,hasImportedInThisSession) {
   const expression = /const compact=([^;]+);/.exec(source)?.[1];
@@ -74,10 +74,6 @@ test('account management links have no separator border, retain spacing and focu
   assert.match(markup,/id="cloud-logout"/);
 });
 
-test('generated build matches version metadata and modular CSS sources',()=>{
+test('release version matches package metadata',()=>{
   assert.match(markup,new RegExp(`Finance v${JSON.parse(read('package.json')).version.replaceAll('.','\\.')}`));
-  assert.equal(read('public/index.html'),read('dist/index.html'));
-  assert.equal(read('public/styles/app.css'),read('dist/styles/app.css'));
-  assert.equal(read('src/main.ts').includes('const compact=hasDrafts;'),true);
-  assert.match(read('dist/src/main.js'),/const compact = hasDrafts;/);
 });

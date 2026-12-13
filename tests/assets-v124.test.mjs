@@ -162,11 +162,15 @@ test('independent inserts, edits and tombstone deletion safely merge from stale 
 });
 
 test('LiveVault saves assets independently, preserves when unlocked and never touches statements',async()=>{
-  const store=new Map();const a=new LiveVault(new FakeGraph(store));
+  const store=new Map(),graph=new FakeGraph(store);const a=new LiveVault(graph);
   await a.create(secret);
   assert.deepEqual([...store.keys()],['index']);
   await a.addBalanceSnapshot(snap());
   await a.upsertRecurring(item());
+  const before=structuredClone(store.get('assets')),read=graph.readAssetSettings;
+  graph.readAssetSettings=async()=>{throw new Error('unexpected remote read for unchanged assets');};
+  try{await a.upsertRecurring(item());}finally{graph.readAssetSettings=read;}
+  assert.deepEqual(store.get('assets'),before,'unchanged recurring settings must not create a new revision');
   assert.deepEqual([...store.keys()].sort(),['assets','index']);
   assert.equal(store.get('assets').text.includes('貯金口座への積立'),false);
   const b=new LiveVault(new FakeGraph(store));await b.unlock(secret);

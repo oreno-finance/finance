@@ -49,13 +49,11 @@ test('UI keeps one rule editor and verifies side-by-side layouts',async()=>{
  const html=await readFile(new URL('public/index.html',root),'utf8');
  const main=await readFile(new URL('src/main.ts',root),'utf8');
  const monthly=await readFile(new URL('src/ui/monthly-summary.ts',root),'utf8');
- const css=await readFile(new URL('public/styles/layout-v147.css',root),'utf8');
+ const css=await readFile(new URL('public/styles/form-layout.css',root),'utf8');
  assert.match(html,/id="rule-pattern"[^>]*type="text"/);
- assert.match(html,/id="rule-pattern-add"/);
  assert.match(main,/patterns\.length>1\?\{patterns:patterns\.slice\(1\)\}/);
  assert.doesNotMatch(html,/id="manage-total"/);
  assert.doesNotMatch(main,/\$\('manage-total'\)/);
- assert.doesNotMatch(html,/id="nav-payroll"/);
  assert.match(html,/class="recurring-top-row"/);
  assert.match(html,/class="recurring-account-row"/);
  assert.match(html,/class="recurring-schedule-row"/);

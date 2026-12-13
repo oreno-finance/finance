@@ -1,4 +1,4 @@
-/** MSAL account selection, bounded acquisition and short-lived in-memory reuse. */
+/** MSAL account selection, bounded acquisition and expiry-bound in-memory reuse. */
 export interface AccountIdentity { homeAccountId:string; username?:string }
 export type MicrosoftAuthFailure = 'interaction'|'network'|'timeout'|'server'|'unknown';
 
@@ -43,7 +43,7 @@ export async function retrySilentTimeout<T>(run:()=>Promise<T>,guard:()=>void,de
 interface TokenResult {accessToken:string;expiresOn?:Date|null}
 interface TokenJob<T> {forced:boolean;promise:Promise<T>;replacement?:Promise<T>;replace?:(promise:Promise<T>)=>void}
 
-/** A single account's pending SDK acquisition and a 30-second memory-only cache.
+/** A single account's pending SDK acquisition and an expiry-bound memory-only cache.
  * A caller deadline does not release a still-running SDK job. Forced renewal
  * supersedes normal acquisition; old results cannot refill the cache. */
 export class MicrosoftTokenRequests<T extends TokenResult> {
@@ -56,6 +56,14 @@ export class MicrosoftTokenRequests<T extends TokenResult> {
   invalidate():void {this.epoch++;this.context='';this.pending=null;this.cached=null;this.refreshRequired=false;}
   rejectToken(context:string):void {this.invalidate();this.context=context;this.refreshRequired=true;}
   generation():number{return this.epoch;}
+  /** Seed the existing cache only from a guarded, scope-validated MSAL result. */
+  reuse(context:string,result:T):void {
+    if(this.context!==context){this.invalidate();this.context=context;}
+    if(this.pending||this.refreshRequired)return;
+    const expires=result.expiresOn?.getTime();
+    if(result.accessToken&&typeof expires==='number'&&Number.isFinite(expires)&&expires-this.now()>60000)
+      this.cached={result,until:expires-60000};
+  }
   async acquire(context:string,force:boolean,run:(forceRefresh:boolean)=>Promise<T>,guard:()=>void,rejectedToken?:string):Promise<T> {
     guard();
     if(this.context!==context){this.invalidate();this.context=context;}
@@ -81,7 +89,7 @@ export class MicrosoftTokenRequests<T extends TokenResult> {
         if(this.pending===next){
           if(next.forced)this.refreshRequired=false;
           this.cached=typeof expires==='number'&&Number.isFinite(expires)&&expires-now>60000
-            ?{result,until:Math.min(expires-60000,now+30000)}:null;
+            ?{result,until:expires-60000}:null;
         }
         return result;
       }).finally(()=>{if(this.pending===next)this.pending=null;})};
@@ -106,11 +114,11 @@ export async function withinMicrosoftAuthDeadline<T>(run:()=>Promise<T>,ms=30000
   finally{if(timer!==undefined)clearTimeout(timer);}
 }
 /** Reuse a Microsoft session only when the returned identity matches the pinned account. */
-export async function restoreMicrosoftSession<T extends AccountIdentity>(
-  expected:string,run:()=>Promise<{account:T|null;accessToken:string}>,guard:()=>void,
+export async function restoreMicrosoftSession<T extends {account:AccountIdentity|null;accessToken:string}>(
+  expected:string,run:()=>Promise<T>,guard:()=>void,
 ):Promise<T|null> {
   if(!expected)return null;
   guard();
   const result=await retrySilentTimeout(run,guard,8000);guard();
-  return result.account?.homeAccountId===expected&&result.accessToken?result.account:null;
+  return result.account?.homeAccountId===expected&&result.accessToken?result:null;
 }

@@ -48,24 +48,31 @@ async function keyId(context:BrowserKeyContext):Promise<string> {
   return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
 }
 
+let databaseConnection:{factory:IDBFactory;promise:Promise<IDBDatabase>}|null=null;
 function openDatabase():Promise<IDBDatabase> {
   if(typeof indexedDB==='undefined')return Promise.reject(new Error('このブラウザでは鍵の永続保存を利用できません。'));
-  return new Promise((resolve,reject)=>{
-    const request=indexedDB.open(DATABASE,DB_VERSION);
+  const factory=indexedDB;
+  if(databaseConnection?.factory===factory)return databaseConnection.promise;
+  const connection={factory,promise:null as unknown as Promise<IDBDatabase>};
+  const forget=()=>{if(databaseConnection===connection)databaseConnection=null;};
+  connection.promise=new Promise<IDBDatabase>((resolve,reject)=>{
+    const request=factory.open(DATABASE,DB_VERSION);
     let blocked=false;
     request.onupgradeneeded=()=>{
       if(!request.result.objectStoreNames.contains(STORE))request.result.createObjectStore(STORE,{keyPath:'id'});
       if(!request.result.objectStoreNames.contains(DISPLAY))request.result.createObjectStore(DISPLAY,{keyPath:'id'});
     };
-    request.onsuccess=()=>{if(blocked)request.result.close();else {request.result.onversionchange=()=>request.result.close();resolve(request.result);}};
+    request.onsuccess=()=>{const db=request.result;if(blocked)db.close();else {db.onversionchange=()=>{forget();db.close();};db.onclose=forget;resolve(db);}};
     request.onerror=()=>reject(request.error??new Error('ブラウザの鍵保存領域を開けません。'));
     request.onblocked=()=>{blocked=true;reject(new Error('別のタブが鍵保存領域を使用中です。'));};
-  });
+  }).catch(error=>{forget();throw error;});
+  databaseConnection=connection;
+  return connection.promise;
 }
 
 /** Resolve after transaction commit, not merely when the request succeeds. */
 async function transaction<T>(mode:IDBTransactionMode,run:(store:IDBObjectStore,display?:IDBObjectStore)=>IDBRequest<T>,guard:()=>void=()=>{},onSuccess?:(store:IDBObjectStore,value:T,display?:IDBObjectStore)=>void,includeDisplay=false):Promise<T> {
-  const db=await openDatabase();
+  const pending=openDatabase(),db=await pending;
   try {
     guard();
     return await new Promise<T>((resolve,reject)=>{
@@ -82,7 +89,7 @@ async function transaction<T>(mode:IDBTransactionMode,run:(store:IDBObjectStore,
       tx.onerror=()=>reject(tx.error??new Error('鍵保存処理に失敗しました。'));
       tx.onabort=()=>reject(tx.error??new Error('鍵保存が中断されました。'));
     });
-  }finally{db.close();}
+  }catch(error){if(error instanceof DOMException&&error.name==='InvalidStateError'&&databaseConnection?.promise===pending){databaseConnection=null;db.close();}throw error;}
 }
 
 export function validRememberedCryptoKey(key:unknown):key is CryptoKey {
@@ -139,7 +146,7 @@ function validCacheKey(entry:StoredBrowserKey|undefined,id:string):entry is Stor
 /** Both stores are read within one transaction. Recheck the same key and
  * ciphertext revision before publishing after asynchronous cryptography. */
 async function withCachePair<T>(id:string,mode:IDBTransactionMode,guard:()=>void,run:(pair:CachePair,store:IDBObjectStore)=>T,cacheId=id,includePayroll=false):Promise<T> {
-  const db=await openDatabase();
+  const pending=openDatabase(),db=await pending;
   try{
     guard();
     return await new Promise<T>((resolve,reject)=>{
@@ -154,7 +161,7 @@ async function withCachePair<T>(id:string,mode:IDBTransactionMode,guard:()=>void
       const received=()=>{if(++ready!==(payroll?3:2))return;try{guard();result=run({key:key.result,display:display.result,payroll:payroll?.result},store);}catch(error){try{tx.abort();}catch{/* Already inactive. */}reject(error);}};
       key.onsuccess=received;display.onsuccess=received;if(payroll)payroll.onsuccess=received;
     });
-  }finally{db.close();}
+  }catch(error){if(error instanceof DOMException&&error.name==='InvalidStateError'&&databaseConnection?.promise===pending){databaseConnection=null;db.close();}throw error;}
 }
 /** Optional cache writes never grant a new key or change the remote vault.
  * The caller supplies the existing account/lock/vault guard. */

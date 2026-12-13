@@ -14,7 +14,7 @@ test('Payroll uses one panel with independent connect and deposit forms and flat
   assert.match(settings,/<div class="settings-payroll-content">[\s\S]*?id="assets-payroll-connect"[\s\S]*?id="assets-payroll-deposit-form"[\s\S]*?id="assets-payroll-summary"/);
   assert.match(script,/const haveLast=payrollOwner===vault&&payrollSyncedAt>0/);
   assert.doesNotMatch(script,/months\.replaceChildren\(\)|incomeByMonth\(/);
-  const layout=await readFile(new URL('public/styles/settings-v194.css',root),'utf8');
+  const layout=await readFile(new URL('public/styles/settings.css',root),'utf8');
   assert.match(layout,/\.settings-payroll-section\{padding-top:18px;border-top:1px solid var\(--line\)/);
   assert.doesNotMatch(settings,/class="assets-payroll-layout"|class="assets-payroll-history-card"/);
 });

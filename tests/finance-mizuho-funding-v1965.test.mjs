@@ -74,8 +74,8 @@ test('UI cannot mark confirmation as a balance, expense or card funding entry',(
   const file=read('src/ui/home.ts');
   const vault=read('src/cloud/live-vault.ts');
   const assetsSource=read('src/cloud/assets.ts');
-  const css=read('public/styles/home-v171.css');
-  const fixed=read('public/styles/fixed-costs-v1960.css');
+  const css=read('public/styles/home.css');
+  const fixed=read('public/styles/fixed-costs.css');
   assert.match(file,/mizuhoFundingStatus\(source,report,model\.today\)/);
   assert.match(file,/saveMizuhoFunding!\(/);
   assert.match(vault,/next\.mizuhoFundingChecks=/);

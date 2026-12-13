@@ -99,7 +99,7 @@ test('古いインポート署名が一致しても確定状態の違いを重�
  const old=bill('provisional'),incoming=bill('confirmed');assert.equal(planStatementImport([old],incoming,()=>statementSignature(incoming)).kind,'revision');
 });
 test('トーストの本文のみマウス操作とテキスト選択が可能',()=>{
- const css=readFileSync(new URL('../public/styles/activity-v199.css',import.meta.url),'utf8');assert.match(css,/\.activity-toast \.activity-message\s*\{[^}]*pointer-events:auto;user-select:text;-webkit-user-select:text/);
+ const css=readFileSync(new URL('../public/styles/activity.css',import.meta.url),'utf8');assert.match(css,/\.activity-toast \.activity-message\s*\{[^}]*pointer-events:auto;user-select:text;-webkit-user-select:text/);
 });
 
  test('明示的な暫定PDFを手動確定できない。確定確認後の差し替え取消でも不明に戻る',async()=>{

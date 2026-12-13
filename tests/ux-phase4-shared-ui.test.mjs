@@ -42,7 +42,7 @@ test('既存四画面は共通の年月操作を使い、明細管理はタイ�
  assert.match(summary,/bindMonthNavigator\(\$\('monthly-period-controls'\)/);assert.match(main,/bindMonthNavigator\(\$\('manage-period-controls'\)/);
  assert.match(reports,/monthNavigator\(selected,choosePeriod/);assert.match(analysis,/monthNavigator\(end/);
  assert.match(html,/<section id="manage-view"[^>]*>\s*<header[^>]*>[\s\S]*?<\/header>\s*<div id="manage-period-controls"/);
- assert.match(html,/id="manage-delete" class="quiet-action"/);assert.match(reports,/レポートを作成[\s\S]*?'save-action'/);
+ assert.match(html,/id="manage-delete" class="danger-action"/);assert.match(reports,/レポートを作成[\s\S]*?'save-action'/);
  for(const file of ['home','monthly-summary','monthly-reports','analysis','assets-settings','subscriptions','future-projection','card-settings','point-benefits'])assert.match(read(`src/ui/${file}.ts`),/from '\.\/formatters\.js'/);
 });
 

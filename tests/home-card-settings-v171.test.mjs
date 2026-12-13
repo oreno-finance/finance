@@ -84,7 +84,7 @@ test('UI removes home shortcuts and centered max width, adds conditional return 
  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
  const home=readFileSync(new URL('../src/ui/home.ts',import.meta.url),'utf8');
- const css=readFileSync(new URL('../public/styles/home-v171.css',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../public/styles/home.css',import.meta.url),'utf8');
  assert.doesNotMatch(home,/よく使う機能/);
  assert.match(css,/max-width:none/);
  assert.match(css,/manage-return-bar:has\(>button:not\(\.hidden\)\)/);

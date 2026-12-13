@@ -45,7 +45,7 @@ export function syncFinanceCloudGates(state:FinanceCloudGateState):void {
     let gate=view.querySelector<HTMLElement>(':scope > .finance-cloud-gate');
     const blocked=state.blocked&&!state.readablePages?.includes(page.id);
     view.classList.toggle('finance-cloud-gated',blocked);
-    if(!blocked){gate?.remove();continue;}
+    if(!blocked||view.classList.contains('hidden')){gate?.remove();continue;}
     if(!gate){
       gate=document.createElement('div');
       gate.className='finance-cloud-gate';

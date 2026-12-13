@@ -1,4 +1,3 @@
-import {styleOrder} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -6,7 +5,7 @@ const root=new URL('../',import.meta.url);
 const cloud=readFileSync(new URL('src/cloud/cloud-settings.ts',root),'utf8');
 const main=readFileSync(new URL('src/main.ts',root),'utf8');
 const html=readFileSync(new URL('public/index.html',root),'utf8');
-const css=readFileSync(new URL('public/styles/ui-v167.css',root),'utf8');
+const css=readFileSync(new URL('public/styles/desktop-workspace.css',root),'utf8');
 
 test('reconnect button remains available with a cached account and allows account selection',()=>{
   assert.match(cloud,/cloud-login'\)\.toggleAttribute\('disabled',busy\)/);
@@ -38,7 +37,7 @@ test('new vault creation is a separate guarded explicit action',()=>{
 });
 
 test('desktop manager fills full available horizontal width while mobile remains untouched',()=>{
-  assert.match(styleOrder,/styles\/ui-v167\.css/);
+
   assert.match(css,/@media \(min-width: 981px\)/);
   assert.match(css,/\.workspace > \.content:has\(#manage-view:not\(\.hidden\)\)/);
   assert.match(css,/#manage-view\.manage-view\s*\{[^}]*max-width:\s*none/s);

@@ -34,7 +34,7 @@ test('Rakuten card is ambiguous even when all transactions are ETC; user must se
 test('Rakuten radio is only in import summary; sidebar theme and import min-height have layout rules',()=>{
  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
  const js=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
- const css=readFileSync(new URL('../public/styles/layout-v1910.css',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../public/styles/import-preview-layout.css',import.meta.url),'utf8');
  assert.match(html,/id="import-rakuten-choice"/);
  assert.match(html,/value="rakuten-etc"/);assert.match(html,/value="rakuten-mizuho"/);
  assert.match(js,/s\.provider!=='rakuten'/);assert.match(js,/s\.cardId=input\.value/);
