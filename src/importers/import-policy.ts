@@ -16,6 +16,7 @@ export function statementSignature(s: ParsedStatement): string {
     paymentDate: s.paymentDate,
     statedTotal: s.statedTotal,
     confirmation: s.confirmation,
+    ...(s.confirmationBasis?{confirmationBasis:s.confirmationBasis}:{}),
     ...(s.zeroUsage===true?{zeroUsage:true}:{}),
     rows: entries,
   });
@@ -61,8 +62,17 @@ export function planStatementImport(
       revisionIndex = index;
     }
     if (revisionIndex === -1) return { kind: 'add' };
-    if (incoming.sourceKind==='manual'&&statements[revisionIndex]!.sourceKind!=='manual'||isConfirmationRegression(statements[revisionIndex], incoming))
-      return { kind: 'blocked', index: revisionIndex };
+    const previous=statements[revisionIndex]!;
+    if(incoming.sourceKind==='manual'&&previous.sourceKind!=='manual')return {kind:'blocked',index:revisionIndex};
+    if(previous.confirmation==='confirmed'&&!previous.confirmationBasis&&incoming.confirmationBasis==='publication'&&
+      getSignature(previous)===statementSignature({...incoming,confirmationBasis:undefined}))return {kind:'duplicate',index:revisionIndex};
+    if(isConfirmationRegression(previous,incoming)){
+      if(incoming.sourceKind==='pdf'&&previous.sourceKind!=='manual'){
+        if(getSignature(previous)===statementSignature({...incoming,confirmation:'confirmed',confirmationBasis:previous.confirmationBasis}))return {kind:'duplicate',index:revisionIndex};
+        return {kind:'revision',index:revisionIndex};
+      }
+      return {kind:'blocked',index:revisionIndex};
+    }
   }
 
   const sameIdentity = (existing: ParsedStatement) =>

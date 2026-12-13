@@ -147,3 +147,11 @@
 }
 @media(prefers-reduced-motion:reduce){
 }
+
+#manage-debit-adjustment{margin:0 0 12px;min-width:0}
+#manage-debit-adjustment summary{cursor:pointer}
+#manage-debit-adjustment .manage-fields{margin:8px 0}
+#import-revision-debit:empty{display:none}
+#import-revision-debit p{white-space:pre-line;margin:0}
+#import-revision-debit label{display:grid;gap:4px;margin-top:8px}
+#import-revision-debit label[hidden]{display:none}

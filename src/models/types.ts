@@ -40,12 +40,20 @@ export interface ParsedStatement {
   paymentDate: string | null;  // YYYY-MM-DD
   statedTotal: number | null;
   confirmation: ConfirmationState;
+  /** Absent on legacy/ordinary confirmations; never re-evaluated on display. */
+  confirmationBasis?: 'publication';
+  issuedOn?: string;
+  issuerConfirmationDate?: string;
+  debitAdjustment?: {amount:number; note?:string};
   /** Explicit issuer evidence or manual confirmation of no charges; no debit date or dummy rows. */
   zeroUsage?: true;
   rows: ImportRow[];
   warnings: string[];
 }
 
+export function debitTotal(s:ParsedStatement):number|null {
+  return s.debitAdjustment?.amount??s.statedTotal;
+}
 export function getCard(id: string | null): CardDefinition | undefined {
   return CARDS.find(card => card.id === id);
 }

@@ -7,6 +7,9 @@ export const CARDS = [
     { id: 'amazon', name: 'Amazonカード', provider: 'smbc' },
     { id: 'goldpoint', name: 'GOLD POINT CARD+', provider: 'goldpoint' },
 ];
+export function debitTotal(s) {
+    return s.debitAdjustment?.amount ?? s.statedTotal;
+}
 export function getCard(id) {
     return CARDS.find(card => card.id === id);
 }

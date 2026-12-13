@@ -54,10 +54,10 @@ export function initCardSettings(getVault, onSaved, getDisplayAssets = () => nul
     discard.type = 'button';
     discard.hidden = true;
     save.after(discard);
-    const fields = (row) => ({ name: row.name, debit: row.debit, mode: row.mode, month: row.month, day: row.day, paymentMonth: row.paymentMonth, paymentDay: row.paymentDay, paymentEffective: row.paymentEffective, paymentMode: row.paymentMode, rate: row.rate, effectiveOn: row.effectiveOn, rateMode: row.rateMode });
+    const fields = (row) => ({ publication: row.publication, name: row.name, debit: row.debit, mode: row.mode, month: row.month, day: row.day, paymentMonth: row.paymentMonth, paymentDay: row.paymentDay, paymentEffective: row.paymentEffective, paymentMode: row.paymentMode, rate: row.rate, effectiveOn: row.effectiveOn, rateMode: row.rateMode });
     const values = () => Object.fromEntries([...rows].map(([id, row]) => [id, Object.fromEntries(Object.entries(fields(row)).flatMap(([key, control]) => control ? [[key, control.value]] : []))]));
     const fingerprint = () => JSON.stringify(values());
-    const draftSnapshot = () => JSON.stringify([...rows].map(([id, row]) => [id, row.name.value.trim(), row.debit.value, row.mode.value,
+    const draftSnapshot = () => JSON.stringify([...rows].map(([id, row]) => [id, row.name.value.trim(), row.debit.value, row.mode.value, row.publication.value,
         row.mode.value === 'custom' ? [row.month.value, row.day.value] : null,
         row.paymentMode?.value ?? 'change', row.paymentMode?.value === 'cancel' ? null : [row.paymentMonth.value, row.paymentDay.value, row.paymentEffective.value],
         row.rateMode?.value ?? 'change', row.rateMode?.value === 'cancel' ? null : [row.rate.value, row.effectiveOn.value]]));
@@ -281,10 +281,12 @@ export function initCardSettings(getVault, onSaved, getDisplayAssets = () => nul
             mode.addEventListener('change', adjust);
             adjust();
             reminder.append(dates);
+            const publication = select([['off', 'OFF'], ['on', 'ON']], pref?.confirmAfterPublication ? 'on' : 'off');
+            reminder.append(field('明細公開日以降は確定扱いで登録する', publication));
             extras.append(points, reminder);
             panel.append(extras);
             panels.append(panel);
-            rows.set(card.id, { name, mode, month, day, paymentMonth, paymentDay, paymentEffective, initialPayment, paymentMode, expectedPaymentFuture, rate, effectiveOn, debit, panel, rateMode, expectedFuture, initialRate: rate.value, initialDay: effectiveOn.value });
+            rows.set(card.id, { publication, name, mode, month, day, paymentMonth, paymentDay, paymentEffective, initialPayment, paymentMode, expectedPaymentFuture, rate, effectiveOn, debit, panel, rateMode, expectedFuture, initialRate: rate.value, initialDay: effectiveOn.value });
         }
         list.append(picker, panels);
         if (!CARDS.some(c => c.id === selectedCardId))
@@ -352,6 +354,8 @@ export function initCardSettings(getVault, onSaved, getDisplayAssets = () => nul
                             throw new Error(`${card.name}の案内日を確認してください。`);
                         pref.review = { monthOffset: Number(row.month.value), day: n };
                     }
+                    if (row.publication.value === 'on')
+                        pref.confirmAfterPublication = true;
                     const old = prior[card.id];
                     const paymentMode = (row.paymentMode?.value ?? 'change');
                     if (JSON.stringify([paymentMode, row.paymentMonth.value, row.paymentDay.value, row.paymentEffective.value]) !== row.initialPayment) {

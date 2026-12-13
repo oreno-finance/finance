@@ -106,10 +106,10 @@ export function forecastAccounts(source:MonthlySource,today:string,horizonDays=4
     for(const line of report.recurringLines)if(line.cardOverlap)duplicateRecurring.push({date:line.date,accountId:line.fromAccountId,title:line.name});
     for(const card of report.cardLines){
       if(!card.paymentDate)continue;
-      cardLines.push({...card,paymentDate:card.paymentDate});
+      cardLines.push({...card,paymentDate:card.paymentDate,amount:card.debitAmount??card.amount});
       const accountId=cardDebitAccountOnDay(source.assets,card.cardId,card.paymentDate);
       if(!accountId||accountId==='nisa')missingCardIds.add(card.cardId);
-      else push({id:`card:${card.id}`,date:card.paymentDate,title:card.name,amount:-card.amount,kind:'card',
+      else push({id:`card:${card.id}`,date:card.paymentDate,title:card.name,amount:-(card.debitAmount??card.amount),kind:'card',
         accountId,recordId:card.id,cardId:card.cardId,confirmation:card.confirmation});
       const funding=mizuhoTransferForBill(card,{
         mizuhoTransferPlan:source.assets.mizuhoTransferPlan,

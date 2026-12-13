@@ -74,22 +74,24 @@ export function initHome(deps) {
     function fundingPanel(status) {
         const section = element('div', 'home-funding' + (status.overdue && status.billConfirmed ? ' home-funding-overdue' : ''));
         const head = element('div', 'home-funding-heading');
-        const state = status.changedSinceCheck ? '再確認' : status.completed ? '確認済み' : !status.periodOpen ? '12日から確認' : !status.billConfirmed ? '明細確定待ち' : status.overdue ? '期限超過' : '未確認';
+        const state = status.shortage !== null && status.shortage > 0 ? '追加送金が必要' : status.changedSinceCheck ? '実額の確認' : status.completed ? '確認済み' : !status.periodOpen ? '12日から確認' : !status.billConfirmed ? '明細確定待ち' : status.overdue ? '期限超過' : '未確認';
         head.append(element('strong', '', 'みずほ送金'), element('small', 'home-funding-state', state));
         const body = element('div', 'home-funding-body'), copy = element('div', 'home-funding-copy');
         section.append(head, body);
         body.append(copy);
         copy.append(element('p', 'home-muted home-funding-facts', `${formatMonth(status.month)}分 · ${status.dueDate ? shortDay(status.dueDate) + 'まで' : '期限未取得'}${!status.billConfirmed && state !== '明細確定待ち' ? ' · 明細確定待ち' : ''}`), element('strong', `home-funding-amount ${financialStatusClass(yen(status.amount))}`, yen(status.amount)));
+        if (status.actualAmount !== null)
+            copy.append(element('p', 'home-muted home-funding-facts', `送金実績：${yen(status.actualAmount)}${status.shortage ? ` · 不足 ${yen(status.shortage)}` : ''}`));
         if (status.changedSinceCheck) {
-            const warning = element('p', 'home-funding-error', '以前の「送金済み」確認は無効です。請求額・支払日・送金予定額を確認し、不足額があれば送金してください。');
+            const warning = element('p', 'home-funding-error', '以前の送金確認に実額がないか、請求内容が変更されました。実際の送金累計額を確認してください。');
             warning.setAttribute('role', 'alert');
             section.append(warning);
         }
         if (status.completed && status.updatedAt)
             copy.append(element('p', 'home-muted home-funding-facts', `確認日時：${formatDateTime(status.updatedAt, true)}`));
         const controls = element('div', 'home-funding-controls');
-        if (status.periodOpen && deps.saveMizuhoFunding && (status.completed || status.billConfirmed)) {
-            const button = link(fundingBusy ? '保存中…' : status.completed ? '確認を取り消す' : status.changedSinceCheck ? '再確認' : '送金済み', async () => {
+        if (status.periodOpen && deps.saveMizuhoFunding && (status.completed && status.updatedAt || !status.completed && status.billConfirmed)) {
+            const button = link(fundingBusy ? '保存中…' : status.completed ? '確認を取り消す' : status.shortage ? '追加送金済み' : status.changedSinceCheck ? '実額を確認' : '送金済み', async () => {
                 if (deps.canWrite?.() === false || fundingBusy || confirmationPending())
                     return;
                 if (!status.completed && (!status.billConfirmed || !status.billSnapshot))
@@ -110,9 +112,12 @@ export function initHome(deps) {
                 if (JSON.stringify(current()) !== baseline)
                     return;
                 const snapshot = status.billSnapshot;
+                let actualAmount;
+                const suggested = (status.actualAmount ?? 0) + (status.amount ?? 0);
                 if (!await requestConfirmation({ owner: confirmationOwner, title: status.completed ? '送金済み記録の取り消し' : 'みずほ送金の確認',
                     message: status.completed ? `${formatMonth(status.month)}分の送金済み記録を取り消します。よろしいですか？` :
-                        `${formatMonth(status.month)}分の確定請求額：${yen(snapshot.billAmount)}\n支払日：${formatDate(snapshot.paymentDate)}\n送金目安：${yen(snapshot.transferAmount)}\n\n実際の送金は行いません。送金済みとして記録します。よろしいですか？`,
+                        `${formatMonth(status.month)}分の確定請求額：${yen(snapshot.billAmount)}\n支払日：${formatDate(snapshot.paymentDate)}\n${status.shortage ? `追加送金の目安：${yen(status.amount)}` : `送金目安：${yen(snapshot.transferAmount)}`}\n\n実際の送金は行いません。送金済みとして記録します。よろしいですか？`,
+                    ...(!status.completed ? { amountInput: { label: '実際の送金累計額（円）', value: status.changedSinceCheck ? '' : suggested, minimum: status.actualAmount ?? 0, accept: (amount) => { actualAmount = amount; } } } : {}),
                     acceptLabel: status.completed ? '取り消す' : 'はい', destructive: status.completed }))
                     return;
                 if (started !== epoch || deps.canWrite?.() === false || fundingBusy || !currentSource())
@@ -129,7 +134,7 @@ export function initHome(deps) {
                 render();
                 renderFundingHistory();
                 try {
-                    await deps.saveMizuhoFunding(status.month, !status.completed, status.completed ? undefined : snapshot ?? undefined);
+                    await deps.saveMizuhoFunding(status.month, !status.completed, status.completed ? undefined : snapshot ? { ...snapshot, actualAmount } : undefined);
                     if (started === epoch) {
                         // A vault mutation may have reported a release warning; do not replace it.
                         if (document.getElementById('toast')?.dataset.kind !== 'warn')
@@ -159,7 +164,7 @@ export function initHome(deps) {
             controls.append(link(bills.length === 1 ? '明細を確認' : bills.length ? '明細管理' : '明細を取り込む', () => go(bills.length ? 'manage' : 'import', bills.length === 1 ? bills[0].id : undefined), 'secondary-action home-funding-review'));
             copy.append(element('p', 'home-muted home-funding-facts', '請求明細の確定後に送金済みを記録できます。'));
         }
-        if (status.billSnapshot && deps.openFundingMovement) {
+        if (status.billSnapshot && status.billSnapshot.billAmount > 0 && deps.openFundingMovement) {
             const movement = link('実際の送金を記録・編集', () => { if (deps.canWrite?.() !== false && !fundingBusy)
                 deps.openFundingMovement(status.billSnapshot); }, 'secondary-action home-funding-review');
             movement.dataset.homeOnlineAction = '';
@@ -186,11 +191,9 @@ export function initHome(deps) {
         }
         const today = todayLocal(), month = today.slice(0, 7), prior = changePeriod(month, -1);
         for (const period of [month, prior]) {
-            if (!source.assets.mizuhoFundingChecks?.[period]?.done)
-                continue;
             try {
                 const status = mizuhoFundingStatusForMonth(source, monthlyReport(period, source), today);
-                if (status?.completed)
+                if (status?.completed && (status.updatedAt || status.actualAmount !== null))
                     history.append(fundingPanel(status));
             }
             catch {

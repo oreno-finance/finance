@@ -3,6 +3,7 @@
  * static files (dist/vendor/pdfjs), never downloaded from a third party at runtime.
  * PDFs are not sent to an API and are not persisted by this prototype.
  */
+import {pdfCreationDay} from './publication-confirmation.js';
 import { parseStatementText } from './statement-parser.js';
 import type { ParsedStatement } from '../models/types.js';
 
@@ -25,7 +26,7 @@ interface PdfTextItem {
 }
 interface PdfTextContent { items: Array<PdfTextItem | { type: string }> }
 interface PdfPage { streamTextContent(options?: Record<string, unknown>): ReadableStream<PdfTextContent> }
-interface PdfDocument { numPages: number; getPage(pageNumber: number): Promise<PdfPage> }
+interface PdfDocument { getMetadata?():Promise<{info?:{CreationDate?:unknown}}>; numPages: number; getPage(pageNumber: number): Promise<PdfPage> }
 interface PdfLibrary {
   GlobalWorkerOptions: { workerSrc: string };
   getDocument(params: { data: Uint8Array; isEvalSupported?: boolean; useSystemFonts?: boolean; cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string; wasmUrl?: string }): { promise: Promise<PdfDocument>; destroy(): Promise<void> };
@@ -144,6 +145,14 @@ export async function parsePdfFile(file: File, originalBytes?:Uint8Array, signal
       }
       const text=pages.join('\n');
       const result=parseStatementText(text,'pdf',file.name);
+      // A missing or ambiguous metadata date cannot promote a provisional bill.
+      if(pdf.getMetadata&&result.issuerConfirmationDate){
+        const metadata=await pdfAbortable(pdf.getMetadata(),active).catch(()=>null);check();
+        const issuedOn=pdfCreationDay(metadata?.info?.CreationDate);
+        if(issuedOn){result.issuedOn=issuedOn;
+          if(result.confirmation==='confirmed'&&issuedOn<result.issuerConfirmationDate)result.confirmation='provisional';
+        }
+      }
       check();
       if(!result.rows.length&&/smbc-card\.com|goldpoint\.co\.jp/i.test(text))
         result.warnings.unshift('印刷PDFには明細テキストが埋め込まれていません。Web明細画面をコピーして「貼り付け」タブから解析してください。');

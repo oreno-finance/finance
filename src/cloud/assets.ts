@@ -132,9 +132,9 @@ export interface AssetsConflict {itemId:string;field:string;discarded:unknown;ch
 /** Explicit per-payment-month acknowledgement, not a real bank transfer. */
 export interface MizuhoFundingCheck {done:boolean;updatedAt:string;
   /** Snapshot of the exact confirmed invoice acknowledged by the user. */
-  billAmount?:number;paymentDate?:string;transferAmount?:number;billId?:string;
+  billAmount?:number;paymentDate?:string;transferAmount?:number;billId?:string;actualAmount?:number;
 }
-export interface MizuhoBillSnapshot {billAmount:number;paymentDate:string;transferAmount:number;billId:string}
+export interface MizuhoBillSnapshot {billAmount:number;paymentDate:string;transferAmount:number;billId:string;actualAmount?:number}
 
 /** Each month is independently merged between devices. */
 export function validateMizuhoFundingChecks(raw:unknown):Record<string,MizuhoFundingCheck>|undefined {
@@ -157,7 +157,8 @@ export function validateMizuhoFundingChecks(raw:unknown):Record<string,MizuhoFun
       typeof v.paymentDate!=='string'||!validateDate(v.paymentDate)||
       typeof v.billId!=='string'||!idPattern.test(v.billId)||v.billId.length>80))
       throw new Error('みずほ送金の請求確認情報が不正です。');
-    result[month]={done:v.done,updatedAt:v.updatedAt,
+    if(v.actualAmount!==undefined&&(!hasSnapshot||!v.done||!Number.isSafeInteger(v.actualAmount)||v.actualAmount<0))throw Error('みずほ送金の実績額が不正です。');
+    result[month]={done:v.done,updatedAt:v.updatedAt,...(v.actualAmount!==undefined?{actualAmount:v.actualAmount}:{}),
       ...(hasSnapshot?{billAmount:v.billAmount,paymentDate:v.paymentDate,transferAmount:v.transferAmount,billId:v.billId}:{})};
   }
   return result;
@@ -177,7 +178,7 @@ export type CardIssuer=CardDefinition['provider'];
 export interface CardReviewTiming {monthOffset:-1|0; day:number}
 import {validBillingMonth,type CardPaymentTiming,type CardPaymentChange} from '../importers/payment-date.js';
 export interface PointRateChange { effectiveOn:string; ratePercent:number }
-export interface CardPreference {name?:string;issuer?:CardIssuer;review?:CardReviewTiming|null;payment?:CardPaymentTiming;paymentHistory?:CardPaymentChange[];pointRatePercent?:number;pointRateHistory?:PointRateChange[]}
+export interface CardPreference {name?:string;issuer?:CardIssuer;review?:CardReviewTiming|null;confirmAfterPublication?:true;payment?:CardPaymentTiming;paymentHistory?:CardPaymentChange[];pointRatePercent?:number;pointRateHistory?:PointRateChange[]}
 export function validateCardPreferences(raw:unknown):Record<string,CardPreference>|undefined {
   if(raw===undefined||raw===null)return undefined;
   if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('カード設定が不正です。');
@@ -197,6 +198,10 @@ export function validateCardPreferences(raw:unknown):Record<string,CardPreferenc
       if(item.review!==null&&(!item.review||!Number.isInteger(item.review.day)||item.review.day<1||item.review.day>31||
         (item.review.monthOffset!==0&&item.review.monthOffset!==-1)))throw new Error('確定目安日を確認してください。');
       entry.review=item.review===null?null:{day:item.review.day,monthOffset:item.review.monthOffset};
+    }
+    if(item.confirmAfterPublication!==undefined){
+      if(item.confirmAfterPublication!==true)throw Error('明細公開日の確定設定が不正です。');
+      entry.confirmAfterPublication=true;
     }
     if(item.payment!==undefined){
       if(!['smbc-nl','amazon','goldpoint'].includes(id)||!item.payment||

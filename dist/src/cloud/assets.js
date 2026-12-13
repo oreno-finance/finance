@@ -93,7 +93,9 @@ export function validateMizuhoFundingChecks(raw) {
             typeof v.paymentDate !== 'string' || !validateDate(v.paymentDate) ||
             typeof v.billId !== 'string' || !idPattern.test(v.billId) || v.billId.length > 80))
             throw new Error('みずほ送金の請求確認情報が不正です。');
-        result[month] = { done: v.done, updatedAt: v.updatedAt,
+        if (v.actualAmount !== undefined && (!hasSnapshot || !v.done || !Number.isSafeInteger(v.actualAmount) || v.actualAmount < 0))
+            throw Error('みずほ送金の実績額が不正です。');
+        result[month] = { done: v.done, updatedAt: v.updatedAt, ...(v.actualAmount !== undefined ? { actualAmount: v.actualAmount } : {}),
             ...(hasSnapshot ? { billAmount: v.billAmount, paymentDate: v.paymentDate, transferAmount: v.transferAmount, billId: v.billId } : {}) };
     }
     return result;
@@ -137,6 +139,11 @@ export function validateCardPreferences(raw) {
                 (item.review.monthOffset !== 0 && item.review.monthOffset !== -1)))
                 throw new Error('確定目安日を確認してください。');
             entry.review = item.review === null ? null : { day: item.review.day, monthOffset: item.review.monthOffset };
+        }
+        if (item.confirmAfterPublication !== undefined) {
+            if (item.confirmAfterPublication !== true)
+                throw Error('明細公開日の確定設定が不正です。');
+            entry.confirmAfterPublication = true;
         }
         if (item.payment !== undefined) {
             if (!['smbc-nl', 'amazon', 'goldpoint'].includes(id) || !item.payment ||

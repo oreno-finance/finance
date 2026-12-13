@@ -97,7 +97,7 @@ test('PWA metadata stays within the Finance project and is copied to the build',
     assert.equal(manifest.name,'Finance');assert.equal(manifest.display,'standalone');
     const url=new URL('https://example.invalid/finance/manifest.webmanifest');
     for(const key of ['id','scope','start_url'])assert.equal(new URL(manifest[key],url).href,'https://example.invalid/finance/');
-    assert.deepEqual(manifest.icons.map(i=>i.sizes),['192x192','512x512']);
+    assert.deepEqual(manifest.icons.map(i=>[i.sizes,i.purpose]),[['192x192','any'],['512x512','any'],['512x512','maskable']]);
     for(const [name,size] of [...manifest.icons.map(i=>[i.src,Number(i.sizes.split('x')[0])]),['apple-touch-icon.png',180]]){
       const png=readFileSync(new URL(name,base));
       assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
@@ -111,7 +111,7 @@ test('PWA assets are approved only at the exact public paths and icon hashes',()
   const f=fixture();
   for(const dir of ['public','dist']){
     mkdirSync(join(f.cwd,dir));
-    for(const name of ['icon-192.png','icon-512.png','apple-touch-icon.png','manifest.webmanifest']){
+    for(const name of ['icon-192.png','icon-512.png','apple-touch-icon.png','icon-maskable-512.png','manifest.webmanifest']){
       const bytes=readFileSync(new URL(`../public/${name}`,import.meta.url));
       const path=`${dir}/${name}`;
       writeFileSync(join(f.cwd,path),bytes);f.git('add','-f',path);

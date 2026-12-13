@@ -186,6 +186,8 @@ class FinanceBrowserTests(unittest.TestCase):
         import base64, json, re
         # Trusted build fixture only; production CSP is independently audited.
         html=OfflineFixtureMarkup((ROOT/'dist/index.html').read_text(encoding='utf-8')).render()
+        brand=base64.b64encode((ROOT/'dist/favicon.svg').read_bytes()).decode('ascii')
+        html=html.replace('src="./favicon.svg"',f'src="data:image/svg+xml;base64,{brand}"')
         html=html.replace('</head>','<style>'+(ROOT/'dist/styles/app.css').read_text(encoding='utf-8')+'</style></head>')
         module_root=(ROOT/'dist/src').resolve()
         modules={}
@@ -483,19 +485,31 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertTrue(page.locator('#import-inline-entry').is_visible())
                     self.assertFalse(page.locator('#import-upload-feedback').is_visible())
                     self.assertFalse(page.locator('#import-view > .results-grid').is_visible())
-                    # Re-import an explicitly provisional PDF against the stored final bill.
-                    # It remains inspectable but cannot be saved or manually promoted.
+                    # A same-content provisional PDF cannot regress a stored confirmed bill.
                     provisional_raw=raw+'\n請求金額確定前の明細'
                     page.evaluate('raw=>financeImportTest.add(raw)',provisional_raw)
                     radios.locator('input[value="rakuten-etc"]').check(force=True)
                     self.assertEqual(state()[0]['status'],'provisional')
-                    self.assertEqual(state()[0]['collision'],'blocked')
+                    self.assertEqual(state()[0]['collision'],'duplicate')
                     self.assertTrue(state()[0]['source'])
                     self.assertTrue(page.locator('#batch-import').is_disabled())
                     self.assertFalse(page.locator('#import-revision-dialog').is_visible())
                     self.assertEqual(page.get_by_text('原本を確認して確定明細として扱う',exact=True).count(),0)
-                    self.assertIn('確定済み明細は未確定の明細で置き換えません',page.locator('#notice-list').inner_text())
+                    self.assertIn('同一内容の明細があります。保存されません',page.locator('#notice-list').inner_text())
                     self.assertIn('架空商店',page.locator('#transaction-rows').inner_text())
+                    page.locator('#statement-list .statement-remove').click()
+                    self.assertEqual(state(),[])
+                    # Changed PDF requires explicit regression approval.
+                    changed=provisional_raw.replace('1,000円','1,200円').replace('1,000 0 1,000 1,000 0','1,200 0 1,200 1,200 0')
+                    page.evaluate('raw=>financeImportTest.add(raw)',changed)
+                    radios.locator('input[value="rakuten-etc"]').check(force=True)
+                    revision=page.locator('#import-revision-dialog');revision.wait_for()
+                    self.assertTrue(page.locator('#import-revision-accept').is_disabled())
+                    self.assertIn('確定済み明細が暫定',revision.inner_text())
+                    self.assertIn('200円',revision.locator('#import-revision-debit').inner_text())
+                    page.locator('#import-revision-override-accept').check()
+                    self.assertTrue(page.locator('#import-revision-accept').is_enabled())
+                    page.locator('#import-revision-cancel').click()
                     page.locator('#statement-list .statement-remove').click()
                     self.assertEqual(state(),[])
                     # Real paste handler: the textarea contains plain TSV. A rich
@@ -544,6 +558,7 @@ export function fixtureMicrosoft(instance, user, id){
                     }""")
                     page.locator('input[name="card-setting-selected"][value="smbc-nl"]').check()
                     panel=page.locator('.card-setting-item:not([hidden])')
+                    panel.get_by_label('明細公開日以降は確定扱いで登録する').select_option('on')
                     panel.get_by_label('適用開始（請求月）').fill('2027-01')
                     panel.get_by_label('引落月',exact=True).select_option('1')
                     panel.get_by_label('毎月の引落日').fill('27')
@@ -553,6 +568,7 @@ export function fixtureMicrosoft(instance, user, id){
                     # Preserve the complete history handed to the protected assets writer.
                     saved=page.evaluate("financeImportTest.paymentSettings()['smbc-nl']")
                     self.assertNotIn('payment',saved)
+                    self.assertTrue(saved['confirmAfterPublication'])
                     self.assertEqual(saved['paymentHistory'],[
                         {'effectiveMonth':'2026-09','timing':{'monthOffset':0,'day':10}},
                         {'effectiveMonth':'2027-01','timing':{'monthOffset':1,'day':27}}])
@@ -811,6 +827,13 @@ export function fixtureMicrosoft(instance, user, id){
                     before['statement']['confirmation']='confirmed'
                     self.assertEqual(page.evaluate("financeImportTest.stored('saved-unknown')"),before)
                     self.assertEqual(flag.inner_text(),'照合OK');self.assertFalse(action.is_visible())
+                    page.locator('#manage-debit-adjustment summary').click()
+                    page.locator('#manage-debit-amount').fill('0');page.locator('#manage-debit-amount').press('Tab')
+                    page.locator('#manage-save').click()
+                    page.wait_for_function("financeImportTest.stored('saved-unknown').statement.debitAdjustment?.amount===0")
+                    self.assertEqual(page.evaluate("financeImportTest.stored('saved-unknown').statement.statedTotal"),1000)
+                    page.locator('#manage-debit-clear').click();page.locator('#manage-save').click()
+                    page.wait_for_function("!financeImportTest.stored('saved-unknown').statement.debitAdjustment")
                     page.evaluate("""async()=>{
                       const {initHome}=await import('finance-fixture/ui/home.js');const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
                       const now=new Date(),prev=new Date(now.getFullYear(),now.getMonth()-1,15),month=`${prev.getFullYear()}-${String(prev.getMonth()+1).padStart(2,'0')}`;
@@ -821,9 +844,13 @@ export function fixtureMicrosoft(instance, user, id){
                       const writes=[];let online=true;const home=initHome({source:()=>source,navigate(){},canWrite:()=>online,saveMizuhoFunding:async(month,done,snapshot)=>{writes.push({month,done,snapshot});assets.mizuhoFundingChecks={[month]:{done,updatedAt:new Date().toISOString(),...snapshot}};}});for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='home-view');home.render();window.fundingFixture={home,source,statement,writes,freeze,setOnline(value){online=value;home.syncWriteAvailability();}};
                     }""")
                     button=page.locator('.home-funding-prior .home-funding-save');copy=page.locator('.home-funding-prior .home-funding-copy')
+                    # The preceding save click can leave a hover state after switching
+                    # views. Compare idle styles, not hover against idle.
+                    page.mouse.move(0,0)
                     for theme in ('light','dark'):
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
-                        colors=button.evaluate("""b=>{const reference=document.getElementById('manage-save');reference.disabled=false;const s=getComputedStyle(b),r=getComputedStyle(reference);return [s.backgroundColor,s.color,s.borderColor,r.backgroundColor,r.color,r.borderColor]}""")
+                        page.wait_for_function("""()=>!document.querySelector('.home-funding-prior .home-funding-save').matches(':hover')&&!document.getElementById('manage-save').matches(':hover')""")
+                        colors=button.evaluate("""async b=>{const reference=document.getElementById('manage-save');reference.disabled=false;getComputedStyle(b).backgroundColor;getComputedStyle(reference).backgroundColor;await Promise.all([...b.getAnimations(),...reference.getAnimations()].map(a=>a.finished.catch(()=>{})));const s=getComputedStyle(b),r=getComputedStyle(reference);return [s.backgroundColor,s.color,s.borderColor,r.backgroundColor,r.color,r.borderColor]}""")
                         self.assertEqual(colors[:3],colors[3:])
                         self.assertGreaterEqual(button.bounding_box()['y'],copy.bounding_box()['y']+copy.bounding_box()['height']-1) if mobile else self.assertGreaterEqual(button.bounding_box()['x'],copy.bounding_box()['x']+copy.bounding_box()['width']-1)
                         self.assertLessEqual(button.bounding_box()['x']+button.bounding_box()['width'],width+1)
@@ -838,7 +865,15 @@ export function fixtureMicrosoft(instance, user, id){
                     button.click();dialog=page.locator('.finance-confirm-dialog');self.assertEqual(dialog.locator('h2').inner_text(),'みずほ送金の確認')
                     dialog.get_by_role('button',name='はい',exact=True).click()
                     page.wait_for_function("fundingFixture.writes.length===1 && !document.querySelector('.home-funding-prior')")
-                    submitted=page.evaluate('fundingFixture.writes[0]');self.assertTrue(submitted['done']);self.assertEqual(submitted['snapshot']['billId'],'bill');self.assertEqual(submitted['snapshot']['billAmount'],1000)
+                    submitted=page.evaluate('fundingFixture.writes[0]');self.assertTrue(submitted['done']);self.assertEqual(submitted['snapshot']['billId'],'bill');self.assertEqual(submitted['snapshot']['billAmount'],1000);self.assertEqual(submitted['snapshot']['actualAmount'],10000)
+                    page.evaluate("()=>{const f=fundingFixture;f.source.records=f.freeze([{id:'bill',statement:{...f.statement,debitAdjustment:{amount:11245}}}]);f.home.render()}")
+                    self.assertEqual(button.inner_text(),'追加送金済み')
+                    self.assertIn('不足 1,245円',page.locator('.home-funding-prior').inner_text())
+                    button.click();dialog=page.locator('.finance-confirm-dialog')
+                    self.assertEqual(dialog.get_by_label('実際の送金累計額（円）').input_value(),'15000')
+                    dialog.get_by_role('button',name='はい',exact=True).click()
+                    page.wait_for_function("fundingFixture.writes.length===2 && !document.querySelector('.home-funding-prior')")
+                    self.assertEqual(page.evaluate('fundingFixture.writes[1].snapshot.actualAmount'),15000)
                     page.evaluate("()=>{const f=fundingFixture;f.source.assets.mizuhoFundingChecks={};f.source.records=f.freeze([{id:'bill',statement:{...f.statement,confirmation:'provisional'}}]);f.home.render()}")
                     review=page.locator('.home-funding-prior .home-funding-review');self.assertTrue(review.is_visible())
                     self.assertTrue(review.evaluate("b=>b.classList.contains('secondary-action')"))
@@ -1998,7 +2033,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{});ui.render();
                       const home=initHome({source:()=>source,navigate(){},openFundingMovement(snapshot){show('assets-page');ui.render();ui.openFundingMovement(snapshot);}});
                       const showHome=()=>{show('home-view');home.render();};showHome();
-                      window.fundingActual={showHome,data,writes,fail:()=>{fail=true},recover:()=>{fail=false}};
+                      window.fundingActual={showHome,showHistory:()=>{show('assets-page');ui.render();home.renderFundingHistory();document.getElementById('assets-funding-history-panel').open=true;},data,writes,fail:()=>{fail=true},recover:()=>{fail=false}};
                     }''')
                     home=page.locator('#home-content');month_end=home.locator('.home-month-end')
                     expect(month_end).to_contain_text('月末の銀行残高見込み')
@@ -2031,7 +2066,8 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.evaluate('fundingActual.writes[0].snapshot.billId'),'sample-invoice')
                     page.evaluate('fundingActual.showHome()');expect(month_end).to_contain_text('75,755円');expect(month_end).to_contain_text('72,000円');expect(month_end).to_contain_text('3,755円')
                     self.assertTrue(month_end.evaluate('el=>el.scrollWidth<=el.clientWidth+1'))
-                    home.get_by_role('button',name='実際の送金を記録・編集').click()
+                    expect(home.locator('.home-funding')).to_have_count(0)
+                    page.evaluate('fundingActual.showHistory()');page.locator('#assets-funding-history').get_by_role('button',name='実際の送金を記録・編集').click()
                     expect(dialog.locator('#assets-once-amount')).to_have_value('28000')
                     dialog.locator('#assets-once-cancel').click();expect(dialog).not_to_be_visible()
                     self.assertEqual(page.evaluate('fundingActual.writes.length'),1)
@@ -2078,7 +2114,8 @@ export function fixtureMicrosoft(instance, user, id){
                       window.ordinaryDialogs={results,openImport:openImportAddDialog,
                         openCategory(){categoryDraft=[{id:'demo',name:'変更後'}];$('categories-dialog').showModal();},
                         category:()=>categoryDraft,
-                        revision(){void confirmStatementRevision(old,incoming,diff).then(x=>results.push(x));}};
+                        revision(){void confirmStatementRevision(old,incoming,diff).then(x=>results.push(x));},
+                        adjusted(){const fresh={...incoming,statedTotal:1200};void confirmStatementRevision({...old,debitAdjustment:{amount:900}},fresh,{...diff,overridesLost:[]}).then(x=>results.push([x,fresh.debitAdjustment?.amount]));}};
                     }''')
                     confirm=page.locator('.finance-confirm-dialog')
                     page.evaluate('window.ordinaryDialogs.openImport()')
@@ -2117,6 +2154,10 @@ export function fixtureMicrosoft(instance, user, id){
                                          [False]*min(step,3)+([True] if step==4 else []))
                     page.wait_for_function('window.ordinaryDialogs.results.length===4')
                     self.assertEqual(page.evaluate('window.ordinaryDialogs.results'),[False,False,False,True])
+                    page.evaluate('window.ordinaryDialogs.adjusted()');revision.wait_for()
+                    self.assertTrue(accept.is_disabled());revision.get_by_label('引落額の調整').select_option('edit')
+                    revision.get_by_label('引落予定額',exact=True).fill('0');self.assertTrue(accept.is_enabled());accept.click()
+                    page.wait_for_function('window.ordinaryDialogs.results.length===5');self.assertEqual(page.evaluate('window.ordinaryDialogs.results[4]'),[True,0])
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -5673,7 +5714,10 @@ export function fixtureMicrosoft(instance, user, id){
             dist=ROOT/'dist'
             assets={'':('index.html','text/html'), 'manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),
                     'icon-192.png':('icon-192.png','image/png'),'icon-512.png':('icon-512.png','image/png'),
-                    'apple-touch-icon.png':('apple-touch-icon.png','image/png')}
+                    'apple-touch-icon.png':('apple-touch-icon.png','image/png'),
+                    'icon-maskable-512.png':('icon-maskable-512.png','image/png'),
+                    'favicon.svg':('favicon.svg','image/svg+xml'), 'favicon.ico':('favicon.ico','image/x-icon'),
+                    'styles/app.css':('styles/app.css','text/css')}
             def serve(route):
                 url=route.request.url
                 item=assets.get(url[len(base):]) if url.startswith(base) else None
@@ -5684,6 +5728,18 @@ export function fixtureMicrosoft(instance, user, id){
             page.route('**/*',serve)
             page.goto(base,wait_until='domcontentloaded')
             self.assertEqual(page.locator('link[rel="manifest"]').get_attribute('href'),'./manifest.webmanifest')
+            brand=page.locator('#brand-home .brand-mark')
+            self.assertEqual(brand.evaluate('e=>e.src'),page.locator('link[rel="icon"]').evaluate('e=>e.href'))
+            self.assertEqual(brand.evaluate('async e=>{await e.decode();return [e.naturalWidth,e.naturalHeight];}'),[128,128])
+            for width in (390,1280):
+                page.set_viewport_size({'width':width,'height':844})
+                for theme in ('light','dark'):
+                    page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
+                    bounds=brand.bounding_box()
+                    self.assertIsNotNone(bounds)
+                    self.assertAlmostEqual(bounds['width'],bounds['height'],delta=1)
+                    self.assertGreaterEqual(bounds['width'],35)
+                    self.assertEqual(brand.evaluate('e=>getComputedStyle(e).backgroundColor'),'rgba(0, 0, 0, 0)')
             cdp=context.new_cdp_session(page)
             info=cdp.send('Page.getAppManifest')
             self.assertEqual(info['url'],base+'manifest.webmanifest')

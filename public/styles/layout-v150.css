@@ -75,7 +75,7 @@
   /* A single deliberate mobile menu replaces multiple conflicting header-nav rules. */
   .sidebar{display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;align-items:center!important;gap:8px!important}
   .sidebar .brand{flex:1 1 auto!important;width:auto!important;min-width:0!important;margin:0!important;padding:0!important}
-  .sidebar .brand .brand-mark{width:35px;height:35px;font-size:17px}
+  .sidebar .brand .brand-mark{width:35px;height:35px}
   .sidebar .brand b{font-size:16px}
   #mobile-nav-toggle{display:inline-flex!important;align-items:center;justify-content:center;flex:0 0 auto;
     min-height:39px;padding:8px 13px;border-radius:9px;border:1px solid #52677b;background:#24374b;color:#fff;font-size:12px;font-weight:700}

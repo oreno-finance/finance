@@ -16,7 +16,7 @@ import { payrollRole, payrollCoversRecurringSalary, recurringSalaryRole, reconci
 
 export interface SummaryIncome { id: string; employerId: string; job: PayrollJob|null; kind: string; date: string; amount: number }
 export interface SummaryIncomeEstimate { employerId: string; job: 'main'; kind: 'salary'; sourcePeriod: string; amount: number; method: 'previous-regular-net-excluding-nontaxable' | 'previous-regular-net-fallback' }
-export interface SummaryCard { id: string; cardId: string; name: string; billingMonth: string | null; paymentDate: string|null; amount: number; confirmation: ParsedStatement['confirmation']; manualZero?:true }
+export interface SummaryCard { id: string; cardId: string; name: string; billingMonth: string | null; paymentDate: string|null; amount: number; debitAmount?:number; confirmation: ParsedStatement['confirmation']; manualZero?:true }
 export interface SummaryCategory { id: string; name: string; color: string | null; amount: number; count: number }
 export interface SummaryMerchant { name: string; amount: number; count: number }
 export interface SummaryRecurring { id:string; entryId:string; name:string; date:string; kind:'expense'|'income'|'transfer'; amount:number; fromAccountId:AssetAccountId|null; toAccountId:AssetAccountId|null; categoryId:string|null; payrollOverlap:boolean; cardOverlap:boolean }
@@ -157,7 +157,7 @@ export function monthlyReport(period: string, source: MonthlySource, prepared?:P
     if(reason){issues.push({id:record.id,title:cardTitle(record,source),reason,month});if(month===period)excludedCount++;continue;}
     if(month!==period)continue;
     const amt=s.rows.reduce((acc,row)=>add(acc,row.amount),0);
-    const line:SummaryCard={id:record.id,cardId:s.cardId!,name:cardTitle(record,source),billingMonth:s.billingMonth,paymentDate:s.paymentDate,amount:amt,confirmation:s.confirmation,...(s.sourceKind==='manual'?{manualZero:true as const}:{})};
+    const line:SummaryCard={id:record.id,cardId:s.cardId!,name:cardTitle(record,source),billingMonth:s.billingMonth,paymentDate:s.paymentDate,amount:amt,...(s.debitAdjustment?{debitAmount:s.debitAdjustment.amount}:{}),confirmation:s.confirmation,...(s.sourceKind==='manual'?{manualZero:true as const}:{})};
     if(s.confirmation==='provisional')provisional.push(line);
     if(!isZeroUsage(s))included++;
     sum=add(sum,amt);cardLines.push(line);

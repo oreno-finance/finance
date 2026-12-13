@@ -162,12 +162,13 @@ const names=mode==='--dist'?artifactFiles('dist')
 // This commit's MSAL vendor finding is only allowed while its exact bundle bytes match.
 // PWA icons are reviewed, deterministic public branding assets, not arbitrary images.
 const pinnedPwaIcons = new Map([
-  ['icon-192.png','b65c89466129afb87248a363dafe32e6b2e6a2d3285ef6e1616664eed9fa70c3'],
-  ['icon-512.png','c847a6d6fa628ce5ec97b8d95bfc6c11435dca469d9ac8720bb7c233a36a1fac'],
-  ['apple-touch-icon.png','f84f09b741b8c4738c20416260b249179a324602663d2a201ce90224a2903654'],
+  ['icon-192.png','eda8a06c9c140fa7aee6be10e968e14cb9288d12441f911381ac16dc93eef879'],
+  ['icon-512.png','4d2b4423e8765da0dee04c62b239de6752cf8ab116db1338193b73935b1cc798'],
+  ['apple-touch-icon.png','ff78a07866285c6a0afd80e3a9746abeed38533b2a224cbdb1f1c3d130e8dc3a'],
+  ['icon-maskable-512.png','2fdac13599bbacd2e49d2b7ffbf4932d63b6e9bcab68def29bb4268d6188d699'],
 ]);
 const pwaIconHash=path=>/^(public|dist)\/[^/]+$/.test(path)?pinnedPwaIcons.get(path.split('/')[1]):undefined;
-const pinnedFaviconSha256 = '97167321d1dcd34af3b45b4803e7abe85cd0647469581e45d1c39b57e6ed1195';
+const pinnedFaviconSha256 = '5f268bb00addbbacd950641577d2814c0c5fdd6b02979c9c3187467bf1dd9826';
 const pinnedMsalBundleSha256 = '148f7091b42d0ff43a50262325d48322596c582f859b2eed1f291ac62584b484';
 const pinnedMsalPath = 'dist/vendor/msal/msal-browser.bundle.js';
 if (((mode==='--staged'||mode==='--commit') && names.includes(pinnedMsalPath)) || (['--tree','--dist'].includes(mode) && existsSync(pinnedMsalPath))) {

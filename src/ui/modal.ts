@@ -7,6 +7,7 @@ export interface ConfirmationOptions {
   alternative?:{label:string;select:()=>void};
   destructive?:boolean;
   requiredText?:string;
+  amountInput?:{label:string;value:number|string;minimum:number;accept:(amount:number)=>void};
   owner:object;
   parent?:HTMLDialogElement;
 }
@@ -61,11 +62,19 @@ export function requestConfirmation(options:ConfirmationOptions):Promise<boolean
       typed.setAttribute('aria-label','確認用の文字列');label.append(typed);dialog.append(label);
       accept.disabled=true;typed.addEventListener('input',()=>{accept.disabled=typed!.value!==options.requiredText;});
     }
+    let amountField:HTMLInputElement|undefined;
+    const amountValid=()=>!!amountField&&/^\d+$/.test(amountField.value)&&Number.isSafeInteger(Number(amountField.value))&&Number(amountField.value)>=options.amountInput!.minimum;
+    if(options.amountInput){
+      const label=document.createElement('label');label.className='finance-confirm-typed';label.textContent=options.amountInput.label;
+      amountField=document.createElement('input');amountField.type='text';amountField.inputMode='numeric';amountField.maxLength=16;amountField.value=String(options.amountInput.value);label.append(amountField);dialog.append(label);
+      accept.disabled=!amountValid();amountField.addEventListener('input',()=>{accept.disabled=!amountValid();});
+    }
     const opener=document.activeElement;
     let settled=false;
     const finish=(accepted:boolean)=>{
       if(settled)return;settled=true;
-      accepted=accepted&&dialog.open&&(!options.parent||options.parent.open)&&(!typed||typed.value===options.requiredText);
+      accepted=accepted&&dialog.open&&(!options.parent||options.parent.open)&&(!typed||typed.value===options.requiredText)&&(!amountField||amountValid());
+      if(accepted&&amountField)options.amountInput!.accept(Number(amountField.value));
       if(typed)typed.value='';
       options.parent?.removeEventListener('close',parentClosed);
       active=null;

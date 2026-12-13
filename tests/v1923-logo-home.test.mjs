@@ -11,7 +11,7 @@ const css=read('public/styles/mobile-finish-v1922.css');
 test('Finance brand is a keyboard-accessible Home button on both desktop and mobile',()=>{
   assert.match(html,/<button id="brand-home" class="brand" type="button" aria-label="ホームへ戻る"/);
   assert.match(html,/id="brand-home"[^>]*data-nav-label="ホームへ戻る"/);
-  assert.match(html,/<span class="brand-mark" aria-hidden="true">F<span>\.<\/span><\/span>/);
+  assert.match(html,/<img class="brand-mark" src="\.\/favicon\.svg" alt="" aria-hidden="true" width="44" height="44">/);
   assert.doesNotMatch(html,/<div class="brand">/);
 });
 test('brand navigates through existing Home router without reload',()=>{

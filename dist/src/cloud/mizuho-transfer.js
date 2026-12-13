@@ -13,6 +13,7 @@ export function estimateMizuhoTransferAmount(bill, extraForSmallBills = true) {
     return amount;
 }
 export function mizuhoTransferForBill(bill, assets) {
+    bill = { ...bill, amount: bill.debitAmount ?? bill.amount };
     const plan = assets.mizuhoTransferPlan ?? DEFAULT_MIZUHO_PLAN;
     if (!plan.enabled || bill.cardId !== 'rakuten-mizuho' || cardDebitAccountOnDay(assets, bill.cardId, bill.paymentDate) !== 'mizuho-bank' || bill.amount <= 0 || !bill.paymentDate)
         return null;
@@ -37,7 +38,23 @@ export function mizuhoFundingWindow(paymentDate, leadDays) {
     if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== paymentDate)
         return null;
     const before = (days) => { const d = new Date(day); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); };
-    return { first: before(Math.max(14, leadDays)), last: paymentDate, scheduled: before(leadDays) };
+    return { first: [before(Math.max(14, leadDays)), `${paymentDate.slice(0, 7)}-12`].sort()[0], last: paymentDate, scheduled: before(leadDays) };
+}
+/** Actual movement evidence only. An implicit scheduled-date match is not proof of card funding. */
+export function recordedMizuhoFundingAmount(bill, assets, today) {
+    if (bill.cardId !== 'rakuten-mizuho' || !bill.paymentDate)
+        return null;
+    const window = mizuhoFundingWindow(bill.paymentDate, (assets.mizuhoTransferPlan ?? DEFAULT_MIZUHO_PLAN).leadDays);
+    if (!window)
+        return null;
+    const first = window.first;
+    const entries = (assets.oneTime ?? []).filter(e => e.kind === 'transfer' && e.fromAccountId === 'rakuten-bank' && e.toAccountId === 'mizuho-bank' && e.cardFunding === true && e.status === 'done' && e.date >= first && e.date <= window.last && e.date <= today);
+    if (!entries.length)
+        return null;
+    const total = entries.reduce((n, e) => n + e.amount, 0);
+    if (!Number.isSafeInteger(total))
+        throw Error('送金実績額が大きすぎます。');
+    return total;
 }
 export function manualMizuhoFundingEntries(bill, assets) {
     if (bill.cardId !== 'rakuten-mizuho' || !bill.paymentDate)

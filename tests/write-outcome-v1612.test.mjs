@@ -106,7 +106,7 @@ test('ETag-less response with verified readback remains a confirmed successful s
   assert.equal(v.merchantRules()[0].displayName,'Next');
 });
 
-test('HTML references transparent F-dot favicon assets and clear uncertain-state language',async()=>{
+test('HTML uses the shared vector F-dot for favicon and brand',async()=>{
   const [html,svg,css]=await Promise.all([
     readFile(new URL('../dist/index.html',import.meta.url),'utf8'),
     readFile(new URL('../dist/favicon.svg',import.meta.url),'utf8'),
@@ -114,10 +114,12 @@ test('HTML references transparent F-dot favicon assets and clear uncertain-state
   ]);
   assert.match(html,/rel="icon" href="\.\/favicon\.svg"/);
   assert.match(html,/rel="alternate icon" href="\.\/favicon\.ico"/);
-  assert.match(svg,/<text[^>]*fill="#101b30"/);
-  assert.match(svg,/<tspan fill="#4eb79d">\.<\/tspan>/);
-  assert.doesNotMatch(svg,/<rect|<image/,'favicon has no background');
-  assert.match(css,/\.brand-mark span\{color:#4eb79d\}/);
+  assert.match(html,/<img class="brand-mark" src="\.\/favicon\.svg"/);
+  assert.match(svg,/<rect[^>]*fill="#edf8f5"/);
+  assert.match(svg,/<path[^>]*fill="#101b30"/);
+  assert.match(svg,/<circle[^>]*fill="#4eb79d"/);
+  assert.doesNotMatch(svg,/<text|<image/,'font-independent vector');
+  assert.doesNotMatch(css,/\.brand-mark span\{|\[data-theme="dark"\] \.brand-mark\{/);
   const ico=await readFile(new URL('../dist/favicon.ico',import.meta.url));
   assert.deepEqual([...ico.subarray(0,4)],[0,0,1,0]);
 });

@@ -111,7 +111,7 @@ type SelectedYearRead={index:FinanceIndex;documents:Map<YearBucket,Shard>;indexR
 export type DisplayYearRead={availableYears:readonly YearBucket[];loadedYears:readonly YearBucket[];records:readonly VaultRecordView[]};
 /** Short-lived proof, passed only by a caller that has just completed a verified read. */
 export type PayrollCredentialHint={vault:LiveVault;consume:()=>{value:string|null}|undefined};
-type BatchItem={id?:string;statement:ParsedStatement;source?:LocalSource;replace?:boolean};
+type BatchItem={id?:string;statement:ParsedStatement;source?:LocalSource;replace?:boolean;allowConfirmationRegression?:true};
 type YearApproval={ref:FileRef|null;collisions:DocumentEditCollision[]};
 export interface VaultCleanupPreview { generationCount:number; legacyFolderCount:number; unreferencedOriginalCount:number; legacyV1Count:number; snapshots:Array<{id:string;name:string;createdDateTime:string}> }
 interface CleanupPlan {
@@ -1785,7 +1785,7 @@ export class LiveVault {
     const previous=new Map(latest.records.map(record=>[record.id,record]));
     const financial=(record:CloudRecord)=>{
       const s=record.statement;
-      return JSON.stringify([s.provider,s.cardId,s.billingMonth,s.paymentDate,s.statedTotal,s.confirmation,s.zeroUsage,
+      return JSON.stringify([s.provider,s.cardId,s.billingMonth,s.paymentDate,s.statedTotal,s.confirmation,s.zeroUsage,s.confirmationBasis,s.issuedOn,s.issuerConfirmationDate,s.debitAdjustment,
         s.sourceKind,record.originalId,record.originalMonth,s.rows.map(row=>row.amount).sort((a,b)=>a-b)]);
     };
     for(const record of merged.records){
@@ -2133,7 +2133,7 @@ export class LiveVault {
     const matches=records.filter(record=>record.statement.cardId==='rakuten-mizuho'&&record.statement.paymentDate?.slice(0,7)===month);
     if(matches.length!==1)throw new CloudEditCancelledError('この月の請求明細を一意に確認できません。');
     const record=matches[0]!,statement=record.statement;
-    const total=statement.rows.reduce((sum,row)=>sum+row.amount,0);
+    const total=statement.debitAdjustment?.amount??statement.rows.reduce((sum,row)=>sum+row.amount,0);
     if(!confirmedRecords(records).some(r=>r.id===record.id)||record.id!==snapshot.billId||
       statement.paymentDate!==snapshot.paymentDate||!Number.isSafeInteger(total)||total!==snapshot.billAmount||
       estimateMizuhoTransferAmount(total,assets.mizuhoTransferPlan.extraForSmallBills)!==snapshot.transferAmount)
@@ -2156,14 +2156,19 @@ export class LiveVault {
     const paymentDate=snapshot?.paymentDate??next.mizuhoFundingChecks?.[month]?.paymentDate??(matchingBills.length===1?matchingBills[0]?.statement.paymentDate:null)??now.toLocaleDateString('sv-SE');
     if(!next.mizuhoTransferPlan?.enabled||cardDebitAccountOnDay(next,'rakuten-mizuho',paymentDate)!=='mizuho-bank')
       throw new Error('みずほ送金予測の設定を確認してください。');
-    if(done)this.checkMizuhoBill(month,snapshot,next,records);
+    if(done){this.checkMizuhoBill(month,snapshot,next,records);
+      if(snapshot?.actualAmount!==undefined&&(!Number.isSafeInteger(snapshot.actualAmount)||snapshot.actualAmount<0))throw Error('実際の送金累計額を確認してください。');
+    }
     const previousCheck=next.mizuhoFundingChecks?.[month];
     if(previousCheck?.done===done&&(!done||
       (previousCheck.billAmount===snapshot?.billAmount&&previousCheck.paymentDate===snapshot?.paymentDate&&
-       previousCheck.transferAmount===snapshot?.transferAmount&&previousCheck.billId===snapshot?.billId)))return;
+       previousCheck.transferAmount===snapshot?.transferAmount&&previousCheck.billId===snapshot?.billId&&previousCheck.actualAmount===snapshot?.actualAmount)))return;
     next.mizuhoFundingChecks={...(next.mizuhoFundingChecks??{}),[month]:{done,updatedAt:now.toISOString(),
       ...(done?{...snapshot}:{})}};
-    await this.commitAssets(next,undefined,undefined,undefined,undefined,undefined,done?{month,snapshot:structuredClone(snapshot!)}:undefined);
+    const receiptGuard=(current:AssetsDocument)=>{
+      if(!sameContract(current.mizuhoFundingChecks?.[month],previousCheck))throw new CloudEditCancelledError('送金確認が別の端末で更新されました。最新の実績を確認してください。');
+    };
+    await this.commitAssets(next,undefined,undefined,receiptGuard,undefined,undefined,done?{month,snapshot:structuredClone(snapshot!)}:undefined);
   }
   async setBalanceWarningLimits(value:import('./assets.js').BalanceWarningLimits,editor?:AssetEditBase):Promise<void> {
     if(!this.key)throw new Error('保管庫を解除してください。');
@@ -2440,11 +2445,11 @@ export class LiveVault {
       const prior=base?.records.find(r=>r.id===item.id);
       if(!base||!prior)continue;
       const remote=fresh?.get(year)?.document.records.find(r=>r.id===item.id);
-      if(isConfirmationRegression(prior.statement,item.statement)||isConfirmationRegression(remote?.statement,item.statement))
+      if((isConfirmationRegression(prior.statement,item.statement)||isConfirmationRegression(remote?.statement,item.statement))&&!(item.allowConfirmationRegression&&item.replace&&item.source&&item.statement.sourceKind==='pdf'&&sameContract(prior,remote)))
         throw new CloudEditCancelledError('確定明細を未確定明細で置き換えることはできません。');
       if((item.replace||item.source||prior.statement.sourceKind!==item.statement.sourceKind||prior.statement.confirmation!==item.statement.confirmation)&&!sameContract(prior,remote))
         throw new CloudEditCancelledError('差し替え元の明細が別の操作で更新されました。最新データを確認してください。');
-      if(remote&&(remote.originalId!==prior.originalId||remote.originalMonth!==prior.originalMonth||remote.originalSha256!==prior.originalSha256||remote.statement.sourceKind!==prior.statement.sourceKind||remote.statement.confirmation!==prior.statement.confirmation))
+      if(remote&&(remote.originalId!==prior.originalId||remote.originalMonth!==prior.originalMonth||remote.originalSha256!==prior.originalSha256||remote.statement.sourceKind!==prior.statement.sourceKind||remote.statement.confirmation!==prior.statement.confirmation||remote.statement.confirmationBasis!==prior.statement.confirmationBasis))
         throw new CloudEditCancelledError('明細の原本または確定状態が変更されました。最新データを確認してください。');
       if(item.replace||item.source)continue;
       const changed=proposed.get(year)??clone(base);proposed.set(year,changed);
@@ -2494,13 +2499,13 @@ export class LiveVault {
         if(!(error instanceof BatchApprovalRequired))throw error;
         // The preflight performed no writes. withMutation has released its lock.
         const localRevision=this.mutationRevision,localShards=new Map(this.shards);
-        const reviewedItems=items.map(item=>({id:item.id,statement:clone(item.statement),replace:item.replace,source:item.source}));
+        const reviewedItems=items.map(item=>({id:item.id,statement:clone(item.statement),replace:item.replace,allowConfirmationRegression:item.allowConfirmationRegression,source:item.source}));
         const collisions=[...error.years.values()].flatMap(year=>year.collisions);
         await this.approveCollision(clone(collisions),this.statementConflictResolver,'カード明細');guard();
         const checkLocal=(expectedRevision:number)=>{
           guard();
           if(this.mutationRevision!==expectedRevision||localShards.size!==this.shards.size||[...localShards].some(([year,shard])=>this.shards.get(year)!==shard)||
-            reviewedItems.length!==items.length||reviewedItems.some((item,i)=>item.id!==items[i]?.id||item.replace!==items[i]?.replace||item.source!==items[i]?.source||!sameContract(item.statement,items[i]?.statement)))
+            reviewedItems.length!==items.length||reviewedItems.some((item,i)=>item.id!==items[i]?.id||item.replace!==items[i]?.replace||item.allowConfirmationRegression!==items[i]?.allowConfirmationRegression||item.source!==items[i]?.source||!sameContract(item.statement,items[i]?.statement)))
             throw new CloudEditCancelledError('承認中に編集内容が変更されました。最新データを確認してください。');
         };
         if(this.activeMutation)throw new CloudEditCancelledError('別の保存処理が実行中です。');
@@ -2579,7 +2584,7 @@ export class LiveVault {
       if(item.statement.sourceKind==='manual'&&(prior&&prior.statement.sourceKind!=='manual'||item.source||prior?.originalId||!isZeroUsage(item.statement)||item.statement.billingMonth!>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'}).slice(0,7)))throw new CloudEditCancelledError('請求なし登録の内容が不正、または既存明細があります。');
       before.set(id,prior?clone(prior):null);
       if(item.replace&&!prior)throw new CloudEditCancelledError('差し替え元の明細がありません。最新データを確認してください。');
-      if(isConfirmationRegression(prior?.statement,item.statement))throw new CloudEditCancelledError('確定明細を未確定明細で置き換えることはできません。');
+      if(isConfirmationRegression(prior?.statement,item.statement)&&!(item.allowConfirmationRegression&&item.replace&&item.source&&item.statement.sourceKind==='pdf'))throw new CloudEditCancelledError('確定明細を未確定明細で置き換えることはできません。');
       if(prior&&(item.replace||item.source||prior.statement.sourceKind!==item.statement.sourceKind||prior.statement.confirmation!==item.statement.confirmation))replacementIds.add(id);
       const previousBucket=this.findBucket(id);
       const year=statementBucket(item.statement.billingMonth);
@@ -2814,12 +2819,12 @@ export class LiveVault {
   /** Single issuer bill (including a new year). A replacement requires the
    * exact reviewed record; a new bill receives a fresh ID, never a caller-supplied one.
    * Multi-year batches and manual no-use still use the full workflow. */
-  async saveDisplayedImport(next:ParsedStatement,today:string,expected?:CloudRecord,source?:LocalSource):Promise<string>{
+  async saveDisplayedImport(next:ParsedStatement,today:string,expected?:CloudRecord,source?:LocalSource,allowConfirmationRegression=false):Promise<string>{
     const id=expected?.id??crypto.randomUUID();
-    await this.writeDisplayedStatement(id,expected??null,next,today,true,source);
+    await this.writeDisplayedStatement(id,expected??null,next,today,true,source,allowConfirmationRegression);
     return id;
   }
-  private async writeDisplayedStatement(id:string,expected:CloudRecord|null,next:ParsedStatement|null,today:string,importing:boolean,source?:LocalSource):Promise<void>{
+  private async writeDisplayedStatement(id:string,expected:CloudRecord|null,next:ParsedStatement|null,today:string,importing:boolean,source?:LocalSource,allowConfirmationRegression=false):Promise<void>{
     if(!this.openingView||!this.displayCatalog||this.openingRead||this.displayReads.size||this.hasUnconfirmedSettings||this.pendingYearBatch)
       throw new CloudEditCancelledError('最新データを取得してから明細を操作してください。');
     const guard=this.approvalGuard(),key=this.key!,salt=this.salt,opening=this.openingView;
@@ -2841,7 +2846,7 @@ export class LiveVault {
       if(!wanted||wanted.sourceKind==='manual'||year==='undated'||
         (baseline&&!statementMonthsConflict(baseline.statement,wanted))||statementBucket(wanted.billingMonth)!==year||
         (source&&(wanted.sourceKind!=='pdf'||source.mime!=='application/pdf'))||
-        isConfirmationRegression(baseline?.statement,wanted)||importErrors(wanted,!!source).length)
+        (isConfirmationRegression(baseline?.statement,wanted)&&!(allowConfirmationRegression&&source&&wanted.sourceKind==='pdf'))||importErrors(wanted,!!source).length)
         throw new CloudEditCancelledError('年度移動・不正な取込明細はこの保存経路では操作できません。');
     }else if(wanted&&(!baseline||wanted.billingMonth!==baseline.statement.billingMonth||wanted.sourceKind!==baseline.statement.sourceKind||
       baseline.statement.sourceKind==='manual'&&!sameContract(wanted,baseline.statement)||isConfirmationRegression(baseline.statement,wanted)||importErrors(wanted,!!baseline.originalId).length))
@@ -3065,10 +3070,10 @@ export class LiveVault {
         const previous=base.records.find(r=>r.id===next.id);
         const remoteRecord=latest.records.find(r=>r.id===next.id);
         if(next.statement.sourceKind==='manual'&&remoteRecord&&remoteRecord.statement.sourceKind!=='manual')throw new CloudEditCancelledError('登録済みの実明細を請求なしで置き換えることはできません。');
-        if(isConfirmationRegression(remoteRecord?.statement,next.statement))
+        if(isConfirmationRegression(remoteRecord?.statement,next.statement)&&!(replacementIds.has(next.id)&&previous&&sameContract(previous,remoteRecord)&&next.statement.sourceKind==='pdf'&&next.originalSha256&&next.originalSha256!==previous.originalSha256))
           throw new CloudEditCancelledError('OneDriveに確定明細があります。未確定明細では置き換えません。');
         if(!previous)continue;
-        const sourceChanged=remoteRecord&&(remoteRecord.originalId!==previous.originalId||remoteRecord.originalMonth!==previous.originalMonth||remoteRecord.originalSha256!==previous.originalSha256||remoteRecord.statement.sourceKind!==previous.statement.sourceKind||remoteRecord.statement.confirmation!==previous.statement.confirmation);
+        const sourceChanged=remoteRecord&&(remoteRecord.originalId!==previous.originalId||remoteRecord.originalMonth!==previous.originalMonth||remoteRecord.originalSha256!==previous.originalSha256||remoteRecord.statement.sourceKind!==previous.statement.sourceKind||remoteRecord.statement.confirmation!==previous.statement.confirmation||remoteRecord.statement.confirmationBasis!==previous.statement.confirmationBasis);
         if((replacementIds.has(next.id)&&JSON.stringify(previous)!==JSON.stringify(remoteRecord))||sourceChanged)
           throw new CloudEditCancelledError('差し替え元の明細が別の操作で更新されました。最新データを確認してから再度差し替えてください。');
       }

@@ -25,7 +25,7 @@ function displayDocument(doc) {
             const s = r.statement;
             return { id: r.id, ...(r.originalId ? { originalId: r.originalId, ...(r.originalMonth !== undefined ? { originalMonth: r.originalMonth } : {}), ...(r.originalSha256 !== undefined ? { originalSha256: r.originalSha256 } : {}) } : {}), statement: {
                     provider: s.provider, cardId: s.cardId, sourceKind: s.sourceKind, sourceName: s.sourceName, billingMonth: s.billingMonth, paymentDate: s.paymentDate,
-                    statedTotal: s.statedTotal, confirmation: s.confirmation, ...(s.zeroUsage ? { zeroUsage: s.zeroUsage } : {}), warnings: [...s.warnings], rows: s.rows.map(row => ({
+                    statedTotal: s.statedTotal, confirmation: s.confirmation, ...(s.confirmationBasis ? { confirmationBasis: s.confirmationBasis } : {}), ...(s.issuedOn ? { issuedOn: s.issuedOn } : {}), ...(s.issuerConfirmationDate ? { issuerConfirmationDate: s.issuerConfirmationDate } : {}), ...(s.debitAdjustment ? { debitAdjustment: structuredClone(s.debitAdjustment) } : {}), ...(s.zeroUsage ? { zeroUsage: s.zeroUsage } : {}), warnings: [...s.warnings], rows: s.rows.map(row => ({
                         id: row.id, usedOn: row.usedOn, merchant: row.merchant, amount: row.amount, ...(row.merchantOverride !== undefined ? { merchantOverride: row.merchantOverride } : {}),
                         ...(row.description !== undefined ? { description: row.description } : {}), ...(row.sourceLine !== undefined ? { sourceLine: row.sourceLine } : {})
                     }))

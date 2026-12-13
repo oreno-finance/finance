@@ -50,7 +50,7 @@ export function bankTimeline(period:string,source:MonthlySource,today:string,
       if(!card.paymentDate)continue;
       const account=cardDebitAccountOnDay(assets,card.cardId,card.paymentDate);
       if(!account){if(card.paymentDate>start&&card.paymentDate<=end)missing.add(card.name);continue;}
-      if(account==='rakuten-bank')add({date:card.paymentDate,title:card.name,amount:-card.amount,kind:'card',provisional:card.confirmation==='provisional'});
+      if(account==='rakuten-bank')add({date:card.paymentDate,title:card.name,amount:-(card.debitAmount??card.amount),kind:'card',provisional:card.confirmation==='provisional'});
       const transfer=mizuhoTransferForBill(card,assets);
       if(transfer)add({date:transfer.date,title:'みずほ銀行へ送金（予測）',amount:-transfer.amount,kind:'transfer'});
     }

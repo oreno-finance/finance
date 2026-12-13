@@ -71,18 +71,17 @@ function parseRakuten(text: string, rows: ImportRow[], sourceKind:SourceKind): {
 }
 
 /** The regular Rakuten PDF has an explicit billing-confirmation date, separate from the debit date. */
-function rakutenPdfConfirmed(text:string,paymentDate:string|null):boolean {
+function rakutenPdfConfirmationDate(text:string,paymentDate:string|null):string|null {
   const lines=lineList(text);
-  if(!paymentDate||lines[0]!=='ご利用代金請求明細書')return false;
+  if(!paymentDate||lines[0]!=='ご利用代金請求明細書')return null;
   const headers=lines.filter(line=>line==='お支払日 返済方法 引落口座 請求確定日 利用獲得ポイント 調整額 返金額');
-  if(headers.length!==1)return false;
+  if(headers.length!==1)return null;
   const row=lines[lines.indexOf(headers[0]!)+1]??'';
   const m=/^(20\d{2})\/(\d{1,2})\/(\d{1,2})\s+.+?\s+(20\d{2})\/(\d{1,2})\/(\d{1,2})\s+[\d,]+(?:ポイント)?\s+[-−\d,]+円?\s+[-−\d,]+円?$/.exec(row);
-  if(!m)return false;
+  if(!m)return null;
   const paid=isoDate(+m[1]!,+m[2]!,+m[3]!);
   const finalized=isoDate(+m[4]!,+m[5]!,+m[6]!);
-  const today=new Date(Date.now()+9*60*60*1000).toISOString().slice(0,10);
-  return paid===paymentDate&&!!finalized&&finalized<=paymentDate&&finalized<=today;
+  return paid===paymentDate&&finalized&&finalized<=paymentDate?finalized:null;
 }
 
 function parseJcb(text: string, rows: ImportRow[]) {
@@ -192,7 +191,9 @@ export function parseStatementText(raw: string, sourceKind: SourceKind, sourceNa
   const sum = rows.reduce((s, row) => s + row.amount, 0);
   if (rows.length && data.statedTotal !== null && sum !== data.statedTotal) warnings.push(`請求金額と明細合計に差額があります（${(data.statedTotal - sum).toLocaleString('ja-JP')}円）。内容を確認してください。`);
   const status=classifyStatus(normalized);
-  const confirmation=data.zeroUsage?'confirmed':provider==='rakuten'&&sourceKind==='pdf'&&status!=='provisional'&&rakutenPdfConfirmed(normalized,data.paymentDate)?'confirmed':status;
+  const issuerConfirmationDate=provider==='rakuten'&&sourceKind==='pdf'?rakutenPdfConfirmationDate(normalized,data.paymentDate):null;
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  const confirmation=data.zeroUsage?'confirmed':issuerConfirmationDate&&status!=='provisional'&&issuerConfirmationDate<=today?'confirmed':status;
   return { provider, cardId: data.cardId, sourceKind, sourceName, billingMonth: data.billingMonth,
-    paymentDate: data.paymentDate, statedTotal: data.statedTotal, confirmation, ...(data.zeroUsage?{zeroUsage:true as const}:{}), rows, warnings };
+    paymentDate: data.paymentDate, statedTotal: data.statedTotal, confirmation, ...(issuerConfirmationDate?{issuerConfirmationDate}:{}), ...(data.zeroUsage?{zeroUsage:true as const}:{}), rows, warnings };
 }
