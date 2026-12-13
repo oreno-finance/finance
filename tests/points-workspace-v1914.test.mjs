@@ -62,7 +62,7 @@ test('取込下書きがある場合はアップロード欄が非表示とな�
  assert.match(css,/\.batch-bar\{order:3!important;flex:0 0 auto!important/);
 });
 test('ポイントの表示は明細管理のみで取込プレビューには出ない。4集計画面が共通コンポーネント利用',()=>{
- const imported=html.slice(html.indexOf('<div id="import-view">'),html.indexOf('<dialog id="import-revision-dialog"'));
+ const imported=html.slice(html.indexOf('<div id="import-view" class="hidden">'),html.indexOf('<dialog id="import-revision-dialog"'));
  assert.doesNotMatch(imported,/id="manage-points"|points-benefits/);
  for(const path of ['src/ui/home.ts','src/ui/monthly-summary.ts','src/ui/analysis.ts','src/ui/monthly-reports.ts'])
   assert.match(sourceFile(path),/pointBenefitsSection\(/);

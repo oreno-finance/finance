@@ -59,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.9.4</button></span><time id="app-updated-at" datetime="2026-12-13">ビルド 2026/12/13 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.9.5</button></span><time id="app-updated-at" datetime="2026-12-13">ビルド 2026/12/13 JST</time></div>
       </div>
       </div>
     </aside>
@@ -71,7 +71,7 @@
           <p class="settings-unconfirmed-notice lead" role="status" hidden>設定の保存結果未確認：一部の集計は確認前の設定を使用しています。</p>
           <div id="home-content" class="home-content" aria-live="polite"></div>
         </section>
-        <div id="import-view">
+        <div id="import-view" class="hidden">
           <header class="finance-page-heading import-page-heading"><div><h1>明細インポート<span class="accent-dot">.</span></h1></div><div class="manual-zero-heading-actions"><button type="button" id="import-manual-zero-open" class="secondary-action import-add-open">請求なしを登録</button><button type="button" id="import-add-open" class="secondary-action import-add-open hidden">＋ 明細を追加</button></div></header>
           <div class="home-return-bar"><button type="button" id="import-back-home" class="secondary-action hidden">← ホームへ戻る</button></div>
         <div id="import-inline-entry" class="import-inline-entry">
@@ -238,7 +238,7 @@
                 <details id="manage-debit-adjustment"><summary>引落額を調整</summary><div class="manage-fields"><div class="manage-fixed-field"><span>PDF記載の請求額</span><output id="manage-debit-original"></output></div><label>引落予定額<input id="manage-debit-amount" type="text" inputmode="numeric" maxlength="20" placeholder="未設定の場合は請求額"></label><label>備考（任意）<input id="manage-debit-note" maxlength="1000"></label><div class="manage-fixed-field"><span>調整差額</span><output id="manage-debit-difference"></output></div></div><button id="manage-debit-clear" type="button" class="secondary-action">調整解除</button></details>
                 <div class="manage-toolbar"><h3>取引明細</h3><div class="manage-toolbar-actions"><button type="button" id="manage-clear-changes" class="quiet-action" hidden disabled>変更を取り消す</button><button type="button" id="manage-add-row" class="secondary-action">＋ 行を追加</button></div></div>
                 <div class="table-scroll"><table class="transaction-table"><colgroup><col class="col-date"><col class="col-merchant"><col class="col-amount"><col class="col-note"><col class="col-operation"></colgroup><thead><tr><th aria-sort="none"><button type="button" id="manage-sort-date" class="sort-button" aria-label="利用日を昇順に並べ替え"><span>利用日</span><span class="sort-arrow" aria-hidden="true">↕</span></button></th><th>利用先</th><th class="amount-column" aria-sort="none"><button type="button" id="manage-sort-amount" class="sort-button sort-button-amount" aria-label="当月請求額を昇順に並べ替え"><span>当月請求額</span><span class="sort-arrow" aria-hidden="true">↕</span></button></th><th>補足</th><th>操作</th></tr></thead><tbody id="manage-rows"></tbody></table></div>
-                <div class="manage-foot"><p id="manage-validation" role="status" hidden></p><button type="button" id="manage-delete" class="quiet-action">削除</button><button type="button" id="manage-original-download" class="quiet-action hidden" disabled><span aria-hidden="true">▤</span> PDF原本</button><button type="button" id="manage-confirm-statement" class="secondary-action hidden">確定に更新</button><button type="button" id="manage-resolve-year" class="secondary-action hidden">この明細を保持</button><button type="button" id="manage-save" class="save-action">保存</button></div>
+                <div class="manage-foot"><p id="manage-validation" role="status" hidden></p><button type="button" id="manage-delete" class="danger-action">削除</button><button type="button" id="manage-original-download" class="secondary-action hidden" disabled>PDFダウンロード</button><button type="button" id="manage-resolve-year" class="secondary-action hidden">この明細を保持</button><button type="button" id="manage-confirm-statement" class="save-action hidden">明細を確定</button><button type="button" id="manage-save" class="save-action">保存</button></div>
               </div>
             </section>
           </div>

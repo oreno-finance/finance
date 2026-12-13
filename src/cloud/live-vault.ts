@@ -1837,11 +1837,11 @@ export class LiveVault {
     for(const record of previous.values())add(record);
     return months;
   }
-  private async revokeCardNoUseBeforeYear(months:ReadonlySet<string>,key:CryptoKey,guard:()=>void):Promise<AssetRead|undefined> {
+  private async revokeCardNoUseBeforeYear(months:ReadonlySet<string>,key:CryptoKey,guard:()=>void,verified?:AssetRead):Promise<AssetRead|undefined> {
     if(!months.size)return;
     if(this.assetsNeedRefresh)throw new CloudEditCancelledError('設定の保存結果を確認してから明細を保存してください。');
     let state:{document:AssetsDocument;ref:FileRef|null};
-    try{state=await this.readAssets(key,this.salt,true);guard();}
+    try{state=verified??await this.readAssets(key,this.salt,true);guard();}
     catch(error){guard();throw new CloudEditCancelledError('利用なし確認の最新状態を取得できないため明細保存を停止しました。');}
     const next=clone(state.document);
     if(next.cardNoUseMonths?.some(month=>months.has(month))){
@@ -2524,14 +2524,21 @@ export class LiveVault {
       let checkApprovedLocal:(()=>void)|undefined;
       const run=()=>this.withMutation(guard,async (lease,index)=>{
         checkApprovedLocal?.();
-        const fresh=await this.verifyYearEditScope(explicitIds,guard,moving,targets,index,true);
+        // The exclusive mutation lease already protects both observations.
+        // Only an existing confirmation-only save can reuse this asset read.
+        const [fresh,verifiedAssets]=await Promise.all([
+          this.verifyYearEditScope(explicitIds,guard,moving,targets,index,true),
+          confirmationOnly&&item&&statementPeriod(item.statement)&&!this.assetsNeedRefresh
+            ?this.readAssets(this.key!,this.salt,true).catch(()=>{guard();throw new CloudEditCancelledError('利用なし確認の最新状態を取得できないため明細保存を停止しました。');})
+            :Promise.resolve(undefined),
+        ]);guard();
         if(fresh)this.assertManualPaymentConflicts(items,[...fresh.shards.values()].flatMap(s=>s.document.records));
         const review=this.reviewBatchCollisions(items,fresh?.shards);
         if(approved){
           checkApprovedLocal?.();
           if(!sameContract([...approved],[...review]))throw new CloudEditCancelledError('承認した競合内容が変更されました。最新データを確認してください。');
         }else if(review.size)throw new BatchApprovalRequired(review);
-        return this.saveBatchInternal(items,lease,onProgress,false,approved,index?fresh:undefined,confirmationOnly);
+        return this.saveBatchInternal(items,lease,onProgress,false,approved,index?fresh:undefined,confirmationOnly,verifiedAssets);
       });
       try{return await run();}
       catch(error){
@@ -2592,7 +2599,7 @@ export class LiveVault {
     }
     return draft;
   }
-  private async saveBatchInternal(items:BatchItem[],lease?:symbol,onProgress?:(phase:string,done:number,total:number)=>void,deferRefresh=false,approved?:ReadonlyMap<YearBucket,YearApproval>,scope?:CurrentRead,confirmationOnly=false):Promise<string[]> {
+  private async saveBatchInternal(items:BatchItem[],lease?:symbol,onProgress?:(phase:string,done:number,total:number)=>void,deferRefresh=false,approved?:ReadonlyMap<YearBucket,YearApproval>,scope?:CurrentRead,confirmationOnly=false,preflightAssets?:AssetRead):Promise<string[]> {
     const progress=(phase:string,done:number,total:number)=>{try{onProgress?.(phase,done,total);}catch{/* UI feedback cannot interrupt storage. */}};
     return measureFinancePhase('vault.save-batch',async()=>{
     if(this.rotating)throw new Error('保管庫の更新・整理中です。');
@@ -2686,7 +2693,7 @@ export class LiveVault {
     let batchAssetHint:AssetRead|undefined;
     try {
       // First put records into their destinations; only afterwards tombstone old-year copies.
-      for(const [year,updated] of changes){guard();progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);const verifiedAssets=await this.commitYear(year,updated,new Set(ids),lease,replacementIds,uploadedOriginals,false,approved?.get(year),syncInCommit?'save':false,confirmationOnly?scope?.shards.get(year):undefined);if(verifiedAssets)batchAssetHint=verifiedAssets;committedYears++;progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);}
+      for(const [year,updated] of changes){guard();progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);const verifiedAssets=await this.commitYear(year,updated,new Set(ids),lease,replacementIds,uploadedOriginals,false,approved?.get(year),syncInCommit?'save':false,confirmationOnly?scope?.shards.get(year):undefined,undefined,confirmationOnly?preflightAssets:undefined);if(verifiedAssets)batchAssetHint=verifiedAssets;committedYears++;progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);}
       for(const [year,ids] of moves) {
         guard();progress("年度データ保存・原本検証",committedYears,changes.size+moves.size);
         await this.removeMovedRecords(year,ids,lease);committedYears++;
@@ -2919,10 +2926,14 @@ export class LiveVault {
           if(!changed.deleted.includes(id))changed.deleted.push(id);
         }
         const settings=await this.readClosingYearMetadata(fresh.indexRef,fresh.files,guard);guard();
+        // The closing fence already observed the asset reference under this lease.
+        // Reuse it only for a status-only confirmation, not an import or other edit.
+        const confirming=!!(!importing&&baseline&&wanted&&baseline.statement.confirmation!=='confirmed'&&wanted.confirmation==='confirmed'&&sameContract({...baseline.statement,confirmation:'confirmed'},wanted));
+        const verifiedAssets:AssetRead|undefined=confirming&&!this.assetsNeedRefresh&&sameRef(settings.assets,this.assetsRef)?{document:clone(this.assetsDocument),ref:this.assetsRef}:undefined;
         reuseHome=sameRef(settings.rules,this.rulesRef)&&sameRef(settings.assets,this.assetsRef);
         const writerV4=this.activeWriterV4;
         writeStarted=true;
-        await this.commitYear(year,changed,wanted?new Set([id]):new Set(),lease,importing&&baseline?new Set([id]):undefined,uploadedOriginals,true,undefined,false,shard,shard??null);
+        await this.commitYear(year,changed,wanted?new Set([id]):new Set(),lease,importing&&baseline?new Set([id]):undefined,uploadedOriginals,true,undefined,false,shard,shard??null,verifiedAssets);
         mainConfirmed=true;
         const saved=this.displayShards.get(year)!;
         const files=new Map(fresh.files);files.set(year,saved.ref);
@@ -3067,7 +3078,7 @@ export class LiveVault {
     throw new Error('OneDrive索引の同時更新が続いています。再試行してください。');
     },lease,true,scoped?'statement':false);
   }
-  private async commitYear(year:YearBucket,changed:CloudDocument,protectedIds:ReadonlySet<string>=new Set(),lease?:symbol,replacementIds:ReadonlySet<string>=new Set(),uploadedOriginals:ReadonlySet<string>=new Set(),strictBaseline=false,approved?:YearApproval,syncInCommit:false|'save'|'delete'=false,lockedShard?:Shard,scopedBase?:Shard|null):Promise<AssetRead|undefined> {
+  private async commitYear(year:YearBucket,changed:CloudDocument,protectedIds:ReadonlySet<string>=new Set(),lease?:symbol,replacementIds:ReadonlySet<string>=new Set(),uploadedOriginals:ReadonlySet<string>=new Set(),strictBaseline=false,approved?:YearApproval,syncInCommit:false|'save'|'delete'=false,lockedShard?:Shard,scopedBase?:Shard|null,verifiedAssets?:AssetRead):Promise<AssetRead|undefined> {
     return measureFinancePhase('vault.year-commit',async()=>{
     if(!this.key)throw new Error('保管庫はロックされています。');
     const scoped=scopedBase!==undefined;
@@ -3170,7 +3181,7 @@ export class LiveVault {
           oldRefs.add(refKey(record));
         }
         if(merged.records.some(record=>record.originalSha256))await this.requireWriterV4(key,guard);
-        assetHint=await this.revokeCardNoUseBeforeYear(noUseMonths,key,guard);guard();
+        assetHint=await this.revokeCardNoUseBeforeYear(noUseMonths,key,guard,attempt===0&&lease&&this.activeMutation===lease?verifiedAssets:undefined);guard();
         const result=await this.client.writeYearVault(year,encrypted,remote?{id:remote.id,etag:remote.etag}:null);
         try{guard();}catch(error){throw new CloudWriteUncertainError('保存中に保管庫が変更されました。最新データを確認してください。',error);}
         if(result?.id&&result.etag) {
