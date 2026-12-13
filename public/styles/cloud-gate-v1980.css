@@ -129,6 +129,12 @@ body .workspace :is(.field-label,.rules-field){font-weight:500}
 }
 /* The dedicated connection grid deliberately keeps its >=44px touch targets. */
 body #cloud-view .cloud-primary-actions button{min-height:44px!important}
+/* Narrow connection panels retain equal, 44px touch targets and give labels
+   enough inline space in system fonts with wider Latin/Japanese glyphs. */
+@container cloud-connection (max-width:320px){
+  body .cloud-primary-actions{--finance-action-font:12px}
+  body .cloud-primary-actions>button{padding-inline:6px!important}
+}
 
 body dialog .finance-modal-x{
   width:var(--finance-modal-close-size)!important;height:var(--finance-modal-close-size)!important;
