@@ -111,11 +111,11 @@ export function forecastBankBalances(
       const balance=accounts[account];
       if(balance.balance===null||!balance.baseline)continue;
       if(line.paymentDate>snapshotDay(balance.baseline)&&line.paymentDate<=asOf){
-        const after=balance.balance-line.amount;
+        const after=balance.balance-(line.debitAmount??line.amount);
         if(!Number.isSafeInteger(after))throw Error('カード引落見込み額が大きすぎます。');
         balance.balance=after;
-        cardDebitByAccount[account]=(cardDebitByAccount[account]??0)+line.amount;
-        onMovement?.(account,{date:line.paymentDate,name:line.name,delta:-line.amount,source:'カード引落',included:true});
+        cardDebitByAccount[account]=(cardDebitByAccount[account]??0)+(line.debitAmount??line.amount);
+        onMovement?.(account,{date:line.paymentDate,name:line.name,delta:-(line.debitAmount??line.amount),source:'カード引落',included:true});
       }
     }
   }

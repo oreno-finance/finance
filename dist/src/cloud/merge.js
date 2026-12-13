@@ -29,7 +29,7 @@ export function mergeDocuments(base, local, remote, now = new Date().toISOString
             return rv === missing ? missing : clone(rv);
         if (eq(rv, bv) || eq(lv, rv))
             return lv === missing ? missing : clone(lv);
-        if (path !== 'record.originalReference' && lv !== missing && rv !== missing && bv !== missing &&
+        if (path !== 'record.originalReference' && path !== 'record.statement.debitAdjustment' && lv !== missing && rv !== missing && bv !== missing &&
             lv && rv && bv && typeof lv === 'object' && typeof rv === 'object' && typeof bv === 'object') {
             if (rows(lv) && rows(rv) && rows(bv)) {
                 const bm = new Map(bv.map(x => [x.id, x]));
@@ -130,6 +130,13 @@ export function validateCloudDocument(raw) {
         const s = rec.statement;
         if (!['rakuten', 'jcb', 'view', 'smbc', 'goldpoint', 'unknown'].includes(s.provider) || !nullableText(s.cardId, 256) || !['pdf', 'paste', 'csv', 'manual'].includes(s.sourceKind) || !text(s.sourceName) || !nullableText(s.billingMonth, 32) || !nullableText(s.paymentDate, 32) || !(s.statedTotal === null || Number.isSafeInteger(s.statedTotal)) || !['confirmed', 'provisional', 'unknown'].includes(s.confirmation) || !Array.isArray(s.warnings) || s.warnings.length > 10000 || s.warnings.some(w => !text(w)))
             throw new Error('クラウド明細の属性が不正です。');
+        const validDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v;
+        if (s.confirmationBasis !== undefined && (s.confirmationBasis !== 'publication' || s.confirmation !== 'confirmed' || !validDay(s.issuedOn) || !validDay(s.issuerConfirmationDate)))
+            throw Error('確定根拠が不正です。');
+        if ((s.issuedOn !== undefined && !validDay(s.issuedOn)) || (s.issuerConfirmationDate !== undefined && !validDay(s.issuerConfirmationDate)))
+            throw Error('明細の日付情報が不正です。');
+        if (s.debitAdjustment !== undefined && (!object(s.debitAdjustment) || !Number.isSafeInteger(s.debitAdjustment.amount) || s.debitAdjustment.amount < 0 || s.statedTotal === null || s.zeroUsage === true || s.debitAdjustment.note !== undefined && !text(s.debitAdjustment.note, 1000)))
+            throw Error('引落額の調整が不正です。');
         for (const row of s.rows) {
             if (!object(row) || !text(row.id, 1024) || !text(row.usedOn, 32) || !text(row.merchant) || !Number.isSafeInteger(row.amount) || row.merchantOverride !== undefined && !text(row.merchantOverride) || row.description !== undefined && !text(row.description) || row.sourceLine !== undefined && (!Number.isSafeInteger(row.sourceLine) || row.sourceLine < 0))
                 throw new Error('クラウド取引行の構造が不正です。');

@@ -114,7 +114,7 @@ export function monthlyReport(period, source, prepared) {
         if (month !== period)
             continue;
         const amt = s.rows.reduce((acc, row) => add(acc, row.amount), 0);
-        const line = { id: record.id, cardId: s.cardId, name: cardTitle(record, source), billingMonth: s.billingMonth, paymentDate: s.paymentDate, amount: amt, confirmation: s.confirmation, ...(s.sourceKind === 'manual' ? { manualZero: true } : {}) };
+        const line = { id: record.id, cardId: s.cardId, name: cardTitle(record, source), billingMonth: s.billingMonth, paymentDate: s.paymentDate, amount: amt, ...(s.debitAdjustment ? { debitAmount: s.debitAdjustment.amount } : {}), confirmation: s.confirmation, ...(s.sourceKind === 'manual' ? { manualZero: true } : {}) };
         if (s.confirmation === 'provisional')
             provisional.push(line);
         if (!isZeroUsage(s))

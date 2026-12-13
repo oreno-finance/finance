@@ -3,6 +3,7 @@
  * static files (dist/vendor/pdfjs), never downloaded from a third party at runtime.
  * PDFs are not sent to an API and are not persisted by this prototype.
  */
+import { pdfCreationDay } from './publication-confirmation.js';
 import { parseStatementText } from './statement-parser.js';
 export const MAX_PDF_BYTES = 15 * 1024 * 1024;
 export const MAX_PDF_PAGES = 80;
@@ -143,6 +144,17 @@ export async function parsePdfFile(file, originalBytes, signal) {
             }
             const text = pages.join('\n');
             const result = parseStatementText(text, 'pdf', file.name);
+            // A missing or ambiguous metadata date cannot promote a provisional bill.
+            if (pdf.getMetadata && result.issuerConfirmationDate) {
+                const metadata = await pdfAbortable(pdf.getMetadata(), active).catch(() => null);
+                check();
+                const issuedOn = pdfCreationDay(metadata?.info?.CreationDate);
+                if (issuedOn) {
+                    result.issuedOn = issuedOn;
+                    if (result.confirmation === 'confirmed' && issuedOn < result.issuerConfirmationDate)
+                        result.confirmation = 'provisional';
+                }
+            }
             check();
             if (!result.rows.length && /smbc-card\.com|goldpoint\.co\.jp/i.test(text))
                 result.warnings.unshift('印刷PDFには明細テキストが埋め込まれていません。Web明細画面をコピーして「貼り付け」タブから解析してください。');

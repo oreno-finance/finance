@@ -448,6 +448,8 @@ test('45件の一括保存で準備件数を追跡し年度保存の前に成功
  await assert.rejects(a.saveBatch([{id:'same-bill',statement:old,source:source([1,2]),replace:true}]),/確定明細/);
  b.setStatementConflictResolver(()=>true);await assert.rejects(b.saveBatch([{id:'same-bill',statement:{...old,rows:[{...old.rows[0],merchant:'STALE'}]},source:source([5,6]),replace:true}]),/確定明細/);
  await a.refresh();assert.deepEqual(a.records()[0],committed);assert.equal(mock.calls.filter(x=>x==='year:2026').length,writes);assert.ok(store.originals.size>=2);
+ await assert.rejects(a.saveBatch([{id:'same-bill',statement:old,source:source([3,4]),replace:true,allowConfirmationRegression:true}]),/確定明細/);
+ await a.saveBatch([{id:'same-bill',statement:old,source:source([1,2]),replace:true,allowConfirmationRegression:true}]);assert.equal(a.records()[0].statement.confirmation,'provisional');assert.deepEqual(await a.original('same-bill'),new Uint8Array([1,2]));
  });
  test('別端末の確定版に古い確定版の原本・取引を混合しない。独立明細は残る',async()=>{
  const [a,b,mock]=drivers();await a.create(secret);const original={...statement(),sourceKind:'pdf',paymentDate:'2026-11-27'};

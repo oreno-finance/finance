@@ -1,10 +1,13 @@
+import { originalDigest } from './cloud/cloud-crypto.js';
+import { recordedMizuhoFundingAmount } from './cloud/mizuho-transfer.js';
 import { formatSettingsConflictValue, settingsConflictLabels } from './cloud/assets.js';
 import { ruleUsageSummary, ruleFixedCharge, prepareCardFixedRule, editRuleFixedDraft, ruleFixedState } from './fixed-costs/rule-fixed-costs.js';
 import { pendingCardSubscriptions } from './subscriptions/detect.js';
 import { bindModalDismiss, requestConfirmation, confirmationPending, cancelAllConfirmations } from './ui/modal.js';
 import { formatYen, formatDate, formatMonth, formatPoints, formatNumber, categoryChip } from './ui/formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './ui/period-navigator.js';
-import { CARDS, calculatedTotal, getCard, isZeroUsage, statementPeriod, createManualZeroStatement } from './models/types.js';
+import { CARDS, calculatedTotal, debitTotal, getCard, isZeroUsage, statementPeriod, createManualZeroStatement } from './models/types.js';
+import { applyPublicationConfirmation } from './importers/publication-confirmation.js';
 import { parseStatementText } from './importers/statement-parser.js';
 import { parsePdfFile, assertPdfLimits } from './importers/pdf-reader.js';
 import { decodeCardCsv, identifyCardCsv, parseCardCsv } from './importers/card-csv.js';
@@ -73,6 +76,7 @@ const pendingSources = new WeakMap();
 const originalSaved = new WeakSet();
 // A replacement or unresolved recovery may require saving even if the fields match.
 const dirty = new WeakSet();
+const approvedConfirmationRegressions = new WeakSet();
 let liveVault = null;
 let startupDisplay = null;
 let displayEpoch = 0;
@@ -280,7 +284,7 @@ let cachedManagerDraft = null;
 const cachedManagerDirty = () => !!cachedManagerDraft && statementWorkingFingerprint(cachedManagerDraft.statement) !== statementWorkingFingerprint(cachedManagerDraft.base.statement);
 function flushCachedManagerInput() {
     const field = document.activeElement;
-    if (cachedManagerDraft && field instanceof HTMLInputElement && $('manage-rows').contains(field) && field.value !== field.defaultValue)
+    if (cachedManagerDraft && field instanceof HTMLInputElement && ($('manage-rows').contains(field) || $('manage-debit-adjustment').contains(field)) && field.value !== field.defaultValue)
         field.dispatchEvent(new Event('change'));
 }
 function managerWorkingStatement() {
@@ -583,7 +587,7 @@ function active() { return statements[activeIndex]; }
 function statementWorkingFingerprint(s) {
     // Duplicate detection is intentionally normalized; editing must compare the
     // exact saved fields (including card, source and row order/case).
-    return JSON.stringify([s.provider, s.cardId, s.sourceKind, s.sourceName, s.billingMonth, s.paymentDate, s.statedTotal, s.confirmation, s.zeroUsage === true,
+    return JSON.stringify([s.provider, s.cardId, s.sourceKind, s.sourceName, s.billingMonth, s.paymentDate, s.statedTotal, s.confirmation, s.zeroUsage === true, s.confirmationBasis, s.issuedOn, s.issuerConfirmationDate, s.debitAdjustment,
         s.rows.map(r => [r.id, r.usedOn, r.merchant, r.merchantOverride ?? null, r.amount, r.description ?? '', r.sourceLine ?? null]), s.warnings]);
 }
 function hasUnsavedChanges(s) {
@@ -758,7 +762,7 @@ function clearUnlockedFinanceViews() {
     const revisionDialog = document.getElementById('import-revision-dialog');
     if (revisionDialog?.open)
         revisionDialog.close();
-    for (const id of ['import-revision-details', 'import-revision-stats', 'import-revision-summary'])
+    for (const id of ['import-revision-details', 'import-revision-stats', 'import-revision-summary', 'import-revision-debit'])
         $(id).replaceChildren();
     $('import-revision-override-accept').checked = false;
     activeAnalysisDrilldown = null;
@@ -797,6 +801,10 @@ function clearUnlockedFinanceViews() {
     for (const id of ['card-display', 'detail-month', 'detail-date', 'detail-count', 'amount-stated', 'amount-calculated', 'amount-diff', 'manage-month'])
         $(id).textContent = '—';
     $('manage-payment').value = '';
+    $('manage-debit-amount').value = '';
+    $('manage-debit-note').value = '';
+    for (const id of ['manage-debit-original', 'manage-debit-difference', 'manage-confirmation-basis'])
+        $(id).textContent = '';
     $('import-payment-date').value = '';
     $('manage-points').querySelector('strong').textContent = '—';
     $('manage-card').replaceChildren();
@@ -2964,6 +2972,10 @@ function clearCachedManagerDom() {
     $('manage-points').querySelector('strong').textContent = '—';
     $('manage-card').replaceChildren();
     $('manage-payment').value = '';
+    $('manage-debit-amount').value = '';
+    $('manage-debit-note').value = '';
+    for (const id of ['manage-debit-original', 'manage-debit-difference', 'manage-confirmation-basis'])
+        $(id).textContent = '';
     $('manage-content').classList.add('hidden');
     $('manage-empty').classList.remove('hidden');
 }
@@ -3194,6 +3206,18 @@ function renderManagerDetail(s, cached, cachedMatches) {
     payment.hidden = zero;
     $('manage-no-payment').hidden = !zero;
     payment.disabled = zero || yearConflict || editBusy;
+    const basis = $('manage-confirmation-basis');
+    basis.hidden = s.confirmationBasis !== 'publication';
+    basis.textContent = basis.hidden ? '' : '確定（カード設定による判定）';
+    const adjustment = $('manage-debit-adjustment');
+    adjustment.hidden = zero || s.statedTotal === null || !!activeAnalysisDrilldown;
+    adjustment.open = !!s.debitAdjustment;
+    $('manage-debit-original').textContent = yen(s.statedTotal);
+    const debit = $('manage-debit-amount'), note = $('manage-debit-note');
+    debit.value = s.debitAdjustment ? String(s.debitAdjustment.amount) : '';
+    note.value = s.debitAdjustment?.note ?? '';
+    $('manage-debit-difference').textContent = yen((debitTotal(s) ?? 0) - (s.statedTotal ?? 0));
+    debit.disabled = note.disabled = $('manage-debit-clear').disabled = editBusy || yearConflict || zero || s.statedTotal === null;
     const originalButton = $('manage-original-download');
     const savedId = savedIds.get(s);
     const hasOriginal = !cached && !!savedId && !!liveVault?.unlocked && (scopedMode ? originalSaved.has(s) : liveVault.readonlyRecords().some(record => record.id === savedId && !!record.originalId));
@@ -4634,13 +4658,13 @@ async function saveAllPending() {
             }
             candidates = latest;
             const fingerprints = latest.map(s => statementWorkingFingerprint(s));
-            const ids = scopedSave ? [await vault.saveDisplayedImport(structuredClone(latest[0]), openingDay(), savedIds.has(latest[0]) ? scopedStatementBases.get(latest[0]) : undefined, latest[0].sourceKind === 'pdf' ? pendingSources.get(latest[0]) : undefined)] : await vault.saveBatch(latest.map(s => {
+            const ids = scopedSave ? [await vault.saveDisplayedImport(structuredClone(latest[0]), openingDay(), savedIds.has(latest[0]) ? scopedStatementBases.get(latest[0]) : undefined, latest[0].sourceKind === 'pdf' ? pendingSources.get(latest[0]) : undefined, approvedConfirmationRegressions.has(latest[0]))] : await vault.saveBatch(latest.map(s => {
                 let id = savedIds.get(s) ?? pendingCloudIds.get(s);
                 if (!id) {
                     id = crypto.randomUUID();
                     pendingCloudIds.set(s, id);
                 }
-                return { id, statement: structuredClone(s), source: s.sourceKind === 'pdf' ? pendingSources.get(s) : undefined, replace: savedIds.has(s) && importStaged.has(s) };
+                return { id, statement: structuredClone(s), source: s.sourceKind === 'pdf' ? pendingSources.get(s) : undefined, replace: savedIds.has(s) && importStaged.has(s), ...(approvedConfirmationRegressions.has(s) ? { allowConfirmationRegression: true } : {}) };
             }), (phase, done, total) => { if (epoch === lockSequence && liveVault === vault && vault.unlocked)
                 showActivity(`明細を保存中… ${phase} ${done}/${total}`, 'working'); });
             if (epoch !== lockSequence || liveVault !== vault || !vault.unlocked)
@@ -4732,14 +4756,86 @@ function confirmStatementRevision(old, newStatement, diff) {
         $('import-revision-note').textContent = confirmationOnly ? '内容は変更せず、確定状態と新しい取り込み元を更新します。保存操作でOneDriveへ反映されます。' : '差し替えは取込待ちに追加され、保存操作でOneDriveへ反映されます。';
         ok.textContent = confirmationOnly ? '確定に更新' : '差し替える';
         cancel.textContent = confirmationOnly ? 'キャンセル' : '差し替えない';
-        const needsAck = diff.overridesLost.length > 0;
+        const regression = old.confirmation === 'confirmed' && newStatement.confirmation !== 'confirmed';
+        const needsAck = diff.overridesLost.length > 0 || regression;
         warning.classList.toggle('hidden', !needsAck);
+        const ackLabel = acknowledged.parentElement;
+        const ackText = ackLabel?.querySelector('span');
+        if (ackText)
+            ackText.textContent = regression ? '確定状態の変更と差し替え内容を確認しました。' : '引き継げない表示名・補足があることを確認しました。';
         acknowledged.checked = false;
         ok.disabled = needsAck;
         const label = cardDisplayName(newStatement.cardId) ?? 'カード';
         $('import-revision-summary').textContent =
             `${label}　${formatMonth(newStatement.billingMonth, '年月未取得')}分\n既存（${old.confirmation === 'provisional' ? '暫定' : old.confirmation === 'confirmed' ? '確定' : '確定状態不明'}）：${old.sourceKind === 'manual' ? '手動登録' : old.sourceKind === 'paste' ? 'テキスト' : old.sourceKind.toUpperCase()} ${yen(old.statedTotal)}（${old.rows.length}件）\n` +
                 `新規（${newStatement.confirmation === 'provisional' ? '暫定' : newStatement.confirmation === 'confirmed' ? '確定' : '確定状態不明'}）：${newStatement.sourceKind === 'manual' ? '手動登録' : newStatement.sourceKind === 'paste' ? 'テキスト' : newStatement.sourceKind.toUpperCase()} ${yen(newStatement.statedTotal)}（${newStatement.rows.length}件）`;
+        const adjustmentBox = $('import-revision-debit');
+        adjustmentBox.replaceChildren();
+        const needsAdjustment = !!old.debitAdjustment && old.statedTotal !== newStatement.statedTotal;
+        const amountBefore = old.debitAdjustment?.amount ?? old.statedTotal;
+        const after = () => newStatement.debitAdjustment?.amount ?? newStatement.statedTotal;
+        const amounts = document.createElement('p');
+        adjustmentBox.append(amounts);
+        const updateAmounts = () => {
+            const amountAfter = after();
+            amounts.textContent = (old.statedTotal !== newStatement.statedTotal && old.statedTotal !== null && newStatement.statedTotal !== null ? `請求額の差額：${yen(newStatement.statedTotal - old.statedTotal)}\n` : '') +
+                (amountBefore !== amountAfter && amountBefore !== null && amountAfter !== null ? `引落予定額：${yen(amountBefore)} → ${yen(amountAfter)}（差額 ${yen(amountAfter - amountBefore)}）` : '');
+            if (old.cardId === 'rakuten-mizuho' && old.paymentDate && liveVault?.unlocked && liveVault.assetSettings && amountAfter !== null) {
+                const assets = liveVault.assetSettings();
+                const receipt = assets.mizuhoFundingChecks?.[old.paymentDate.slice(0, 7)];
+                const ledger = recordedMizuhoFundingAmount({ cardId: old.cardId, paymentDate: old.paymentDate, amount: amountAfter }, assets, new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }));
+                const actual = receipt?.actualAmount === undefined ? ledger : Math.max(receipt.actualAmount, ledger ?? 0);
+                if (actual !== null)
+                    amounts.textContent += `\n送金実績：${yen(actual)} · 不足額：${yen(Math.max(0, amountAfter - actual))}`;
+                else if (receipt?.done)
+                    amounts.textContent += '\n送金確認済み（実額未記録）';
+            }
+            if (regression)
+                amounts.textContent += '\n確定済み明細が暫定・確定状態不明に変更されます。差し替えない場合は既存明細が保持されます。';
+            amounts.hidden = !amounts.textContent;
+            adjustmentBox.hidden = !needsAdjustment && !amounts.textContent;
+        };
+        let choice, adjusted, adjustNote;
+        if (needsAdjustment) {
+            const label = document.createElement('label');
+            label.textContent = '引落額の調整';
+            choice = document.createElement('select');
+            for (const [value, name] of [['', '選択してください'], ['keep', '現在の調整額を維持'], ['edit', '調整額を修正'], ['clear', '調整解除（新しい請求額）']])
+                choice.append(new Option(name, value));
+            label.append(choice);
+            adjustmentBox.append(label);
+            const valueLabel = document.createElement('label');
+            valueLabel.textContent = '引落予定額';
+            adjusted = document.createElement('input');
+            adjusted.inputMode = 'numeric';
+            adjusted.value = String(old.debitAdjustment.amount);
+            valueLabel.append(adjusted);
+            const noteLabel = document.createElement('label');
+            noteLabel.textContent = '備考（任意）';
+            adjustNote = document.createElement('input');
+            adjustNote.maxLength = 1000;
+            adjustNote.value = old.debitAdjustment.note ?? '';
+            noteLabel.append(adjustNote);
+            adjustmentBox.append(valueLabel, noteLabel);
+            valueLabel.hidden = noteLabel.hidden = true;
+            const update = () => {
+                valueLabel.hidden = noteLabel.hidden = choice.value !== 'edit';
+                if (choice.value === 'keep')
+                    newStatement.debitAdjustment = structuredClone(old.debitAdjustment);
+                else if (choice.value === 'edit' && /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(adjusted.value.trim()) && Number.isSafeInteger(Number(adjusted.value.replace(/,/g, ''))))
+                    newStatement.debitAdjustment = { amount: Number(adjusted.value.replace(/,/g, '')), ...(adjustNote.value.trim() ? { note: adjustNote.value.trim() } : {}) };
+                else
+                    delete newStatement.debitAdjustment;
+                updateAmounts();
+                onChange();
+            };
+            choice.addEventListener('change', update);
+            adjusted.addEventListener('input', update);
+            adjustNote.addEventListener('input', update);
+        }
+        const adjustmentReady = () => !needsAdjustment || !!choice?.value && (choice.value !== 'edit' || !!newStatement.debitAdjustment);
+        updateAmounts();
+        ok.disabled = needsAck || !adjustmentReady();
         const stats = $('import-revision-stats');
         stats.replaceChildren();
         stats.classList.toggle('hidden', confirmationOnly);
@@ -4804,14 +4900,15 @@ function confirmStatementRevision(old, newStatement, diff) {
             acknowledged.removeEventListener('change', onChange);
             if (dialog.open)
                 dialog.close();
+            adjustmentBox.replaceChildren();
             resolve(accepted);
         };
         const onClosed = () => { if (!dialog.open)
             finish(false); };
         const onCancelClick = () => finish(false);
-        const onOk = () => { if (!dialog.open || needsAck && !acknowledged.checked)
+        const onOk = () => { if (!dialog.open || needsAck && !acknowledged.checked || !adjustmentReady())
             return; finish(true); };
-        const onChange = () => { ok.disabled = needsAck && !acknowledged.checked; };
+        const onChange = () => { ok.disabled = needsAck && !acknowledged.checked || !adjustmentReady(); };
         const unbindDismiss = bindModalDismiss(dialog, onCancelClick);
         dialog.addEventListener('close', onClosed);
         close.addEventListener('click', onCancelClick);
@@ -4850,6 +4947,30 @@ function bindStatementPaymentDates() {
         s.paymentDate = validDate(managed.value) ? managed.value : null;
         markManagerInlineDirty(s);
     });
+    const debitInput = $('manage-debit-amount'), debitNote = $('manage-debit-note');
+    const adjustDebit = () => {
+        const s = managerWorkingStatement();
+        if (!s || debitInput.disabled || s.statedTotal === null)
+            return;
+        const raw = debitInput.value.trim();
+        const amount = Number(raw.replace(/,/g, ''));
+        if (raw && (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw) || !Number.isSafeInteger(amount))) {
+            toast('引落予定額は0円以上の整数で入力してください。');
+            debitInput.value = s.debitAdjustment ? String(s.debitAdjustment.amount) : '';
+            return;
+        }
+        if (!raw) {
+            delete s.debitAdjustment;
+            debitNote.value = '';
+        }
+        else
+            s.debitAdjustment = { amount, ...(debitNote.value.trim() ? { note: debitNote.value.trim() } : {}) };
+        $('manage-debit-difference').textContent = yen((debitTotal(s) ?? 0) - s.statedTotal);
+        markManagerInlineDirty(s);
+    };
+    debitInput.addEventListener('change', adjustDebit);
+    debitNote.addEventListener('change', adjustDebit);
+    $('manage-debit-clear').addEventListener('click', () => { debitInput.value = ''; adjustDebit(); });
 }
 function csvPaymentDate(cardId, billingMonth) {
     const saved = statements.filter(s => savedIds.has(s) && !importStaged.has(s) && s.cardId === cardId && s.billingMonth === billingMonth && s.sourceKind !== 'manual');
@@ -4980,6 +5101,10 @@ async function acceptStatement(s, source, queued) {
     if (queued && (queued !== s || !importStaged.has(queued) || savedIds.has(queued) || !statements.includes(queued)))
         return false;
     const newDraft = !queued;
+    if (s.cardId && s.issuedOn && liveVault?.unlocked) {
+        applyPublicationConfirmation(s, liveVault.assetSettings().cardPreferences?.[s.cardId]);
+        importedSignatures.set(s, statementSignature(s));
+    }
     // Parsing and source retention are local operations. The authenticated
     // duplicate/replacement baseline is obtained separately before a write.
     if (newDraft) {
@@ -5035,6 +5160,14 @@ async function acceptStatement(s, source, queued) {
             render();
             return newDraft;
         }
+        if (existing.confirmation === 'confirmed' && s.confirmation !== 'confirmed' && source && savedIds.has(existing)) {
+            const record = scopedStatementBases.get(existing) ?? liveVault?.readonlyRecords?.().find(r => r.id === savedIds.get(existing));
+            if (record?.originalSha256 && await originalDigest(source.bytes) === record.originalSha256) {
+                toast('同じPDFのため、登録済みの確定状態を維持します。');
+                render();
+                return newDraft;
+            }
+        }
         if (hasUnsavedChanges(existing) && !importStaged.has(existing)) {
             toast('同じ月に未保存の編集があります。先に明細の管理で保存してください。');
             render();
@@ -5055,6 +5188,8 @@ async function acceptStatement(s, source, queued) {
                 (!statements.includes(s) || !importStaged.has(s) || savedIds.has(s)))
                 throw new Error('差し替え対象が更新されました。最新の明細を確認してください。');
             const revised = prepared.statement;
+            if (existing.confirmation === 'confirmed' && revised.confirmation !== 'confirmed')
+                approvedConfirmationRegressions.add(revised);
             statements[index] = revised;
             const oldId = savedIds.get(existing) ?? pendingCloudIds.get(existing);
             if (oldId) {
@@ -5242,6 +5377,10 @@ function bindImportCardChoices() {
         if (batchBusy || filesBusy || revisionBusy || liveVault?.hasPendingYearBatch || savedIds.has(s))
             return;
         s.cardId = input.value;
+        if (s.issuedOn && liveVault?.unlocked) {
+            applyPublicationConfirmation(s, liveVault.assetSettings().cardPreferences?.[s.cardId]);
+            importedSignatures.set(s, statementSignature(s));
+        }
         markDirty(s);
         void resolveSelectedImport(s);
     });

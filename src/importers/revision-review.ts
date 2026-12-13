@@ -20,13 +20,14 @@ function rowDescription(row:ImportRow):string {return normalize(row.description?
 /** Only actual current content equality permits a confirmation-only update.
  * Ignore presentation overrides but compare every issuer row, including notes. */
 export function isConfirmationOnlyRevision(existing:ParsedStatement,incoming:ParsedStatement):boolean {
-  return existing.confirmation!=='confirmed'&&incoming.confirmation==='confirmed'&&
+  return (existing.confirmation!=='confirmed'||existing.confirmationBasis==='publication'&&!incoming.confirmationBasis)&&incoming.confirmation==='confirmed'&&
     !!statementMonthKey(existing)&&statementMonthKey(existing)===statementMonthKey(incoming)&&
-    statementSignature({...existing,confirmation:'confirmed'})===statementSignature(incoming);
+    statementSignature({...existing,confirmation:'confirmed',confirmationBasis:incoming.confirmationBasis})===statementSignature(incoming);
 }
 /** Never trust row-1/row-2 identifiers when switching between pasted tables and CSVs. */
 export function prepareStatementRevision(existing:ParsedStatement,incoming:ParsedStatement):{statement:ParsedStatement;diff:RevisionDiff} {
   const next=structuredClone(incoming);
+  if(existing.debitAdjustment&&existing.statedTotal===incoming.statedTotal)next.debitAdjustment=structuredClone(existing.debitAdjustment);
   const before=new Map<string,ImportRow[]>(),after=new Map<string,ImportRow[]>();
   for(const r of existing.rows){const key=identity(r);before.set(key,[...(before.get(key)??[]),r]);}
   for(const r of next.rows){const key=identity(r);after.set(key,[...(after.get(key)??[]),r]);}

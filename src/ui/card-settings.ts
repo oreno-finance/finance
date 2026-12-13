@@ -24,7 +24,7 @@ function select(options:readonly [string,string][],value:string):HTMLSelectEleme
 function dayInput(value:string):HTMLInputElement{
   const el=document.createElement('input');el.type='number';el.min='1';el.max='31';el.step='1';el.inputMode='numeric';el.value=value;return el;
 }
-interface Controls {name:HTMLInputElement;mode:HTMLSelectElement;month:HTMLSelectElement;day:HTMLInputElement;
+interface Controls {publication:HTMLSelectElement;name:HTMLInputElement;mode:HTMLSelectElement;month:HTMLSelectElement;day:HTMLInputElement;
  paymentMonth:HTMLSelectElement;paymentDay:HTMLInputElement;paymentEffective:HTMLInputElement;initialPayment:string;paymentMode?:HTMLSelectElement;expectedPaymentFuture?:string;rate:HTMLInputElement;effectiveOn:HTMLInputElement;debit:HTMLSelectElement;panel:HTMLElement;rateMode?:HTMLSelectElement;expectedFuture?:string;initialRate:string;initialDay:string}
 export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void,getDisplayAssets:()=>Omit<AssetsDocument,'payrollAutoPassphrase'>|null=()=>null):CardSettingsUi{
   const form=document.getElementById('settings-card-form') as HTMLFormElement;
@@ -37,10 +37,10 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void,ge
   let draftFromCache=false;
   const confirmationOwner={};
   const discard=make('button','secondary-action','編集内容を破棄');discard.type='button';discard.hidden=true;save.after(discard);
-  const fields=(row:Controls)=>({name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,paymentEffective:row.paymentEffective,paymentMode:row.paymentMode,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
+  const fields=(row:Controls)=>({publication:row.publication,name:row.name,debit:row.debit,mode:row.mode,month:row.month,day:row.day,paymentMonth:row.paymentMonth,paymentDay:row.paymentDay,paymentEffective:row.paymentEffective,paymentMode:row.paymentMode,rate:row.rate,effectiveOn:row.effectiveOn,rateMode:row.rateMode});
   const values=()=>Object.fromEntries([...rows].map(([id,row])=>[id,Object.fromEntries(Object.entries(fields(row)).flatMap(([key,control])=>control?[[key,control.value]]:[]))]));
   const fingerprint=()=>JSON.stringify(values());
-  const draftSnapshot=()=>JSON.stringify([...rows].map(([id,row])=>[id,row.name.value.trim(),row.debit.value,row.mode.value,
+  const draftSnapshot=()=>JSON.stringify([...rows].map(([id,row])=>[id,row.name.value.trim(),row.debit.value,row.mode.value,row.publication.value,
     row.mode.value==='custom'?[row.month.value,row.day.value]:null,
     row.paymentMode?.value??'change',row.paymentMode?.value==='cancel'?null:[row.paymentMonth.value,row.paymentDay.value,row.paymentEffective.value],
     row.rateMode?.value??'change',row.rateMode?.value==='cancel'?null:[row.rate.value,row.effectiveOn.value]]));
@@ -175,9 +175,11 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void,ge
       const day=dayInput(String(pref?.review?.day??11));dates.append(field('案内する月',month),field('案内する日',day));
       const adjust=()=>{const custom=mode.value==='custom';dates.hidden=!custom;month.disabled=!custom;day.disabled=!custom;};
       mode.addEventListener('change',adjust);adjust();reminder.append(dates);
+      const publication=select([['off','OFF'],['on','ON']],pref?.confirmAfterPublication?'on':'off');
+      reminder.append(field('明細公開日以降は確定扱いで登録する',publication));
       extras.append(points,reminder);panel.append(extras);
       panels.append(panel);
-      rows.set(card.id,{name,mode,month,day,paymentMonth,paymentDay,paymentEffective,initialPayment,paymentMode,expectedPaymentFuture,rate,effectiveOn,debit,panel,rateMode,expectedFuture,initialRate:rate.value,initialDay:effectiveOn.value});
+      rows.set(card.id,{publication,name,mode,month,day,paymentMonth,paymentDay,paymentEffective,initialPayment,paymentMode,expectedPaymentFuture,rate,effectiveOn,debit,panel,rateMode,expectedFuture,initialRate:rate.value,initialDay:effectiveOn.value});
     }
     list.append(picker,panels);if(!CARDS.some(c=>c.id===selectedCardId))selectedCardId=CARDS[0]!.id;
     activate(selectedCardId);
@@ -220,6 +222,7 @@ export function initCardSettings(getVault:()=>LiveVault|null,onSaved:()=>void,ge
             if(!/^\d{1,2}$/.test(row.day.value)||n<1||n>31)throw new Error(`${card.name}の案内日を確認してください。`);
             pref.review={monthOffset:Number(row.month.value) as -1|0,day:n};
           }
+          if(row.publication.value==='on')pref.confirmAfterPublication=true;
           const old=prior[card.id];
           const paymentMode=(row.paymentMode?.value??'change') as PaymentTimingEditMode;
           if(JSON.stringify([paymentMode,row.paymentMonth.value,row.paymentDay.value,row.paymentEffective.value])!==row.initialPayment){
