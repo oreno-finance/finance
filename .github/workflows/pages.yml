@@ -16,8 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  # Keep deployments serialized; a newer commit supersedes only its own PR run.
+  group: ${{ github.event_name == 'pull_request' && format('finance-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   security:
@@ -37,6 +38,7 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5, verified GitHub tag on 2026-11-22
         with:
           node-version: '22'
+          cache: npm
       - name: Install dependencies from locked versions
         run: npm ci
       - name: Inspect tracked source before building
@@ -91,7 +93,7 @@ jobs:
       - name: Exercise real desktop and mobile interactions (headless Chromium)
         if: github.event_name != 'schedule'
         run: |
-          "$RUNNER_TEMP/finance-playwright/bin/python" tests/e2e/run.py
+          "$RUNNER_TEMP/finance-playwright/bin/python" tests/e2e/run.py --parallel
       - name: Audit actual published files
         if: github.event_name != 'schedule'
         run: node scripts/audit-publication.mjs --dist

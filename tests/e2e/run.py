@@ -3,9 +3,13 @@
 Does not launch Finance auth, does not access Microsoft Graph, and never writes a vault.
 Uses the actual compiled Finance UI modules and production CSS, not source regexes.
 """
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import http.server
 from html.parser import HTMLParser
 from pathlib import Path
+import subprocess
+import sys
 import threading
 import unittest
 from urllib.parse import urlsplit, unquote
@@ -182,6 +186,7 @@ class FinanceBrowserTests(unittest.TestCase):
         assert page.locator('.future-chart-svg').get_attribute('aria-valuemax') is not None
 
     @staticmethod
+    @lru_cache(maxsize=4)
     def offline_document(import_workspace=False, mock_auth=False):
         import base64, json, re
         # Trusted build fixture only; production CSP is independently audited.
@@ -6250,5 +6255,43 @@ export function fixtureMicrosoft(instance, user, id){
         finally:context.close()
 
 
+def parallel_tests(names):
+    """Run the same discovered tests in two isolated processes, never retry or skip."""
+    loader = unittest.TestLoader()
+    suite = (loader.loadTestsFromNames(names, module=sys.modules[__name__]) if names
+             else loader.loadTestsFromModule(sys.modules[__name__]))
+
+    def test_ids(tests):
+        for item in tests:
+            if isinstance(item, unittest.TestSuite):
+                yield from test_ids(item)
+            else:
+                yield item.id().removeprefix('__main__.')
+
+    ids = list(test_ids(suite))
+    if loader.errors or not ids or len(ids) != len(set(ids)):
+        raise SystemExit('E2E discovery failed: ' + '; '.join(loader.errors))
+    shards = [ids[i::2] for i in range(2)]
+
+    def run(shard):
+        index, selected = shard
+        if not selected:
+            return 0
+        print(f'[E2E {index + 1}/2] {len(selected)} tests', flush=True)
+        with subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()), *selected],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, bufsize=1) as process:
+            for line in process.stdout:
+                print(f'[E2E {index + 1}/2] {line}', end='', flush=True)
+            return process.wait()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(run, enumerate(shards)))
+    print(f'[E2E] {len(ids)} tests assigned; worker exit codes: {results}', flush=True)
+    return 1 if any(results) else 0
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--parallel']:
+        raise SystemExit(parallel_tests(sys.argv[2:]))
     unittest.main(verbosity=2)
