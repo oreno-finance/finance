@@ -5771,9 +5771,8 @@ export function fixtureMicrosoft(instance, user, id){
             base=origin+'/finance/'
             dist=ROOT/'dist'
             assets={'':('index.html','text/html'), 'manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),
-                    'icon-192.png':('icon-192.png','image/png'),'icon-512.png':('icon-512.png','image/png'),
-                    'apple-touch-icon.png':('apple-touch-icon.png','image/png'),
-                    'icon-maskable-512.png':('icon-maskable-512.png','image/png'),
+                    'icon-192-v2.png':('icon-192-v2.png','image/png'),'icon-512-v2.png':('icon-512-v2.png','image/png'),
+                    'apple-touch-icon-v2.png':('apple-touch-icon-v2.png','image/png'),
                     'favicon.svg':('favicon.svg','image/svg+xml'), 'favicon.ico':('favicon.ico','image/x-icon'),
                     'styles/app.css':('styles/app.css','text/css')}
             def serve(route):
@@ -5806,9 +5805,18 @@ export function fixtureMicrosoft(instance, user, id){
             self.assertEqual(m['display'],'standalone')
             self.assertEqual(page.evaluate("u=>new URL(u,document.querySelector('link[rel=manifest]').href).href",m['start_url']),base)
             self.assertEqual(page.evaluate("u=>new URL(u,document.querySelector('link[rel=manifest]').href).href",m['scope']),base)
-            for icon in m['icons']:
-                size=page.evaluate("""async path=>{const i=new Image();i.src=new URL(path,document.querySelector('link[rel=manifest]').href);await i.decode();return [i.naturalWidth,i.naturalHeight];}""",icon['src'])
-                self.assertEqual(size,[int(x) for x in icon['sizes'].split('x')])
+            self.assertEqual([(i['src'], i['purpose']) for i in m['icons']], [('./icon-192-v2.png','any'),('./icon-512-v2.png','any')])
+            self.assertEqual(page.locator('link[rel=apple-touch-icon]').get_attribute('href'),'./apple-touch-icon-v2.png')
+            for path, sizes in [(i['src'],i['sizes']) for i in m['icons']]+[('./apple-touch-icon-v2.png','180x180')]:
+                image=page.evaluate("""async path=>{
+                    const i=new Image();i.src=new URL(path,document.querySelector('link[rel=manifest]').href);await i.decode();
+                    const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
+                    const ctx=c.getContext('2d');ctx.drawImage(i,0,0);
+                    return {size:[c.width,c.height],corners:[[0,0],[c.width-1,0],[0,c.height-1],[c.width-1,c.height-1]].map(([x,y])=>ctx.getImageData(x,y,1,1).data[3]),center:ctx.getImageData(c.width>>1,c.height>>1,1,1).data[3]};
+                }""",path)
+                self.assertEqual(image['size'],[int(x) for x in sizes.split('x')],path)
+                self.assertEqual(image['corners'],[0,0,0,0],path)
+                self.assertEqual(image['center'],255,path)
         finally:
             context.close()
 
