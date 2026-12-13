@@ -1233,14 +1233,17 @@ function attachSource(statement: ParsedStatement, source?: LocalSource): void {
   if (source) pendingSources.set(statement, source);
 }
 
-function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSelection=false): void {
+function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSelection=false,preserveDrafts=false): void {
   // Never discard an unsaved local draft while reloading remote data.
-  if (pending().length && statements.length) throw new Error('未保存の編集があるため再読み込みできません。');
-  const selected=preserveSelection&&active()?savedIds.get(active()!):undefined;
+  const drafts=pending();
+  if (drafts.length&&!preserveDrafts) throw new Error('未保存の編集があるため再読み込みできません。');
+  const selectedDraft=preserveSelection?active():undefined;
+  const selected=selectedDraft?savedIds.get(selectedDraft):undefined;
   const selectedYear=selected&&active()?conflictStorageYears.get(active()!):undefined;
-  statements.splice(0);
+  statements.splice(0,statements.length,...drafts);
   activeIndex=-1;
   for(const record of records) {
+    if(drafts.some(s=>savedIds.get(s)===record.id&&conflictStorageYears.get(s)===record.storageYear))continue;
     const statement=record.statement;
     rememberStorageConflict(record);
     if(liveVault?.hasCompleteRecords===false)scopedStatementBases.set(statement,structuredClone(record));
@@ -1250,7 +1253,7 @@ function replaceCloudRecords(records: VaultRecordView[],redraw=true,preserveSele
     importedSignatures.set(statement,statementSignature(statement));
     statements.push(statement);
   }
-  if(statements.length){const index=selected?statements.findIndex(s=>savedIds.get(s)===selected&&conflictStorageYears.get(s)===selectedYear):-1;activeIndex=index>=0?index:0;}
+  if(statements.length){const index=selectedDraft&&drafts.includes(selectedDraft)?statements.indexOf(selectedDraft):selected?statements.findIndex(s=>savedIds.get(s)===selected&&conflictStorageYears.get(s)===selectedYear):-1;activeIndex=index>=0?index:0;}
   if(redraw)render();
 }
 function appendCloudRecordsKeepingDrafts(records:VaultRecordView[],redraw=true):void {
@@ -1866,16 +1869,8 @@ function initReleaseHistoryNavigation():void {
 
 function showView(view: FinanceView): void {
   if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&view!=='import'&&!$('import-view').classList.contains('hidden')&&(filesBusy||revisionBusy||batchBusy))return;
-  if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&view==='manage'&&importQueue().some(hasUnsavedChanges)){
-    if(filesBusy||revisionBusy||batchBusy)return;
-    if(pending().length){
-      revisionBusy=true;render();
-      void promoteImportDrafts().then(()=>{revisionBusy=false;showView(view);}).catch(error=>operationResult(error instanceof Error?error.message:'年度明細を取得できませんでした。','bad')).finally(()=>{revisionBusy=false;render();});return;
-    }
-  }
-  // The two working editors still share a collection. Other pages neither
-  // consume nor replace that collection, so leaving the editor is harmless.
-  if(view==='import'&&scopedManagerDraftBlocks())return;
+  // Both editors retain their own drafts in the working collection. Navigation
+  // must not promote the vault or discard an edit just to show another page.
   navigationRequest++;
   // Acquire the guard before any rerender or retract, even for routes that
   // bypass the sidebar click listener. This is navigation, not a manual pin.
@@ -1989,9 +1984,9 @@ function renderManagerFilters(context?:AnalysisReportContext|null): number[] { /
   return indices;
 }
 let syncManagerPeriod:(()=>void)|undefined;
-const managerPeriodOptions=()=>({label:'請求月',today:localMonth(),all:()=>{if(managerIntentBlocks()||scopedManagerDraftBlocks())return;navigationRequest++;managerRequestedId=null;manageYear='all';manageMonth='all';selectVisibleManagerStatement();renderManager();}});
+const managerPeriodOptions=()=>({label:'請求月',today:localMonth(),all:()=>{if(managerIntentBlocks())return;navigationRequest++;managerRequestedId=null;manageYear='all';manageMonth='all';selectVisibleManagerStatement();renderManager();}});
 function manageChangePeriod(period:string):void {
-  if (!monthInRange(period,managerPeriodOptions())||managerIntentBlocks()||scopedManagerDraftBlocks()){syncManagerPeriod?.();return;}
+  if (!monthInRange(period,managerPeriodOptions())||managerIntentBlocks()){syncManagerPeriod?.();return;}
   navigationRequest++;managerRequestedId=null;manageYear=period.slice(0,4);manageMonth=period.slice(5);
   selectVisibleManagerStatement();renderManager();
 }
@@ -2072,7 +2067,7 @@ function updateManagerMerchantMetadata(control:HTMLElement,row:ImportRow,meta:Re
 async function openManagerRule(statement:ParsedStatement,row:ImportRow):Promise<void>{
   const vault=liveVault,storedId=savedIds.get(statement),epoch=lockSequence;
   const available=()=>liveVault===vault&&epoch===lockSequence&&!!vault?.unlocked&&!vault.recoveryOnly&&!!storedId&&savedIds.get(statement)===storedId&&active()===statement&&statement.rows.includes(row)&&!importStaged.has(statement)&&!conflictStorageYears.has(statement)&&!batchBusy&&!filesBusy&&!cloudRefreshing&&!rulesBusy&&!confirmationPending()&&!$('manage-view').classList.contains('hidden');
-  if(!available()||scopedManagerDraftBlocks())return;
+  if(!available())return;
   const before=matchingSortedRule(row.merchant,statement.cardId,sortedRules(rules()));
   const reuse=!!before&&editingRuleId===before.id&&ruleFormHasChanges();
   if(!reuse&&!await allowRuleReplacement())return;
@@ -2115,10 +2110,6 @@ function managerScope(years:readonly string[]):YearSelection {
   return {years:[manageYear]};
 }
 function managerScoped():boolean{return liveVault?.hasCompleteRecords===false;}
-function scopedManagerDraftBlocks():boolean{
-  if(!canWriteOnline()||cloudStartupRunning||!managerScoped()||!pending().some(s=>!importStaged.has(s))||!$('import-view').classList.contains('hidden'))return false;
-  operationResult('未保存の明細を先に保存または変更取消してください。','warn');return true;
-}
 function managedRecordBase(s:ParsedStatement):VaultRecordView|undefined{
   return managerScoped()?scopedStatementBases.get(s):liveVault?.readonlyRecords().find(record=>record.id===savedIds.get(s));
 }
@@ -2228,12 +2219,7 @@ function renderManager(): void {
   }else if(!cachedManagerDirty())cachedManagerDraft=null;
   $<HTMLButtonElement>('manage-manual-zero-open').disabled=false;
   const request=activeAnalysisDrilldown,base=(request||managerScoped())?analysisSourceProvider?.()??null:null;
-  // A dirty scoped editor pins its displayed snapshot until saved or discarded.
-  // Background rerenders must not replace mutable inputs with a fresh read.
-  const keepDrafts=managerScoped()&&pending().length>0;
-  const scoped:ReturnType<typeof scopedReportSource>|null=managerScoped()?(keepDrafts&&base
-    ?{source:{...base,records:statements.flatMap(s=>{const record=scopedStatementBases.get(s);return record?[record]:[];})}}
-    :scopedReportSource('manage',base,managerYearSelection)):null;
+  const scoped=managerScoped()?scopedReportSource('manage',base,managerYearSelection):null;
   if(scoped&&!scoped.source){
     $('manage-list-count').textContent='—';
     $('manage-content').classList.add('hidden');$('manage-empty').classList.remove('hidden');
@@ -2242,8 +2228,8 @@ function renderManager(): void {
     if(scoped.status&&scoped.status!=='年度明細を取得中…'&&scoped.retry){const retry=document.createElement('button');retry.type='button';retry.className='secondary-action';retry.textContent='再試行';retry.addEventListener('click',scoped.retry);message.append(retry);}
     $('manage-list').replaceChildren(message);syncManagerPeriod?.();return;
   }
-  if(scoped?.source&&!keepDrafts){
-    replaceCloudRecords(structuredClone([...scoped.source.records]),false,true);
+  if(scoped?.source){
+    replaceCloudRecords(structuredClone([...scoped.source.records]),false,true,true);
   }
   if(managerRequestedId){
     const index=statements.findIndex(s=>savedIds.get(s)===managerRequestedId);
@@ -2267,7 +2253,7 @@ function renderManager(): void {
   const indices = renderManagerFilters(context);
   $('manage-list-count').textContent = `${indices.length}件`;
   const managerList = $('manage-list');
-  if (!indices.includes(activeIndex)) activeIndex = indices[0] ?? -1;
+  if (!indices.includes(activeIndex)) activeIndex = indices.find(index=>hasUnsavedChanges(statements[index]!))??indices[0]??-1;
   managerList.replaceChildren();
   for (const index of indices) managerList.append(createStatementEntry(index, false));
   if (!indices.length) managerList.append(div('empty-list', activeAnalysisDrilldown?'この条件に一致する明細はありません。':manageProvisionalOnly?'暫定明細はありません。':statements.length?'この年月の明細はありません。':'明細がありません。'));
@@ -3515,11 +3501,12 @@ function sameImportBase(a:VaultRecordView|undefined,b:VaultRecordView|undefined)
   return !!a&&!!b&&canonical(a)===canonical(b);
 }
 function installImportEvidence(records:readonly VaultRecordView[],complete=false):void {
-  const selected=importActive(),drafts=importQueue().filter(hasUnsavedChanges);
+  const selected=importActive(),drafts=pending();
   let invalidated=false;
   // Never silently retarget an approved replacement. If promotion has already
   // happened, restore it as an unapproved draft against the new complete baseline.
   for(const draft of drafts){
+    if(!importStaged.has(draft))continue;
     const id=savedIds.get(draft);if(!id)continue;
     const matches=records.filter(r=>r.id===id);
     if(matches.length===1&&sameImportBase(scopedStatementBases.get(draft),matches[0]))continue;
@@ -3528,13 +3515,13 @@ function installImportEvidence(records:readonly VaultRecordView[],complete=false
   }
   statements.splice(0,statements.length,...drafts);
   for(const record of records){
-    if(drafts.some(d=>savedIds.get(d)===record.id))continue;
+    if(drafts.some(d=>savedIds.get(d)===record.id&&conflictStorageYears.get(d)===record.storageYear))continue;
     const r=structuredClone(record),s=r.statement;
     rememberStorageConflict(r);scopedStatementBases.set(s,structuredClone(r));savedIds.set(s,r.id);
     if(r.originalId)originalSaved.add(s);
     savedFingerprints.set(s,statementWorkingFingerprint(s));importedSignatures.set(s,statementSignature(s));statements.push(s);
   }
-  activeIndex=selected?statements.indexOf(selected):drafts.length?0:-1;
+  activeIndex=selected?statements.indexOf(selected):statements.findIndex(s=>importStaged.has(s));
   if(invalidated)throw new CloudEditCancelledError('差し替え対象が更新されました。取込待ちを再確認してください。');
 }
 async function prepareImportEvidence(incoming?:ParsedStatement):Promise<void>{
@@ -3554,6 +3541,9 @@ async function prepareImportEvidence(incoming?:ParsedStatement):Promise<void>{
  * Preserve draft/source identities and invalidate approval if a remote changed. */
 async function promoteImportDrafts():Promise<void>{
   const vault=liveVault;if(!vault?.unlocked||vault.hasCompleteRecords!==false)return;
+  // Full-mode mutations still require a complete editing baseline. Do not
+  // implicitly replace a separate manager draft during a multi-import save.
+  if(pending().some(s=>!importStaged.has(s)))throw new Error('明細管理の未保存編集を保存または変更取消してから実行してください。');
   const epoch=lockSequence;
   await vault.completeScopedOpening();
   if(vault!==liveVault||epoch!==lockSequence||!vault.unlocked||!vault.hasCompleteRecords)throw new CloudEditCancelledError('保管庫が変更されました。');
@@ -3958,7 +3948,7 @@ function bindManagerControls():void{
     window.scrollTo(0,analysisReturnPageY);
   });
   $('manage-drilldown-clear').addEventListener('click',()=>{
-    if(managerIntentBlocks()||scopedManagerDraftBlocks())return;
+    if(managerIntentBlocks())return;
     navigationRequest++;managerRequestedId=null;activeAnalysisDrilldown=null;drilldownRows.clear();activeIndex=-1;selectVisibleManagerStatement();renderManager();
     $('manage-back-analysis').classList.add('hidden');
   });
@@ -3976,7 +3966,7 @@ function bindManagerControls():void{
     });
   }
   $('manage-provisional-only').addEventListener('click',()=>{
-    if(managerIntentBlocks()||scopedManagerDraftBlocks())return;
+    if(managerIntentBlocks())return;
     navigationRequest++;managerRequestedId=null;manageProvisionalOnly=!manageProvisionalOnly;
     if(manageProvisionalOnly){manageYear='all';manageMonth='all';}
     selectVisibleManagerStatement();renderManager();

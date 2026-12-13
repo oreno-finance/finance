@@ -302,7 +302,7 @@ window.financeImportTest={
     manageYear='2026';manageMonth='11';bindManagerControls();showView('manage');
     window.managerScopes=()=>({calls,promotions,active:active()?.billingMonth??null,complete:vault.hasCompleteRecords});
     window.managerScopeTarget=(id,month)=>{targetManagedRecord(id,month);showView('manage');};
-    window.managerRejectNext=()=>{rejectNext=true;};window.managerRepaint=()=>render();
+    window.managerRejectNext=()=>{rejectNext=true;};window.managerRepaint=()=>render();window.managerScopeNavigate=showView;
     window.managerBeginCache=async()=>{
       const {makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js'),{emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyRules}=await import('finance-fixture/cloud/merchant-rules.js'),{emptyDocument}=await import('finance-fixture/cloud/merge.js');
       const files=years.map(year=>({year,id:'file-'+year,etag:'etag-'+year}));
@@ -340,13 +340,16 @@ window.financeImportTest={
         const current=records.find(r=>r.id===expected?.id);
         if(expected&&(!current||JSON.stringify(current)!==JSON.stringify(expected)))throw Error('fixture stale approval');
         const id=expected?.id??'new-'+next.billingMonth;
-        if(current)current.statement=structuredClone(next);else records.push({id,statement:structuredClone(next)});
+        if(current)current.statement=structuredClone(next);else records.push({id,statement:structuredClone(next),...(source?{originalId:"fixture-original"}:{})});
         writes.push({id,original:!!source});return id;
       },
       async saveBatch(items){writes.push({batch:items.length});for(const item of items){const current=records.find(r=>r.id===item.id);if(current)current.statement=structuredClone(item.statement);else records.push({id:item.id,statement:structuredClone(item.statement)});}return items.map(item=>item.id);},
       async completeScopedOpening(){promotions++;vault.hasCompleteRecords=true;vault.scopedOpening=null;}});
     window.importScopes=()=>({calls,writes,promotions,complete:vault.hasCompleteRecords,records:structuredClone(records)});
+    analysisSourceProvider=()=>({records:vault.scopedOpening?.records??vault.readonlyRecords(),rules:[],categories:[],assets:{},payroll:{ready:false,syncedAt:null,entries:[]}});
+    manageYear='2026';manageMonth='11';bindManagerControls();
     window.importScopeNavigate=showView;
+    window.importScopeEditManager=()=>{active().rows[0].merchantOverride="LOCAL EDIT";render();};
     window.changeImportRemote=id=>{records.find(r=>r.id===id).statement.rows[0].merchant='REMOTE';};
     showView('import');
   },
@@ -360,7 +363,7 @@ window.financeImportTest={
   importPaymentDate(card,month){return csvPaymentDate(card,month);},
   openPaymentImport(){for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='import-view');render();},
   all(){return liveVault.readonlyRecords();},
-  addStatement(s){return acceptStatement(s);},
+  addStatement(s,source){return acceptStatement(s,source);},
   managePeriod(p){manageYear=p.slice(0,4);manageMonth=p.slice(5);renderManager();},
   drilldown(source,request){
     analysisSourceProvider=()=>source;activeAnalysisDrilldown=request;analysisDrilldownSeed=null;
@@ -3837,24 +3840,35 @@ export function fixtureMicrosoft(instance, user, id){
                       const bill=(month,amount,status='confirmed')=>({provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'fixture',billingMonth:month,paymentDate:month+'-27',statedTotal:amount,confirmation:status,warnings:[],rows:[{id:'row-'+month,usedOn:month+'-02',merchant:'SHOP',amount}]});
                       window.fixtureBill=bill;
                       financeImportTest.scopedImport([{id:'old',statement:bill('2020-11',100,'provisional')},{id:'current',statement:bill('2026-11',100)}]);}""")
-                    page.evaluate("()=>financeImportTest.addStatement(fixtureBill('2024-11',200))")
+                    page.evaluate("()=>financeImportTest.addStatement({...fixtureBill('2024-11',200),sourceKind:'pdf',sourceName:'fixture.pdf'},{bytes:new Uint8Array([37,80,68,70]),mime:'application/pdf'})")
                     expect(page.locator('#batch-import')).to_be_enabled()
                     page.evaluate("importScopeNavigate('home')")
                     expect(page.locator('#home-view')).to_be_visible()
                     page.evaluate("importScopeNavigate('assets')")
                     expect(page.locator('#assets-page')).to_be_visible()
+                    page.evaluate("importScopeNavigate('manage')")
+                    expect(page.locator('#manage-view')).to_be_visible()
+                    expect(page.locator('#manage-list-count')).to_have_text('1件')
+                    page.evaluate('importScopeEditManager()')
+                    expect(page.locator('#manage-save')).to_be_enabled()
                     page.evaluate("importScopeNavigate('import')")
                     expect(page.locator('#statement-list .statement-card')).to_have_count(1)
                     self.assertEqual(page.evaluate('importScopes().promotions'),0)
                     page.locator('#batch-import').click()
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
-                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':False}])
+                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':True}])
+                    page.evaluate("importScopeNavigate('manage')")
+                    expect(page.locator('#manage-rows input[aria-label="利用先"]')).to_have_value('LOCAL EDIT')
+                    expect(page.locator('#manage-save')).to_be_enabled()
+                    page.locator('#manage-clear-changes').click()
+                    expect(page.locator('#manage-save')).to_be_disabled()
+                    page.evaluate("importScopeNavigate('import')")
                     self.assertEqual(page.evaluate('importScopes().promotions'),0)
                     page.evaluate("()=>{void financeImportTest.addStatement(fixtureBill('2020-11',150));}")
                     expect(page.locator('#import-revision-dialog')).to_be_visible();page.locator('#import-revision-accept').click()
                     expect(page.locator('#batch-import')).to_be_enabled();page.locator('#batch-import').click()
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
-                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':False},{'id':'old','original':False}])
+                    self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':True},{'id':'old','original':False}])
                     self.assertEqual(page.evaluate('importScopes().promotions'),0)
                     self.assertEqual(page.evaluate('importScopes().calls'),[['2024'],['2020']])
                     self.assertEqual(page.evaluate('importScopes().records.find(r=>r.id==="old").statement.statedTotal'),150)
@@ -3948,7 +3962,13 @@ export function fixtureMicrosoft(instance, user, id){
                     if width<=800:page.evaluate('managerRejectNext()')
                     edit_row('DRAFT SHOP');expect(save).to_be_enabled()
                     page.evaluate('managerRepaint()');expect(field).to_have_value('DRAFT SHOP')
-                    period.fill('2026-11');expect(period).to_have_value('2020-11');expect(field).to_have_value('DRAFT SHOP')
+                    page.evaluate("managerScopeNavigate('import')")
+                    expect(page.locator('#import-view')).to_be_visible()
+                    page.evaluate("managerScopeNavigate('manage')")
+                    expect(field).to_have_value('DRAFT SHOP')
+                    self.assertEqual(page.evaluate('managerScopes().promotions'),0)
+                    period.fill('2026-11');expect(period).to_have_value('2026-11');expect(page.locator('#manage-list-count')).to_have_text('0件')
+                    period.fill('2020-11');expect(field).to_have_value('DRAFT SHOP')
                     page.locator('#manage-clear-changes').click();expect(field).to_have_value('OLD SHOP');expect(save).to_be_disabled()
                     page.evaluate('managerRejectNext()');edit_row('EDITED SHOP')
                     if width>800:save.click()
