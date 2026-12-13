@@ -5545,9 +5545,14 @@ export function fixtureMicrosoft(instance, user, id){
               home.lock();const saved=await storage.readRememberedDisplayCache(account,guard);
               const immediatelyRestorable=saved?.years.find(y=>y.year==='2026')?.document.records[0].statement.rows[0].merchant==='UPDATED'&&saved?.years.some(y=>y.year==='2018');
               await storage.forgetBrowserKey(account,guard);
-              return {immediatelyRestorable,shared:first===same,available:scoped.availableYears,loaded:scoped.loadedYears,baseline:vault.records().length,coverage:(persisted.coverage??[]).length,writes:priorWrites,reads:selectedReads,cold:[...selected.documents.keys()],locked,homeYears,homeReads,blocked,cachedYears,historyReads,stillScoped,promoted,promotionReads};
+              // A full editor must retain its approved baseline even after a
+              // display-only read of a newer revision from another client.
+              const newest=await vault.readDisplayYears(selection);
+              reads.length=0;await vault.readDisplayYears(selection);
+              const displayOnlyBaseline=newest.records.find(r=>r.id==='fixture-2026').statement.rows[0].merchant==='UPDATED'&&vault.records().find(r=>r.id==='fixture-2026').statement.rows[0].merchant==='SHOP'&&reads.length===0;
+              return {displayOnlyBaseline,immediatelyRestorable,shared:first===same,available:scoped.availableYears,loaded:scoped.loadedYears,baseline:vault.records().length,coverage:(persisted.coverage??[]).length,writes:priorWrites,reads:selectedReads,cold:[...selected.documents.keys()],locked,homeYears,homeReads,blocked,cachedYears,historyReads,stillScoped,promoted,promotionReads};
             }""")
-            self.assertEqual(result,{'immediatelyRestorable':True,'shared':True,'available':['2018','2025','2026'],'loaded':['2025','2026'],'baseline':3,'coverage':0,'writes':[],'reads':['2018','2025','2026'],'cold':['2018','2025','2026'],'locked':False,'homeYears':['2025','2026'],'homeReads':['2025','2026'],'blocked':True,'cachedYears':['2018','2025','2026'],'historyReads':['2018'],'stillScoped':True,'promoted':3,'promotionReads':[]})
+            self.assertEqual(result,{'displayOnlyBaseline':True,'immediatelyRestorable':True,'shared':True,'available':['2018','2025','2026'],'loaded':['2025','2026'],'baseline':3,'coverage':0,'writes':[],'reads':['2018','2025','2026'],'cold':['2018','2025','2026'],'locked':False,'homeYears':['2025','2026'],'homeReads':['2025','2026'],'blocked':True,'cachedYears':['2018','2025','2026'],'historyReads':['2018'],'stillScoped':True,'promoted':3,'promotionReads':[]})
             self.assertFalse(errors,errors)
         finally:context.close()
 

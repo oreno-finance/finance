@@ -1028,6 +1028,22 @@ test('scoped year reader: cold legacy discovery, selective reads, stale hints an
  mock.calls=[];const cached=await cold.readDisplayYears(selection);
  assert.deepEqual(cached.loadedYears,['2025','2026']);assert.equal(cached.records.length,2);
  assert.deepEqual(mock.calls,[]);assert.equal(cold.records().length,10);
+ // A display-only read can observe a newer remote year without silently
+ // advancing the existing full editor baseline; subsequent reads reuse it.
+ const beforeEdit=cold.records().find(r=>r.id==='bill-2025');
+ const ref2025=await mock.readYearVault('2025');
+ await mock.writeYearVault('2025',await encryptDocument(docFor('2025',{confirmation:'provisional'}),key,salt),ref2025);
+ const latest=await cold.readDisplayYears(selection);
+ assert.equal(latest.records.find(r=>r.id==='bill-2025').statement.confirmation,'provisional');
+ assert.deepEqual(cold.records().find(r=>r.id==='bill-2025'),beforeEdit);
+ mock.calls=[];await cold.readDisplayYears(selection);
+ assert.ok(!mock.calls.some(x=>x.startsWith('read:')));
+ // Restore the fixture so subsequent cold coverage assertions remain independent.
+ const updated2025=await mock.readYearVault('2025');
+ await mock.writeYearVault('2025',await encryptDocument(docFor('2025'),key,salt),updated2025);
+ const restored2025=await mock.readYearVault('2025');
+ const restoredCoverage=legacy.index.coverage.map(h=>h.year==='2025'?{...h,id:restored2025.id,etag:restored2025.etag}:h);
+ await mock.writeFinanceIndex(await encryptIndex({...legacy.index,coverage:restoredCoverage},key,salt),await mock.readFinanceIndex());
  const next=new LiveVault(mock);mock.calls=[];
  const selected=await next.readYearSnapshot(key,salt,undefined,()=>{},selection);
  assert.deepEqual([...selected.documents.keys()],['2025','2026']);
@@ -1086,7 +1102,7 @@ test('scoped reads never publish optional index hints or acquire a mutation leas
  assert.deepEqual(await mock.readFinanceIndex(),before);assert.equal(a.records()[0].id,'recent');
  assert.equal(a.activeMutation,null);mock.failIndex=false;
  a.lock();await assert.rejects(a.readDisplayYears({years:['2026']}),/解除/);
- assert.equal(a.displayShards.size,0);
+ assert.equal(a.cachedDisplayYears({years:['2026']}),null);
 });
 
 test('ordinary save never writes optional coverage, including when index writes would fail',async()=>{
@@ -1188,7 +1204,7 @@ test('Home opening: legacy index migration, cold selective unlock, parity and fu
  await cold.refreshSettingsDraft(()=>true);
  assert.equal(cold.hasSettingsWriteRecovery,false);assert.equal(cold.merchantRules()[0].displayName,'updated fixture');
  assert.deepEqual([...mock.store.files].filter(([name])=>name.startsWith('year:')),savedYears);
- cold.lock();assert.equal(cold.scopedOpening,null);assert.equal(cold.displayShards.size,0);
+ cold.lock();assert.equal(cold.scopedOpening,null);assert.equal(cold.cachedDisplayYears({years:['2026']}),null);
 });
 
 // A partial view can change one existing year without promoting the vault.
