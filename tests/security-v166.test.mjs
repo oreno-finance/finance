@@ -84,7 +84,7 @@ test('CSP restricts scripts and theme initialization is externalized',async()=>{
   assert.match(html,/object-src 'none'/);
   assert.match(html,/connect-src[^\"]*https:\/\/\*\.1drv\.com/);
   assert.match(html,/<script src="\.\/scripts\/theme-boot\.js"><\/script>/);
-  assert.doesNotMatch(html,/<script\s*>/);
+  assert.doesNotMatch(html,/<script\s*>/i);
   const boot=await readFile(new URL('../public/scripts/theme-boot.js',import.meta.url),'utf8');
   assert.match(boot,/finance-theme/);
 });
