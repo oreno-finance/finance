@@ -34,11 +34,18 @@ async function keyId(context) {
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     return Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
 }
+let databaseConnection = null;
 function openDatabase() {
     if (typeof indexedDB === 'undefined')
         return Promise.reject(new Error('このブラウザでは鍵の永続保存を利用できません。'));
-    return new Promise((resolve, reject) => {
-        const request = indexedDB.open(DATABASE, DB_VERSION);
+    const factory = indexedDB;
+    if (databaseConnection?.factory === factory)
+        return databaseConnection.promise;
+    const connection = { factory, promise: null };
+    const forget = () => { if (databaseConnection === connection)
+        databaseConnection = null; };
+    connection.promise = new Promise((resolve, reject) => {
+        const request = factory.open(DATABASE, DB_VERSION);
         let blocked = false;
         request.onupgradeneeded = () => {
             if (!request.result.objectStoreNames.contains(STORE))
@@ -46,19 +53,22 @@ function openDatabase() {
             if (!request.result.objectStoreNames.contains(DISPLAY))
                 request.result.createObjectStore(DISPLAY, { keyPath: 'id' });
         };
-        request.onsuccess = () => { if (blocked)
-            request.result.close();
+        request.onsuccess = () => { const db = request.result; if (blocked)
+            db.close();
         else {
-            request.result.onversionchange = () => request.result.close();
-            resolve(request.result);
+            db.onversionchange = () => { forget(); db.close(); };
+            db.onclose = forget;
+            resolve(db);
         } };
         request.onerror = () => reject(request.error ?? new Error('ブラウザの鍵保存領域を開けません。'));
         request.onblocked = () => { blocked = true; reject(new Error('別のタブが鍵保存領域を使用中です。')); };
-    });
+    }).catch(error => { forget(); throw error; });
+    databaseConnection = connection;
+    return connection.promise;
 }
 /** Resolve after transaction commit, not merely when the request succeeds. */
 async function transaction(mode, run, guard = () => { }, onSuccess, includeDisplay = false) {
-    const db = await openDatabase();
+    const pending = openDatabase(), db = await pending;
     try {
         guard();
         return await new Promise((resolve, reject) => {
@@ -97,8 +107,12 @@ async function transaction(mode, run, guard = () => { }, onSuccess, includeDispl
             tx.onabort = () => reject(tx.error ?? new Error('鍵保存が中断されました。'));
         });
     }
-    finally {
-        db.close();
+    catch (error) {
+        if (error instanceof DOMException && error.name === 'InvalidStateError' && databaseConnection?.promise === pending) {
+            databaseConnection = null;
+            db.close();
+        }
+        throw error;
     }
 }
 export function validRememberedCryptoKey(key) {
@@ -162,7 +176,7 @@ function validCacheKey(entry, id) {
 /** Both stores are read within one transaction. Recheck the same key and
  * ciphertext revision before publishing after asynchronous cryptography. */
 async function withCachePair(id, mode, guard, run, cacheId = id, includePayroll = false) {
-    const db = await openDatabase();
+    const pending = openDatabase(), db = await pending;
     try {
         guard();
         return await new Promise((resolve, reject) => {
@@ -198,8 +212,12 @@ async function withCachePair(id, mode, guard, run, cacheId = id, includePayroll 
                 payroll.onsuccess = received;
         });
     }
-    finally {
-        db.close();
+    catch (error) {
+        if (error instanceof DOMException && error.name === 'InvalidStateError' && databaseConnection?.promise === pending) {
+            databaseConnection = null;
+            db.close();
+        }
+        throw error;
     }
 }
 /** Optional cache writes never grant a new key or change the remote vault.

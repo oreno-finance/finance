@@ -1361,7 +1361,7 @@ async function completeVaultOpening(vault:LiveVault,payrollHint?:PayrollCredenti
   if(!$('settings-view').classList.contains('hidden'))cardSettingsUi?.render();
   if(keepHome){homeUi?.syncWriteAvailability();markFinanceStartup('homeOnline');syncCloudGate();}
   else render();
-  if(!$('reports-view').classList.contains('hidden'))reportsUi?.render();
+  reportsUi?.refreshArchive();
   updateCloudStatus();
   persistVerifiedDisplayCache(vault,upgradeRaw?cached??undefined:undefined);
   if(!vault.recoveryOnly&&!vault.hasUnconfirmedSettings&&epoch===lockSequence&&liveVault===vault&&vault.unlocked)markFinanceStartup('oneDriveVerified');
@@ -1660,7 +1660,7 @@ async function refreshCloud(interactive=true):Promise<boolean> {
           if(pending().length&&pending().every(s=>importStaged.has(s)&&!savedIds.has(s)))appendCloudRecordsKeepingDrafts(current.records(),false);
           else replaceCloudRecords(current.records(),false);
         }
-        lastCloudCheckAt=Date.now();cloudRefreshing=false;if(!current.recoveryOnly&&startupDisplay)discardStartupDisplay(false);if(!same)render();void assetsUi?.refreshPayroll(current.payrollCredentialHint());updateCloudStatus();persistVerifiedDisplayCache(current);
+        lastCloudCheckAt=Date.now();cloudRefreshing=false;if(!current.recoveryOnly&&startupDisplay)discardStartupDisplay(false);if(!same)render();reportsUi?.refreshArchive();void assetsUi?.refreshPayroll(current.payrollCredentialHint());updateCloudStatus();persistVerifiedDisplayCache(current);
         return false;
       }finally{finishActivity('最新データを取得中');}
     }
@@ -1689,6 +1689,7 @@ async function refreshCloud(interactive=true):Promise<boolean> {
       if(!$('settings-view').classList.contains('hidden'))cardSettingsUi?.render();
     }
     lastCloudCheckAt=Date.now();
+    reportsUi?.refreshArchive();
     void assetsUi?.refreshPayroll(payrollHint);
     updateCloudStatus(keepStatementBaseline
       ?current.hasSettingsWriteRecovery?'設定の保存結果は未確認です。明細の下書きは保持しています。':'設定の保存結果を確認しました。明細の下書きは保持しています。'
@@ -1865,14 +1866,17 @@ function initReleaseHistoryNavigation():void {
 }
 
 function showView(view: FinanceView): void {
-  if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&!$('import-view').classList.contains('hidden')&&view!=='import'){
+  if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&view!=='import'&&!$('import-view').classList.contains('hidden')&&(filesBusy||revisionBusy||batchBusy))return;
+  if(canWriteOnline()&&!cloudStartupRunning&&managerScoped()&&view==='manage'&&importQueue().some(hasUnsavedChanges)){
     if(filesBusy||revisionBusy||batchBusy)return;
     if(pending().length){
       revisionBusy=true;render();
       void promoteImportDrafts().then(()=>{revisionBusy=false;showView(view);}).catch(error=>operationResult(error instanceof Error?error.message:'年度明細を取得できませんでした。','bad')).finally(()=>{revisionBusy=false;render();});return;
     }
   }
-  if(view!=='manage'&&scopedManagerDraftBlocks())return;
+  // The two working editors still share a collection. Other pages neither
+  // consume nor replace that collection, so leaving the editor is harmless.
+  if(view==='import'&&scopedManagerDraftBlocks())return;
   if(scopedPage(view))navigationRequest++;
   if(!scopedPage(view)&&liveVault?.unlocked&&!liveVault.hasCompleteRecords){afterCompleteOpening(()=>showView(view));return;}
   // Acquire the guard before any rerender or retract, even for routes that
@@ -4036,7 +4040,7 @@ function init(): void {
   $('import-back-home').addEventListener('click',()=>showView('home'));
   $('assets-back-home').addEventListener('click',()=>showView('home'));
   $('nav-import').addEventListener('click',()=>showView('import'));
-  $('nav-manage').addEventListener('click',()=>{if(scopedManagerDraftBlocks())return;manageReturnToSummary=false;activeAnalysisDrilldown=null;showView('manage');});
+  $('nav-manage').addEventListener('click',()=>{manageReturnToSummary=false;activeAnalysisDrilldown=null;showView('manage');});
   $('nav-summary').addEventListener('click',()=>showView('summary'));
   $('nav-analysis').addEventListener('click',()=>showView('analysis'));
   $('nav-reports').addEventListener('click',()=>showView('reports'));
@@ -4583,6 +4587,7 @@ function init(): void {
             lastCloudCheckAt=Date.now();
             if(!hasInterruptionRisk(refreshInterruptionState())){
               if($('cloud-live-status').textContent!=='解除済み')updateCloudStatus();
+              reportsUi?.refreshArchive();
               void assetsUi?.refreshPayroll(vault.payrollCredentialHint());
             }
           }

@@ -249,7 +249,15 @@ test('silent SSO verifies the pinned account, refuses missing identity and disca
   const success=async()=>({account:one,accessToken:'fixture-token'});let calls=0;
   const run=()=>{calls++;return success();};
   assert.equal(await restoreMicrosoftSession('',run,()=>{}),null);assert.equal(calls,0);
-  assert.equal(await restoreMicrosoftSession(one.homeAccountId,run,()=>{}),one);
+  assert.equal((await restoreMicrosoftSession(one.homeAccountId,run,()=>{})).account,one);
+  const now=Date.now(),jobs=new MicrosoftTokenRequests(()=>now);
+  const result={account:one,accessToken:'fixture-restored',expiresOn:new Date(now+3600000)};
+  jobs.reuse('one',result);
+  let acquired=0;const acquire=async()=>{acquired++;return {...result,accessToken:'fixture-new'};};
+  assert.equal((await jobs.acquire('one',false,acquire,()=>{})).accessToken,'fixture-restored');
+  assert.equal(acquired,0);
+  jobs.rejectToken('one');jobs.reuse('one',result);
+  assert.equal((await jobs.acquire('one',false,acquire,()=>{})).accessToken,'fixture-new');assert.equal(acquired,1);
   assert.equal(await restoreMicrosoftSession(two.homeAccountId,run,()=>{}),null);
   assert.equal(await restoreMicrosoftSession(one.homeAccountId,async()=>({account:one,accessToken:''}),()=>{}),null);
   let signedOut=false;

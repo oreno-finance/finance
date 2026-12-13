@@ -53,7 +53,7 @@ function changedFixedRules(base:MerchantRulesDocument,local:MerchantRulesDocumen
 type Shard={document:CloudDocument;ref:FileRef};
 type DisplayCandidate={snapshot:()=>DisplayCacheSnapshot;guard:()=>void;payrollRebind?:{from:FileRef;to:FileRef}};
 type DisplaySource={input:DisplayCacheInput;candidate:DisplayCandidate;settingsRevision:number;mutationRevision:number};
-type IndexFile=FileRef & {text:string};
+type IndexFile=FileRef & {text:string;verified?:{lease:symbol;key:CryptoKey;document:FinanceIndex}};
 type AssetRead={document:AssetsDocument;ref:FileRef|null};
 export type SettingsEditBase<T extends SettingsDocument>={readonly owner:LiveVault;readonly document:T;readonly ref:FileRef|null;readonly guard:()=>void};
 export type AssetEditBase=SettingsEditBase<AssetsDocument>;
@@ -294,7 +294,8 @@ export class LiveVault {
           if(env.format==='finance-cloud-index-envelope-v3'||env.format==='finance-cloud-index-envelope-v4')checkedIndex=file;
           if(env.format==='finance-cloud-index-envelope-v4'){
             if(!this.key)throw new Error('保管庫がロックされています。');
-            await decryptIndex(env,this.key);guard();this.activeWriterV4=true;
+            const document=await decryptIndex(env,this.key);guard();this.activeWriterV4=true;
+            checkedIndex={...file,verified:{lease,key:this.key,document}};
           }
         }
         catch(error){throw new CloudEditCancelledError(`保管庫の現行世代を確認できません。${error instanceof Error?error.message:''}`);}
@@ -886,7 +887,7 @@ export class LiveVault {
    * Callers must fence the entire listing before using this result.
    * Only the Home opening route uses selection until other consumers are scope-aware. */
   private async readYearSnapshot(key:CryptoKey,salt:string,prefetched?:IndexFile,guard=this.lockGuard(),selection?:YearSelection|Promise<YearSelection>,reusable?:ReadonlyMap<YearBucket,Shard>):Promise<SelectedYearRead> {
-    const indexFile=prefetched??await this.client.readFinanceIndex(true);guard();
+    const indexFile:IndexFile|null=prefetched??await this.client.readFinanceIndex(true);guard();
     if(!indexFile)throw new VaultIndexMissingError();
     const envelope=parseIndexEnvelope(indexFile.text);
     // A changed salt or data-set generation invalidates an already-unlocked key.
@@ -899,7 +900,8 @@ export class LiveVault {
     // metadata can overlap index authentication; nothing is adopted on failure.
     // A cold read can also reuse the short-lived download metadata from that list.
     const [index,files]=await Promise.all([
-      decryptIndex(envelope,key),this.client.listYearFiles(true,this.shards.size===0),
+      indexFile.verified?.lease===this.activeMutation&&indexFile.verified?.key===key
+        ?Promise.resolve(indexFile.verified.document):decryptIndex(envelope,key),this.client.listYearFiles(true,this.shards.size===0),
     ]);guard();
     // An upload may have completed just before index registration failed; recover its shard.
     const known=new Map(files.map(file=>[file.year,file]));

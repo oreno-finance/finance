@@ -97,6 +97,8 @@ export function initMonthlyReports(deps) {
     let loadedPeriod = '';
     let archive = null;
     let periods = [];
+    let listValid = false;
+    let listRevision = 0;
     let archiveYear = today().slice(0, 4);
     let busy = false;
     let saving = false;
@@ -111,23 +113,30 @@ export function initMonthlyReports(deps) {
     const confirmationOwner = {};
     const drafts = new Map();
     const active = () => deps.vault()?.unlocked === true;
-    function reset() { ++request; cancelConfirmation(confirmationOwner); selected = today(); archiveYear = selected.slice(0, 4); loadedPeriod = ''; archive = null; periods = []; busy = false; saving = false; message = ''; draft = ''; comparison = 'unchecked'; ++comparisonRequest; loadFailed = false; draftConflict = false; chosenRevision = null; drafts.clear(); container.replaceChildren(); }
+    function reset() { ++request; cancelConfirmation(confirmationOwner); selected = today(); archiveYear = selected.slice(0, 4); loadedPeriod = ''; archive = null; periods = []; listValid = false; ++listRevision; busy = false; saving = false; message = ''; draft = ''; comparison = 'unchecked'; ++comparisonRequest; loadFailed = false; draftConflict = false; chosenRevision = null; drafts.clear(); container.replaceChildren(); }
     async function fetch() {
         return traceFinanceOperation('report-read', async () => {
             const vault = deps.vault();
             if (!vault?.unlocked || busy)
                 return;
-            const period = selected, id = ++request;
+            const period = selected, id = ++request, revision = listRevision, needList = !listValid;
             busy = true;
             message = '';
             loadFailed = false;
             showActivity('月次レポートを読み込み中…', 'working');
             render();
             try {
-                const [list, document] = await vault.loadArchivedReports(period);
+                const [list, document] = needList ? await vault.loadArchivedReports(period) : [null, await vault.loadArchivedReport(period)];
                 if (id !== request || vault !== deps.vault() || !vault.unlocked)
                     return;
-                periods = list;
+                if (list) {
+                    periods = list;
+                    listValid = revision === listRevision;
+                }
+                if (document && !periods.includes(period))
+                    periods = [period, ...periods].sort().reverse();
+                if (!document)
+                    periods = periods.filter(item => item !== period);
                 archive = document;
                 loadedPeriod = selected;
                 if (drafts.get(selected)?.note === (document?.current.note ?? ''))
@@ -259,6 +268,10 @@ export function initMonthlyReports(deps) {
                 }
                 return;
             }
+            const { records, ...inputs } = source;
+            // Vault read views are deeply frozen. Other sources retain the existing
+            // snapshot comparison; mutable settings and Payroll are compared by value.
+            const inputsBefore = Object.isFrozen(records) ? JSON.stringify(inputs) : null;
             const snapshot = reportSnapshot(period, source);
             const hash = await snapshotHash(snapshot);
             if (!valid())
@@ -266,7 +279,11 @@ export function initMonthlyReports(deps) {
             // Source updates normally start a new comparison through render(). Also
             // reject a changed snapshot when a source update has not rendered yet.
             const latest = deps.source(period).source;
-            if (!latest || JSON.stringify(reportSnapshot(period, latest)) !== JSON.stringify(snapshot)) {
+            const unchanged = latest && inputsBefore !== null && latest.records === records && (() => {
+                const { records: _, ...next } = latest;
+                return JSON.stringify(next) === inputsBefore;
+            })();
+            if (!latest || !unchanged && JSON.stringify(reportSnapshot(period, latest)) !== JSON.stringify(snapshot)) {
                 comparison = 'unavailable';
                 syncSourceNotice();
                 return;
@@ -404,6 +421,12 @@ export function initMonthlyReports(deps) {
                 details.open = wasOpen;
         }
     }
+    function refreshArchive() {
+        listValid = false;
+        ++listRevision;
+        if (active() && !busy && !document.getElementById('reports-view')?.classList.contains('hidden'))
+            void fetch();
+    }
     function render() {
         const openDetails = renderedPeriod === selected ? Array.from(container.querySelectorAll('details.reports-detail')).map(node => node.open) : [];
         renderedPeriod = selected;
@@ -420,7 +443,7 @@ export function initMonthlyReports(deps) {
             return; const result = loadedPeriod === selected && !loadFailed ? liveSource() : null; if (result?.retry) {
             result.retry();
             return;
-        } void fetch(); });
+        } refreshArchive(); });
         refresh.disabled = busy;
         if (saving)
             for (const control of nav.querySelectorAll('button,input'))
@@ -446,6 +469,10 @@ export function initMonthlyReports(deps) {
             }
             else if (!busy)
                 void fetch();
+            return;
+        }
+        if (!listValid && !busy && !loadFailed) {
+            void fetch();
             return;
         }
         if (periods.length) {
@@ -590,6 +617,6 @@ export function initMonthlyReports(deps) {
     }
     return { render: () => { render(); if (archive && !busy)
             void compareSource(); }, refreshSource: () => { refreshSource(); if (archive && !busy)
-            void compareSource(); }, openPeriod, reset,
+            void compareSource(); }, refreshArchive, openPeriod, reset,
         isBusy: () => busy || confirmationPending(confirmationOwner), isDirty: () => drafts.size > 0 };
 }

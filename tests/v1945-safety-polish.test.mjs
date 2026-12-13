@@ -76,8 +76,9 @@ test('month switch during an in-flight report load supersedes old loading and fi
   const oldDocument=globalThis.document;
   const root=new Node('div');
   globalThis.document={getElementById:(id)=>id==='reports-content'?root:null,createElement:(tag)=>new Node(tag)};
-  const pending=new Map();
-  const vault={unlocked:true,loadArchivedReports:(period)=>{
+  const pending=new Map();let lists=0,details=0;
+  const vault={unlocked:true,loadArchivedReport:async()=>{details++;return null;},loadArchivedReports:(period)=>{
+    lists++;
     const deferred=later();pending.set(period,deferred);return deferred.promise;
   }};
   try{
@@ -93,6 +94,9 @@ test('month switch during an in-flight report load supersedes old loading and fi
     pending.get('2026-10').resolve([[],null]);
     await Promise.resolve();await Promise.resolve();await Promise.resolve();
     assert.equal(ui.isBusy(),false,'new request must clear its own busy flag');
+    ui.openPeriod('2026-09');ui.render();
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+    assert.equal(details,1);assert.equal(lists,2,'changing month must not repeat a successfully read list');
     ui.reset();
   }finally{globalThis.document=oldDocument;}
 });

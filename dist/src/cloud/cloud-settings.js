@@ -236,10 +236,12 @@ async function ensureMsal() {
             redirect?.state === 'finance-reconnect' && redirected.homeAccountId !== previous);
         let active = !rejectedRedirect && (redirected || previous !== '' && previous !== undefined)
             ? selectMicrosoftAccount(all, redirect?.account ?? null, previous || null, instance.getActiveAccount()) : null;
+        let restored = null;
         let failed = false;
         if (!active && previous && !rejectedRedirect) {
             try {
-                active = await restoreMicrosoftSession(previous, () => measureFinancePhase('auth.sso', () => instance.ssoSilent({ scopes: SCOPES })), guard);
+                restored = await restoreMicrosoftSession(previous, () => measureFinancePhase('auth.sso', () => instance.ssoSilent({ scopes: SCOPES })), guard);
+                active = restored?.account ?? null;
             }
             catch (error) {
                 guard();
@@ -261,6 +263,8 @@ async function ensureMsal() {
         invalidateMicrosoftTokens();
         msal = instance;
         activeId = id;
+        if (active)
+            reuseSessionToken(id, active, restored ?? (!rejectedRedirect ? redirect : null));
         if (!failed) {
             const delayed = lastAuthIssue?.stage === 'initialize' && lastAuthIssue.kind === 'timeout';
             reauthenticationRequired = false;
@@ -285,7 +289,16 @@ async function ensureMsal() {
 }
 class MicrosoftAccountMismatchError extends Error {
 }
-/** Validate the returned account before the short-lived cache can retain it. */
+/** Only the same MSAL instance's Graph AppFolder grant can seed the cache. */
+function reuseSessionToken(id, user, result) {
+    if (result?.account?.homeAccountId !== user.homeAccountId || !result.scopes)
+        return;
+    const scopes = result.scopes.map(scope => scope.toLowerCase());
+    if (!SCOPES.every(scope => scopes.includes(scope.toLowerCase()) || scopes.includes(`https://graph.microsoft.com/${scope.toLowerCase()}`)))
+        return;
+    tokenRequests.reuse(`${id}:${user.homeAccountId}`, result);
+}
+/** Validate the returned account before the expiry-bound cache can retain it. */
 async function acquireAccountToken(instance, user, forceRefresh, guard, rejectedToken) {
     return tokenRequests.acquire(`${activeId}:${user.homeAccountId}`, forceRefresh, async (refresh) => {
         const result = await measureFinancePhase(refresh ? 'auth.force-token' : 'auth.silent-token', () => instance.acquireTokenSilent({ scopes: SCOPES, account: user, cacheLookupPolicy: refresh ? 3 : 2, ...(refresh ? { forceRefresh: true } : {}) }));
@@ -585,15 +598,17 @@ export function initCloudSettings(handlers) {
                 throw new Error(authErrorMessage(kind), { cause: error });
             return;
         }
-        if (!restored) {
+        if (!restored?.account) {
             authState = 'mismatch';
             reauthenticationRequired = true;
             updateUi();
             return;
         }
+        guard();
         invalidateMicrosoftTokens();
-        instance.setActiveAccount(restored);
-        selectedAccount = restored;
+        instance.setActiveAccount(restored.account);
+        selectedAccount = restored.account;
+        reuseSessionToken(id, restored.account, restored);
         authState = 'checking';
         reauthenticationRequired = false;
         lastAuthIssue = null;

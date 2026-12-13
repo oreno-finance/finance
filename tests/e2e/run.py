@@ -346,6 +346,7 @@ window.financeImportTest={
       async saveBatch(items){writes.push({batch:items.length});for(const item of items){const current=records.find(r=>r.id===item.id);if(current)current.statement=structuredClone(item.statement);else records.push({id:item.id,statement:structuredClone(item.statement)});}return items.map(item=>item.id);},
       async completeScopedOpening(){promotions++;vault.hasCompleteRecords=true;vault.scopedOpening=null;}});
     window.importScopes=()=>({calls,writes,promotions,complete:vault.hasCompleteRecords,records:structuredClone(records)});
+    window.importScopeNavigate=showView;
     window.changeImportRemote=id=>{records.find(r=>r.id===id).statement.rows[0].merchant='REMOTE';};
     showView('import');
   },
@@ -1031,7 +1032,7 @@ export function fixtureMicrosoft(instance, user, id){
                       window.summary=summary.initMonthlySummary({source:()=>null,openRecord:()=>{},openDrilldown:()=>{}});
                       window.summary.setPeriod('2026-12');
                       window.analysis=analysis.initAnalysis({source:()=>null,openMonth:()=>{},openDrilldown:()=>{},openSettings:()=>{}});window.analysis.render();
-                      const vault={unlocked:true,loadArchivedReports:async()=>[[],null]};
+                      const vault={unlocked:true,loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       window.reports=reports.initMonthlyReports({source:()=>({source:null}),vault:()=>vault,openMonth:()=>{}});window.reports.openPeriod('2026-12');window.reports.render();
                       window.managerPeriod='2026-12';
                       nav.bindMonthNavigator($('manage-period-controls'),{previous:$('manage-prev-month'),picker:$('manage-period'),next:$('manage-next-month'),current:$('manage-current-month'),all:$('manage-show-all')},()=>window.managerPeriod,next=>window.managerPeriod=next,()=>({label:'請求月',today:'2026-11',all:()=>window.managerPeriod=''}));
@@ -3236,7 +3237,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const analysis=initAnalysis({source:()=>source,openMonth:p=>{show('summary-view');summary.setPeriod(p)},openDrilldown(){},openSettings(){}});
                       const home=initHome({source:()=>source,navigate(){}});
                       // Match the real app: the unlocked vault identity is stable across reads.
-                      const vault={unlocked:true,loadArchivedReports:async()=>[[],null]};
+                      const vault={unlocked:true,loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       const reports=initMonthlyReports({source:()=>({source}),vault:()=>vault});
                       window.reviewFixture={source,summary,analysis,home,reports,show,opened,undated(){source.records.push(bill('undated-bill','2026-09','confirmed',null));analysis.render()}};
                       show('analysis-view');analysis.render();
@@ -3298,7 +3299,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const assets=emptyAssets();assets.snapshots=[{id:'balance-test',accountId:'rakuten-bank',balance:100000,observedAt:previous+'-01T00:00:00Z'}];
                       const source={records:[],rules:[],categories:[],assets,payroll:{ready:true,syncedAt:1000,entries:[{id:'salary-a',employerId:'main',job:'main',paidOn:day,payPeriod:current,netPay:50000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1}]},currentPeriod:current};
                       let writes=0,archive=null,settings=0,noteWrites=0,readGate=null,noteGate=null;
-                      const vault={unlocked:true,loadArchivedReports:async period=>{if(readGate)await new Promise((resolve,reject)=>{readGate.resolve=resolve;readGate.reject=reject;});return [archive?[current]:[],period===current?archive:null];},
+                      const vault={unlocked:true,loadArchivedReport:async period=>{if(readGate)await new Promise((resolve,reject)=>{readGate.resolve=resolve;readGate.reject=reject;});return period===current?archive:null;},loadArchivedReports:async period=>[archive?[current]:[],await vault.loadArchivedReport(period)],
                         saveArchivedReport:async(snapshot,note)=>{writes++;archive={format:'finance-monthly-report-v1',period:current,current:{id:'saved',savedAt:new Date().toISOString(),note,snapshot,sourceHash:'a'.repeat(64)},history:[]};return archive;},
                         saveArchivedReportNote:async(period,note,revision)=>{if(revision!==archive.current.id)throw new Error('stale revision');noteWrites++;if(noteGate)await new Promise(resolve=>noteGate.resolve=resolve);archive={...archive,current:{...archive.current,note}};return archive;}};
                       const show=id=>{for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!==id);document.getElementById(id).classList.remove('hidden');};
@@ -3835,7 +3836,15 @@ export function fixtureMicrosoft(instance, user, id){
                       window.fixtureBill=bill;
                       financeImportTest.scopedImport([{id:'old',statement:bill('2020-11',100,'provisional')},{id:'current',statement:bill('2026-11',100)}]);}""")
                     page.evaluate("()=>financeImportTest.addStatement(fixtureBill('2024-11',200))")
-                    expect(page.locator('#batch-import')).to_be_enabled();page.locator('#batch-import').click()
+                    expect(page.locator('#batch-import')).to_be_enabled()
+                    page.evaluate("importScopeNavigate('home')")
+                    expect(page.locator('#home-view')).to_be_visible()
+                    page.evaluate("importScopeNavigate('assets')")
+                    expect(page.locator('#assets-page')).to_be_visible()
+                    page.evaluate("importScopeNavigate('import')")
+                    expect(page.locator('#statement-list .statement-card')).to_have_count(1)
+                    self.assertEqual(page.evaluate('importScopes().promotions'),0)
+                    page.locator('#batch-import').click()
                     expect(page.locator('#statement-list .statement-card')).to_have_count(0)
                     self.assertEqual(page.evaluate('importScopes().writes'),[{'id':'new-2024-11','original':False}])
                     self.assertEqual(page.evaluate('importScopes().promotions'),0)
@@ -5214,7 +5223,10 @@ export function fixtureMicrosoft(instance, user, id){
             page.evaluate('''async()=>{
               const months=[];
               for(const y of [2024,2025,2026])for(let m=1;m<=12;m++)months.push(`${y}-${String(m).padStart(2,'0')}`);
-              const vault={unlocked:true,loadArchivedReports:async()=>[months,null]};
+              const {reportSnapshot}=await import('/dist/src/reports/monthly-report.js');
+              const {emptyAssets}=await import('/dist/src/cloud/assets.js');
+              const doc=period=>({current:{id:period,savedAt:'2026-11-01T00:00:00Z',note:'',sourceHash:'a'.repeat(64),snapshot:reportSnapshot(period,{records:[],rules:[],categories:[],assets:emptyAssets(),payroll:{ready:false,syncedAt:null,entries:[]},currentPeriod:'2026-12'})},history:[]});
+              const vault={unlocked:true,loadArchivedReport:async period=>months.includes(period)?doc(period):null,loadArchivedReports:async period=>[months,months.includes(period)?doc(period):null]};
               const mod=await import('/dist/src/ui/monthly-reports.js');
               window.reportE2E=mod.initMonthlyReports({source:()=>({source:null}),vault:()=>vault,openMonth:()=>{}});
               window.reportE2E.openPeriod('2026-11');window.reportE2E.render();
@@ -5292,6 +5304,8 @@ export function fixtureMicrosoft(instance, user, id){
                     result=page.evaluate("""async()=>{
                       const {FINANCE_CLOUD_GATE_PAGES:pages,syncFinanceCloudGates:sync}=await import('finance-fixture/ui/cloud-gate.js');
                       const calls=[];const base={blocked:true,locked:true,checking:true,notice:{kind:'connected',message:''},onRetry:()=>calls.push('retry'),onReauthenticate:()=>calls.push('reauth'),onUnlock:()=>calls.push('unlock'),onSettings:()=>calls.push('settings')};
+                      // Exercise all routes in the synthetic layout fixture; production renders only the visible route.
+                      for(const x of pages)document.getElementById(x.id).classList.remove('hidden');
                       const panels=()=>pages.map(x=>document.getElementById(x.id).querySelector('.finance-cloud-gate-panel'));
                       sync(base);const connecting=panels().every(p=>p.children.length===1&&p.textContent==='OneDriveに接続中…');
                       const pendingStyles=[];for(const theme of ['light','dark']){document.documentElement.dataset.theme=theme;const style=getComputedStyle(panels()[0].querySelector('h2'));pendingStyles.push(style.fontSize==='14px'&&style.fontWeight==='600'&&style.color===getComputedStyle(document.getElementById('cloud-pending-status')).color);}
@@ -5308,10 +5322,13 @@ export function fixtureMicrosoft(instance, user, id){
                       const styles=[];for(const theme of ['light','dark']){document.documentElement.dataset.theme=theme;const a=getComputedStyle(panels()[0].querySelector('button:last-child')),b=getComputedStyle(plain);styles.push(['color','backgroundColor','borderColor','borderRadius','fontSize'].every(k=>a[k]===b[k]));}
                       const buttons=[...panels()[0].querySelectorAll('button')];buttons.forEach(b=>b.click());
                       sync({...base,checking:false,locked:false});const missing=panels().every(p=>p.querySelectorAll('button').length===1);
+                      for(const x of pages)document.getElementById(x.id).classList.toggle('hidden',x.id!=='home-view');
+                      sync({...base,checking:false,locked:true});
+                      const singleGate=panels().filter(Boolean).length===1&&!!panels()[0];
                       sync({...base,blocked:false});const unlocked=pages.every(x=>!document.getElementById(x.id).querySelector('.finance-cloud-gate'));
-                      return {connecting,decrypting,locked,waiting,restored,styles,pendingStyles,calls,missing,unlocked,payroll:!!document.getElementById('assets-payroll-connect'),menu:!!document.getElementById('nav-payroll')};
+                      return {connecting,decrypting,locked,waiting,restored,styles,pendingStyles,calls,missing,unlocked,singleGate,payroll:!!document.getElementById('assets-payroll-connect'),menu:!!document.getElementById('nav-payroll')};
                     }""")
-                    for key in ('connecting','decrypting','locked','waiting','restored','missing','unlocked','payroll'):self.assertTrue(result[key],result)
+                    for key in ('connecting','decrypting','locked','waiting','restored','missing','unlocked','singleGate','payroll'):self.assertTrue(result[key],result)
                     self.assertEqual(result['styles'],[True,True]);self.assertEqual(result['pendingStyles'],[True,True]);self.assertEqual(result['calls'],['unlock','retry','reauth','settings']);self.assertFalse(result['menu'])
                 finally:context.close()
 
@@ -5613,7 +5630,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const connects=[];
                       const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],
                         payrollOperationGuard(){const at=revision;return ()=>{if(revision!==at||!vault.unlocked)throw Error('changed vault');};},
-                        async readPayrollCredential(){if(credentialFailure)throw credentialFailure;return remote;},payrollReadClient(){return {};},loadArchivedReports:async()=>[[],null]};
+                        async readPayrollCredential(){if(credentialFailure)throw credentialFailure;return remote;},payrollReadClient(){return {};},loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       const result={id:'fixture-income',employerId:'fixture',job:'main',paidOn:'2026-11-27',payPeriod:'2026-11',netPay:200000,grossPay:null,taxablePay:null,currency:'JPY',kind:'salary',revision:1};
                       PayrollReadSession.connectAndRefresh=async(_,credential,guard)=>{connects.push(credential);const session={refresh:()=>new Promise((resolve,reject)=>pending=(fail=false)=>{pending=null;if(fail)reject(new Error('synthetic sync failure'));else resolve([result]);})};const items=await session.refresh();guard();return {session,items};};
                       const {initHome}=await import('finance-fixture/ui/home.js');

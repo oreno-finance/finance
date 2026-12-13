@@ -11,7 +11,7 @@ const ACCOUNT_KEY='finance-msal-selected-account-v1:';
 const STARTUP_RECONNECT_KEY='finance-msal-startup-reconnect-v1';
 const SCOPES=['Files.ReadWrite.AppFolder'];
 interface MsalAccount {homeAccountId:string;username?:string}
-interface MsalResult {account:MsalAccount|null;accessToken:string;expiresOn?:Date|null;state?:string}
+interface MsalResult {account:MsalAccount|null;accessToken:string;expiresOn?:Date|null;scopes?:string[];state?:string}
 interface MsalInstance {
   initialize():Promise<void>;handleRedirectPromise():Promise<MsalResult|null>;
   getAllAccounts():MsalAccount[];getActiveAccount():MsalAccount|null;setActiveAccount(a:MsalAccount|null):void;
@@ -192,9 +192,10 @@ async function ensureMsal():Promise<MsalInstance> {
       redirect?.state==='finance-reconnect'&&redirected.homeAccountId!==previous);
     let active=!rejectedRedirect&&(redirected||previous!==''&&previous!==undefined)
       ?selectMicrosoftAccount(all,redirect?.account??null,previous||null,instance.getActiveAccount()):null;
+    let restored:MsalResult|null=null;
     let failed=false;
     if(!active&&previous&&!rejectedRedirect){
-      try{active=await restoreMicrosoftSession(previous,()=>measureFinancePhase('auth.sso',()=>instance.ssoSilent({scopes:SCOPES})),guard);}
+      try{restored=await restoreMicrosoftSession(previous,()=>measureFinancePhase('auth.sso',()=>instance.ssoSilent({scopes:SCOPES})),guard);active=restored?.account??null;}
       catch(error){
         guard();failed=true;
         const kind=classifyMicrosoftAuthError(error);rememberFailure(error,'silent-sso',kind);
@@ -208,6 +209,7 @@ async function ensureMsal():Promise<MsalInstance> {
     selectedAccount=active;
     if(active)rememberAccount(id,active);
     invalidateMicrosoftTokens();msal=instance;activeId=id;
+    if(active)reuseSessionToken(id,active,restored??(!rejectedRedirect?redirect:null));
     if(!failed){const delayed=lastAuthIssue?.stage==='initialize'&&lastAuthIssue.kind==='timeout';reauthenticationRequired=false;lastAuthIssue=mismatched||delayed?lastAuthIssue:null;authState=active?(delayed?'temporary':'checking'):mismatched?'mismatch':'not-connected';}
     return instance;
   })().finally(()=>{initializing=null;});
@@ -216,7 +218,14 @@ async function ensureMsal():Promise<MsalInstance> {
 
 }
 class MicrosoftAccountMismatchError extends Error {}
-/** Validate the returned account before the short-lived cache can retain it. */
+/** Only the same MSAL instance's Graph AppFolder grant can seed the cache. */
+function reuseSessionToken(id:string,user:MsalAccount,result:MsalResult|null):void {
+  if(result?.account?.homeAccountId!==user.homeAccountId||!result.scopes)return;
+  const scopes=result.scopes.map(scope=>scope.toLowerCase());
+  if(!SCOPES.every(scope=>scopes.includes(scope.toLowerCase())||scopes.includes(`https://graph.microsoft.com/${scope.toLowerCase()}`)))return;
+  tokenRequests.reuse(`${id}:${user.homeAccountId}`,result);
+}
+/** Validate the returned account before the expiry-bound cache can retain it. */
 async function acquireAccountToken(instance:MsalInstance,user:MsalAccount,forceRefresh:boolean,guard:()=>void,rejectedToken?:string):Promise<MsalResult> {
   return tokenRequests.acquire(`${activeId}:${user.homeAccountId}`,forceRefresh,async(refresh)=>{
     const result=await measureFinancePhase(refresh?'auth.force-token':'auth.silent-token',()=>instance.acquireTokenSilent({scopes:SCOPES,account:user,cacheLookupPolicy:refresh?3:2,...(refresh?{forceRefresh:true}:{})}));
@@ -415,7 +424,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     if(account()||!expected)return;
     const guard=()=>{if(msal!==instance||activeId!==id||$<HTMLInputElement>('cloud-client-id').value.trim()!==id||priorAccountId(id)!==expected||!valid())throw new Error('Microsoftの接続設定が変更されました。再接続してください。');};
     authState='checking';updateUi();
-    let restored:MsalAccount|null;
+    let restored:MsalResult|null;
     try{restored=await restoreMicrosoftSession(expected,()=>instance.ssoSilent({scopes:SCOPES}),guard);}
     catch(error){
       try{guard();}catch(changed){authState=priorAccountId(id)===''?'not-connected':'restore';reauthenticationRequired=false;updateUi();throw changed;}
@@ -424,8 +433,8 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       if(kind==='network'||kind==='server'||kind==='unknown')throw new Error(authErrorMessage(kind),{cause:error});
       return;
     }
-    if(!restored){authState='mismatch';reauthenticationRequired=true;updateUi();return;}
-    invalidateMicrosoftTokens();instance.setActiveAccount(restored);selectedAccount=restored;
+    if(!restored?.account){authState='mismatch';reauthenticationRequired=true;updateUi();return;}
+    guard();invalidateMicrosoftTokens();instance.setActiveAccount(restored.account);selectedAccount=restored.account;reuseSessionToken(id,restored.account,restored);
     authState='checking';reauthenticationRequired=false;lastAuthIssue=null;updateUi();
   }
   function redirectState(switching=false):string {

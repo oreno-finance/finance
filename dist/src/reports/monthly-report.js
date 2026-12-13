@@ -1,7 +1,7 @@
 import { localDay } from '../cloud/asset-projection.js';
 /** Archived monthly snapshots. Generated solely from Finance's existing payment-month summary. */
 import { ASSET_ACCOUNTS } from '../cloud/assets.js';
-import { PAYROLL_STALE_NOTICE, changePeriod, isValidPeriod, monthlyReport, monthlyCashflow, expenseComparable, hasScheduledSalary } from '../summary/monthly-summary.js';
+import { PAYROLL_STALE_NOTICE, changePeriod, isValidPeriod, monthlyReport, prepareMonthlyReports, monthlyCashflow, expenseComparable, hasScheduledSalary } from '../summary/monthly-summary.js';
 import { monthlyPointBenefits } from '../summary/point-benefits.js';
 const integer = (v) => typeof v === 'number' && Number.isSafeInteger(v);
 const nullable = (v) => v === null || integer(v);
@@ -36,8 +36,9 @@ export function validateReportDocument(raw, expectedPeriod) {
     return structuredClone(doc);
 }
 export function reportSnapshot(period, source) {
-    const now = monthlyReport(period, source);
-    const prev = monthlyReport(changePeriod(period, -1), source);
+    const prepared = prepareMonthlyReports(source.records);
+    const now = monthlyReport(period, source, prepared);
+    const prev = monthlyReport(changePeriod(period, -1), source, prepared);
     const expense = monthlyCashflow(now).expense;
     const previousExpense = monthlyCashflow(prev).expense;
     // Known subtotals from incomplete months are visible, but cannot establish a change.

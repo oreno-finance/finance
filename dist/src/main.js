@@ -1921,8 +1921,7 @@ async function completeVaultOpening(vault, payrollHint, payrollIndex, upgradeRaw
     }
     else
         render();
-    if (!$('reports-view').classList.contains('hidden'))
-        reportsUi?.render();
+    reportsUi?.refreshArchive();
     updateCloudStatus();
     persistVerifiedDisplayCache(vault, upgradeRaw ? cached ?? undefined : undefined);
     if (!vault.recoveryOnly && !vault.hasUnconfirmedSettings && epoch === lockSequence && liveVault === vault && vault.unlocked)
@@ -2338,6 +2337,7 @@ async function refreshCloud(interactive = true) {
                         discardStartupDisplay(false);
                     if (!same)
                         render();
+                    reportsUi?.refreshArchive();
                     void assetsUi?.refreshPayroll(current.payrollCredentialHint());
                     updateCloudStatus();
                     persistVerifiedDisplayCache(current);
@@ -2381,6 +2381,7 @@ async function refreshCloud(interactive = true) {
                     cardSettingsUi?.render();
             }
             lastCloudCheckAt = Date.now();
+            reportsUi?.refreshArchive();
             void assetsUi?.refreshPayroll(payrollHint);
             updateCloudStatus(keepStatementBaseline
                 ? current.hasSettingsWriteRecovery ? '設定の保存結果は未確認です。明細の下書きは保持しています。' : '設定の保存結果を確認しました。明細の下書きは保持しています。'
@@ -2609,7 +2610,9 @@ function initReleaseHistoryNavigation() {
     });
 }
 function showView(view) {
-    if (canWriteOnline() && !cloudStartupRunning && managerScoped() && !$('import-view').classList.contains('hidden') && view !== 'import') {
+    if (canWriteOnline() && !cloudStartupRunning && managerScoped() && view !== 'import' && !$('import-view').classList.contains('hidden') && (filesBusy || revisionBusy || batchBusy))
+        return;
+    if (canWriteOnline() && !cloudStartupRunning && managerScoped() && view === 'manage' && importQueue().some(hasUnsavedChanges)) {
         if (filesBusy || revisionBusy || batchBusy)
             return;
         if (pending().length) {
@@ -2619,7 +2622,9 @@ function showView(view) {
             return;
         }
     }
-    if (view !== 'manage' && scopedManagerDraftBlocks())
+    // The two working editors still share a collection. Other pages neither
+    // consume nor replace that collection, so leaving the editor is harmless.
+    if (view === 'import' && scopedManagerDraftBlocks())
         return;
     if (scopedPage(view))
         navigationRequest++;
@@ -5928,8 +5933,7 @@ function init() {
     $('import-back-home').addEventListener('click', () => showView('home'));
     $('assets-back-home').addEventListener('click', () => showView('home'));
     $('nav-import').addEventListener('click', () => showView('import'));
-    $('nav-manage').addEventListener('click', () => { if (scopedManagerDraftBlocks())
-        return; manageReturnToSummary = false; activeAnalysisDrilldown = null; showView('manage'); });
+    $('nav-manage').addEventListener('click', () => { manageReturnToSummary = false; activeAnalysisDrilldown = null; showView('manage'); });
     $('nav-summary').addEventListener('click', () => showView('summary'));
     $('nav-analysis').addEventListener('click', () => showView('analysis'));
     $('nav-reports').addEventListener('click', () => showView('reports'));
@@ -6740,6 +6744,7 @@ function init() {
                         if (!hasInterruptionRisk(refreshInterruptionState())) {
                             if ($('cloud-live-status').textContent !== '解除済み')
                                 updateCloudStatus();
+                            reportsUi?.refreshArchive();
                             void assetsUi?.refreshPayroll(vault.payrollCredentialHint());
                         }
                     }

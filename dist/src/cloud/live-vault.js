@@ -317,9 +317,10 @@ export class LiveVault {
                     if (env.format === 'finance-cloud-index-envelope-v4') {
                         if (!this.key)
                             throw new Error('保管庫がロックされています。');
-                        await decryptIndex(env, this.key);
+                        const document = await decryptIndex(env, this.key);
                         guard();
                         this.activeWriterV4 = true;
+                        checkedIndex = { ...file, verified: { lease, key: this.key, document } };
                     }
                 }
                 catch (error) {
@@ -1141,7 +1142,8 @@ export class LiveVault {
         // metadata can overlap index authentication; nothing is adopted on failure.
         // A cold read can also reuse the short-lived download metadata from that list.
         const [index, files] = await Promise.all([
-            decryptIndex(envelope, key), this.client.listYearFiles(true, this.shards.size === 0),
+            indexFile.verified?.lease === this.activeMutation && indexFile.verified?.key === key
+                ? Promise.resolve(indexFile.verified.document) : decryptIndex(envelope, key), this.client.listYearFiles(true, this.shards.size === 0),
         ]);
         guard();
         // An upload may have completed just before index registration failed; recover its shard.
