@@ -65,7 +65,7 @@ function addButton(label, handler, remove = false) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
-    button.className = remove ? 'assets-item-button danger danger-action' : 'assets-item-button';
+    button.className = remove ? 'assets-item-button quiet-action' : 'assets-item-button';
     button.addEventListener('click', handler);
     return button;
 }
@@ -207,6 +207,27 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     const latestTexts = new Map();
     const reconciliationViews = new Map();
     const histories = new Map();
+    let historyAccount = null;
+    const historyDialog = document.createElement('dialog');
+    historyDialog.className = 'finance-modal assets-history-dialog';
+    historyDialog.setAttribute('aria-labelledby', 'assets-history-dialog-title');
+    const historyHead = make('div', 'finance-modal-head'), historyTitle = make('h2', '', '記録履歴');
+    historyTitle.id = 'assets-history-dialog-title';
+    const historyClose = document.createElement('button');
+    historyClose.type = 'button';
+    historyClose.className = 'finance-modal-x';
+    historyClose.textContent = '×';
+    historyClose.setAttribute('aria-label', '閉じる');
+    const historyList = make('div', 'assets-history-full');
+    historyHead.append(historyTitle, historyClose);
+    historyDialog.append(historyHead, historyList);
+    document.body.append(historyDialog);
+    const closeHistory = () => { if (historyDialog.open)
+        historyDialog.close(); };
+    historyClose.addEventListener('click', closeHistory);
+    bindModalDismiss(historyDialog, closeHistory);
+    historyDialog.addEventListener('close', () => { const previous = historyAccount; historyAccount = null; historyList.replaceChildren(); if (previous)
+        histories.get(previous)?.querySelector('.assets-history-all')?.focus(); });
     const accountDetails = new Map();
     let mizuhoPlanDirty = false, balanceWarningDirty = false;
     const simpleBaselines = new Map();
@@ -321,6 +342,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     }
     const recurringSemanticSnapshot = () => recurringDraftSnapshot(Array.from($('assets-recurring-form').querySelectorAll('input,select,textarea')).filter(f => { const hidden = f.closest('.hidden'); return !hidden || !$('assets-recurring-form').contains(hidden); }));
     const recurringHasChanges = () => recurringSemanticSnapshot() !== recurringBaseline;
+    function syncRecurringClear() { const dirty = recurringHasChanges(); const button = $('assets-recurring-clear'); button.hidden = !dirty && !editingId; button.textContent = dirty ? '変更を取り消す' : '編集を終了'; }
     function resetForm() {
         recoveryBases.delete('recurring');
         cacheIntents.delete('recurring');
@@ -341,6 +363,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         $('assets-recurring-save').textContent = '保存';
         updateFormFields();
         recurringBaseline = recurringSemanticSnapshot();
+        syncRecurringClear();
     }
     function updateFormFields() {
         const frequency = value('assets-recurring-frequency');
@@ -430,6 +453,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         $('assets-recurring-save').textContent = '保存';
         updateFormFields();
         recurringBaseline = recurringSemanticSnapshot();
+        syncRecurringClear();
     }
     async function saveSnapshot(accountId) {
         if (busy || confirming())
@@ -871,34 +895,33 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             const details = accountDetails.get(account.id);
             details.replaceChildren();
             if (latest) {
-                label.append(make('small', 'assets-balance-date', `最終確認：${yen(latest.balance)}（${formatDateTime(latest.observedAt, true)}）`));
-                const parts = [];
+                const line = (name, amount) => { const row = make('div', 'assets-calculation-line'); row.append(make('span', '', name), make('span', '', amount)); details.append(row); };
+                line(`確認残高（${formatDateTime(latest.observedAt, true)}）`, yen(latest.balance));
+                const signed = (n) => `${n > 0 ? '+' : '−'}${yen(Math.abs(n))}`;
                 if (current.recurringDelta)
-                    parts.push(`定期入出金 ${current.recurringDelta > 0 ? '+' : ''}${yen(current.recurringDelta)}`);
+                    line('定期入出金', signed(current.recurringDelta));
                 if (current.oneTimeDelta)
-                    parts.push(`単発入出金 ${current.oneTimeDelta > 0 ? '+' : ''}${yen(current.oneTimeDelta)}`);
+                    line('単発入出金', signed(current.oneTimeDelta));
                 if (current.cardNisaDelta)
-                    parts.push(`カード積立 +${yen(current.cardNisaDelta)}`);
+                    line('カード積立', signed(current.cardNisaDelta));
                 if (current.payrollDelta)
-                    parts.push(`Payroll給与 +${yen(current.payrollDelta)}`);
+                    line('Payroll給与', signed(current.payrollDelta));
                 const cardDebits = currentReport.cardDebitByAccount[account.id] ?? 0;
                 if (cardDebits)
-                    parts.push(`カード引落 −${yen(cardDebits)}`);
+                    line('カード引落', signed(-cardDebits));
                 const autoTransfer = currentReport.autoTransferByAccount[account.id] ?? 0;
                 if (autoTransfer)
-                    parts.push(`みずほ送金予測 ${autoTransfer > 0 ? '+' : ''}${yen(autoTransfer)}`);
+                    line('みずほ送金予測', signed(autoTransfer));
                 const estimatedCardDebits = currentReport.fixedCostCardEstimatesByAccount[account.id] ?? 0;
                 if (estimatedCardDebits)
-                    parts.push(`カード固定費 −${yen(estimatedCardDebits)}（見込み）`);
+                    line('カード固定費（見込み）', signed(-estimatedCardDebits));
                 const estimatedTransfer = currentReport.estimatedTransferByAccount[account.id] ?? 0;
                 if (estimatedTransfer)
-                    parts.push(`みずほ送金 ${estimatedTransfer > 0 ? '+' : ''}${yen(estimatedTransfer)}（見込み）`);
+                    line('みずほ送金（見込み）', signed(estimatedTransfer));
                 const expected = currentReport.estimatedByAccount[account.id] ?? 0;
                 if (expected)
-                    parts.push(`給与 +${yen(expected)}（見込み）`);
+                    line('給与（見込み）', signed(expected));
                 // Calculation details belong to this account.
-                if (parts.length)
-                    details.append(make('p', '', parts.join(' / ')));
                 if (current.warning)
                     details.append(make('p', '', current.warning));
                 if (current.nisaOverlap?.scheduledDelta && current.balance !== null)
@@ -913,15 +936,11 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 }
                 if (account.id === 'rakuten-bank' && !data.payrollDepositAccount)
                     details.append(make('p', '', '給与の振込先は「設定」で登録できます。'));
-                if (!details.childElementCount)
-                    details.append(make('p', '', '入出金の変動なし'));
             }
             else {
                 label.append(make('small', 'assets-balance-date', 'まず残高を登録してください。'));
-                details.append(make('p', '', '残高未登録'));
             }
             const reconciliation = reconciliationViews.get(account.id);
-            const reconciliationWasOpen = reconciliation.querySelector('details.assets-reconcile-card')?.open ?? false;
             const breakdownWasOpen = reconciliation.querySelector('details.assets-reconcile-breakdown')?.open ?? false;
             reconciliation.replaceChildren();
             let match = null;
@@ -941,17 +960,15 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             if (match && match.difference !== 0 && !match.accepted) {
                 const report = match;
                 const gap = report.difference;
-                const block = document.createElement('details');
-                block.className = 'assets-reconcile-card';
-                block.open = reconciliationWasOpen;
-                const summary = make('summary', 'assets-reconcile-summary');
-                const heading = make('span', 'assets-reconcile-title', '残高照合（再計算と実績）');
+                const block = make('section', 'assets-reconcile-card');
+                const summary = make('div', 'assets-reconcile-summary');
+                const heading = make('span', 'assets-reconcile-title', '残高差額');
                 const text = make('strong', 'assets-reconcile-difference', `${gap > 0 ? '+' : '−'}${yen(Math.abs(gap))}`);
                 summary.append(heading, text);
                 block.append(summary);
                 const body = make('div', 'assets-reconcile-body');
                 const pair = make('div', 'assets-reconcile-figures');
-                for (const [name, value] of [['前回の確認残高', report.previous.balance], ['現在の設定による再計算残高', report.predicted], ['今回の実際の残高', report.actual]]) {
+                for (const [name, value] of [['再計算残高', report.predicted], ['確認残高', report.actual]]) {
                     const cell = make('div', 'assets-reconcile-figure');
                     cell.append(make('span', '', name), make('strong', '', yen(value)));
                     pair.append(cell);
@@ -977,9 +994,6 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                     addLine(movement.name, signed(movement.delta), `${movement.date} · ${movement.source}`);
                 if (!included.length)
                     ledger.append(make('p', 'assets-reconcile-advice', '期間内に計算へ反映された入出金はありません。'));
-                addLine('再計算残高', yen(report.predicted), '', 'is-total');
-                addLine('実際の残高', yen(report.actual), report.latestDay);
-                addLine('差額', signed(report.difference), '', 'is-total');
                 if (pending.length) {
                     ledger.append(make('p', 'assets-reconcile-advice', '以下の未確認予定は再計算残高に含まれていません。'));
                     for (const movement of pending)
@@ -991,7 +1005,6 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                     body.append(make('p', 'assets-reconcile-advice', '単発入出金と定期予定・給与の対応が確認できないため、照合結果は参考値です。'));
                 if (report.nisaOverlap)
                     body.append(make('p', 'assets-reconcile-advice', 'NISA積立の対応が確認できないため、照合結果は参考値です。'));
-                body.append(make('p', 'assets-reconcile-advice', '未記録の入出金がないか確認してください。予測と実際のズレは、未反映の予定や設定変更でも発生します。'));
                 const findings = [];
                 if (report.provisionalEntries)
                     findings.push(`予定のままの単発入出金：${report.provisionalEntries}件（実行時の差額 ${yen(report.provisionalDelta)}）`);
@@ -1005,25 +1018,8 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                         hints.append(make('li', '', item));
                     body.append(hints);
                 }
-                if (!report.provisionalEntries && !report.nisaOverlap && !report.oneTimeOverlap) {
-                    const action = mutationButton('入出金を確認・登録', () => {
-                        openOnce();
-                        if (!onceDialog.open)
-                            return;
-                        const kind = gap < 0 ? 'expense' : 'income';
-                        $('assets-once-form').querySelector(`input[name="assets-once-kind"][value="${kind}"]`).checked = true;
-                        if (kind === 'expense')
-                            $('assets-once-from').value = account.id;
-                        else
-                            $('assets-once-to').value = account.id;
-                        onceFormFields();
-                        onceBaseline = onceSemanticSnapshot();
-                    }, false, true);
-                    action.classList.add('assets-reconcile-action');
-                    body.append(action);
-                }
-                const accept = mutationButton('今回の残高で問題なし', () => { void acceptReconciliation(report); });
-                accept.classList.add('assets-reconcile-action');
+                const accept = mutationButton('確認済みとする', () => { void acceptReconciliation(report); });
+                accept.classList.add('quiet-action');
                 body.append(accept);
                 block.append(body);
                 reconciliation.append(block);
@@ -1035,19 +1031,23 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         const history = histories.get(accountId);
         history.replaceChildren();
         const items = data.snapshots.filter(x => x.accountId === accountId).sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.id.localeCompare(a.id));
-        for (const item of items.slice(0, 12)) {
-            const row = make('div', 'assets-history-row');
-            const copy = make('span', '', `${formatDateTime(item.observedAt, true)}　${yen(item.balance)}`);
-            row.append(copy, mutationButton('削除', () => { void deleteSnapshot(item); }, true));
-            history.append(row);
+        history.hidden = !items.length;
+        const rowFor = (item) => { const row = make('div', 'assets-history-row'); row.append(make('span', '', formatDateTime(item.observedAt, true)), make('span', 'assets-history-amount', yen(item.balance)), mutationButton('削除', () => { void deleteSnapshot(item); }, true)); return row; };
+        if (items.length) {
+            const heading = make('div', 'assets-history-heading');
+            heading.append(make('span', '', '記録履歴'));
+            if (items.length > 3) {
+                const all = addButton('すべて見る', () => { historyAccount = accountId; historyTitle.textContent = `${accountName(accountId)}の記録履歴`; renderBalanceHistory(accountId, displayAssets()); historyDialog.showModal(); });
+                all.className = 'quiet-action assets-history-all';
+                heading.append(all);
+            }
+            history.append(heading, ...items.slice(0, 3).map(rowFor));
         }
-        if (!items.length)
-            history.append(make('p', 'assets-help', 'まだ残高履歴はありません。'));
-        if (items.length > 12)
-            history.append(make('p', 'assets-help', `直近12件を表示（全${items.length}件）`));
-        const count = document.getElementById(`assets-history-count-${accountId}`);
-        if (count)
-            count.textContent = `（${items.length}件）`;
+        if (historyAccount === accountId) {
+            historyList.replaceChildren(...items.map(rowFor));
+            if (!items.length)
+                historyList.append(make('p', 'assets-help', '記録履歴はありません。'));
+        }
     }
     function renderBalanceWarnings() {
         const data = displayAssets();
@@ -1722,26 +1722,14 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         save.disabled = busy;
         fields.append(amountLabel, save);
         fields.addEventListener('submit', event => { event.preventDefault(); void saveSnapshot(account.id); });
-        const historyDetails = document.createElement('details');
-        historyDetails.className = 'assets-history';
-        const sum = make('summary', 'assets-history-summary');
-        sum.append(make('span', 'assets-history-caption', '残高の記録履歴'));
-        const count = make('span', 'assets-history-counter', '（0件）');
-        count.id = `assets-history-count-${account.id}`;
-        sum.append(count);
-        historyDetails.append(sum);
-        const history = make('div', 'assets-history-content');
-        historyDetails.append(history);
+        const history = make('div', 'assets-history');
+        history.hidden = true;
         histories.set(account.id, history);
         const reconciliation = make('div', 'assets-reconciliation');
         reconciliationViews.set(account.id, reconciliation);
-        const calculation = document.createElement('details');
-        calculation.className = 'assets-history assets-account-calculation';
-        calculation.append(make('summary', 'assets-history-summary', '残高の計算内訳・注意事項'));
-        const detail = make('div', 'assets-info-text assets-history-content');
+        const detail = make('div', 'assets-account-calculation assets-info-text');
         accountDetails.set(account.id, detail);
-        calculation.append(detail);
-        article.append(header, balance, reconciliation, fields, historyDetails, calculation);
+        article.append(header, balance, detail, reconciliation, fields, history);
         $(account.id === 'rakuten-bank' || account.id === 'mizuho-bank' ? 'assets-account-main' : 'assets-account-savings').append(article);
     }
     choices($('assets-once-from'), ASSET_ACCOUNTS.map(x => ({ value: x.id, label: x.name })));
@@ -1791,6 +1779,8 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
     });
     $('assets-recurring-frequency').addEventListener('change', updateFormFields);
     $('assets-recurring-from').addEventListener('change', updateFormFields);
+    $('assets-recurring-form').addEventListener('input', syncRecurringClear);
+    $('assets-recurring-form').addEventListener('change', syncRecurringClear);
     $('assets-recurring-clear').addEventListener('click', () => {
         if (busy || confirming() || !displayAssets())
             return;
@@ -1859,6 +1849,9 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
         }, refreshPayroll, payrollSnapshot, reset: () => {
             onceEpoch++;
             cancelConfirmation(confirmationOwner);
+            closeHistory();
+            historyAccount = null;
+            historyList.replaceChildren();
             if (onceDialog.open)
                 onceDialog.close();
             unlockOncePage();
@@ -1894,7 +1887,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 histories.get(account.id).replaceChildren();
                 reconciliationViews.get(account.id).replaceChildren();
                 accountDetails.get(account.id).replaceChildren();
-                $(`assets-history-count-${account.id}`).textContent = '（0件）';
+                histories.get(account.id).hidden = true;
             }
             for (const id of ['assets-once-list', 'assets-recurring-list', 'assets-nisa-match-count', 'assets-payroll-stale-note', 'assets-payroll-mapping-warning'])
                 document.getElementById(id)?.replaceChildren();

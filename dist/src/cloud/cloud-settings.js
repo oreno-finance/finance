@@ -139,7 +139,7 @@ function status(text, kind = 'neutral') {
 function updateUi() {
     const id = $('cloud-client-id').value.trim();
     const connected = !!account() && activeId === id;
-    $('cloud-save-id').toggleAttribute('disabled', busy || !validId(id));
+    $('cloud-save-id').toggleAttribute('disabled', busy); // Autofill may set the value without an input event; validate on submit.
     // A cached MSAL account is not proof of a working token or the intended OneDrive account.
     // Keep explicit reconnect available even if the cached account looks connected.
     $('cloud-login').toggleAttribute('disabled', busy);
@@ -478,9 +478,6 @@ export function initCloudSettings(handlers) {
     }
     catch { /* private browsing */ }
     $('cloud-client-id').value = id;
-    // New installations show the only setup fields automatically; connected users see a tidy overview.
-    if (!validId(id))
-        $('cloud-advanced').open = true;
     $('cloud-redirect-uri').value = redirectUri();
     $('cloud-client-id').addEventListener('input', () => { invalidateMicrosoftTokens(); updateUi(); });
     window.addEventListener('storage', event => { if (event.key === null || event.key === CLIENT_KEY || event.key?.startsWith(ACCOUNT_KEY)) {
@@ -607,7 +604,7 @@ export function initCloudSettings(handlers) {
         const auth = authContext(), valid = handlers.confirmationContext();
         return await requestConfirmation({ ...options, owner: confirmationOwner }) && auth() && valid();
     }
-    async function action(fn) {
+    async function action(fn, onError) {
         return traceFinanceOperation('connection', async () => {
             if (busy || confirmationPending())
                 return;
@@ -618,7 +615,10 @@ export function initCloudSettings(handlers) {
             }
             catch (error) {
                 const reason = error instanceof Error ? error.message : '不明なエラー';
-                status(reason, 'error');
+                if (onError)
+                    onError(reason);
+                else
+                    status(reason, 'error');
             }
             finally {
                 busy = false;
@@ -626,87 +626,123 @@ export function initCloudSettings(handlers) {
             }
         });
     }
-    $('cloud-save-id').addEventListener('click', () => {
-        void action(async () => {
-            const value = $('cloud-client-id').value.trim();
-            if (!validId(value))
-                throw new Error('Client IDの形式が不正です。');
-            if (account() && activeId !== value)
-                throw new Error('先に現在のMicrosoftアカウントからサインアウトしてください。');
-            const previousId = localStorage.getItem(CLIENT_KEY);
-            if (previousId !== value) {
-                invalidateMicrosoftTokens();
-                if (previousId) {
-                    const previousAccount = priorAccountId(previousId);
-                    setManualLock(localStorage);
-                    notifyOtherFinanceTabs(localStorage);
-                    if (previousAccount)
-                        await forgetDisplayCache({ clientId: previousId, homeAccountId: previousAccount }).catch(() => { });
-                }
+    async function saveClientId(value) {
+        if (!validId(value))
+            throw new Error('Client IDの形式が不正です。');
+        if (account() && activeId !== value)
+            throw new Error('先に現在のMicrosoftアカウントからサインアウトしてください。');
+        const previousId = localStorage.getItem(CLIENT_KEY);
+        if (previousId !== value) {
+            invalidateMicrosoftTokens();
+            if (previousId) {
+                const previousAccount = priorAccountId(previousId);
+                setManualLock(localStorage);
+                notifyOtherFinanceTabs(localStorage);
+                if (previousAccount)
+                    await forgetDisplayCache({ clientId: previousId, homeAccountId: previousAccount }).catch(() => { });
             }
-            localStorage.setItem(CLIENT_KEY, value);
+        }
+        localStorage.setItem(CLIENT_KEY, value);
+    }
+    $('cloud-client-id-form').addEventListener('submit', event => {
+        event.preventDefault();
+        void action(async () => {
+            await saveClientId($('cloud-client-id').value.trim());
             status('Client IDを保存しました。パスフレーズは保存していません。', 'ok');
         });
     });
-    $('cloud-login').addEventListener('click', () => {
-        void action(async () => {
-            const value = $('cloud-client-id').value.trim();
-            if (!validId(value)) {
-                $('cloud-advanced').open = true;
-                $('cloud-client-id').focus();
-                throw new Error('先にMicrosoft EntraのClient IDを入力して保存してください。');
+    async function login() {
+        const value = $('cloud-client-id').value.trim();
+        if (!validId(value)) {
+            $('cloud-advanced').open = true;
+            $('cloud-client-id').focus();
+            throw new Error('先にMicrosoft EntraのClient IDを入力して保存してください。');
+        }
+        if (localStorage.getItem(CLIENT_KEY) !== value)
+            throw new Error('先にClient IDを保存してください。');
+        const alreadyInitialized = !!msal && activeId === value;
+        const instance = await ensureMsal();
+        if (alreadyInitialized && !account())
+            await retryMissingAccount(instance);
+        if (!account() && lastAuthIssue?.stage === 'silent-sso' && ['network', 'server', 'unknown', 'timeout'].includes(lastAuthIssue.kind))
+            throw new Error(authErrorMessage(lastAuthIssue.kind));
+        const current = account();
+        // Re-use valid auth without navigating. A network failure never launches login.
+        if (current) {
+            try {
+                await graphClientWithoutRedirect();
             }
-            if (localStorage.getItem(CLIENT_KEY) !== value)
-                throw new Error('先にClient IDを保存してください。');
-            const alreadyInitialized = !!msal && activeId === value;
-            const instance = await ensureMsal();
-            if (alreadyInitialized && !account())
-                await retryMissingAccount(instance);
-            if (!account() && lastAuthIssue?.stage === 'silent-sso' && ['network', 'server', 'unknown', 'timeout'].includes(lastAuthIssue.kind))
-                throw new Error(authErrorMessage(lastAuthIssue.kind));
-            const current = account();
-            // Re-use valid auth without navigating. A network failure never launches login.
-            if (current) {
+            catch (error) {
+                recordCloudConnectionFailure(error);
+                if (!reauthenticationRequired)
+                    throw error;
+            }
+            if (!reauthenticationRequired) {
+                if (handlers.recoveryPending?.()) {
+                    status('通信を再確認しました。保存結果を確認して再開してください。', 'ok');
+                    return;
+                }
                 try {
-                    await graphClientWithoutRedirect();
+                    if (!await handlers.onRefresh())
+                        status('OneDriveに接続済みです。', 'ok');
+                    return;
                 }
                 catch (error) {
-                    recordCloudConnectionFailure(error);
+                    // Local edit/operation restrictions are not authentication failures.
+                    if (error instanceof GraphError || classifyMicrosoftAuthError(error) !== 'unknown')
+                        recordCloudConnectionFailure(error);
                     if (!reauthenticationRequired)
                         throw error;
                 }
-                if (!reauthenticationRequired) {
-                    if (handlers.recoveryPending?.()) {
-                        status('通信を再確認しました。保存結果を確認して再開してください。', 'ok');
-                        return;
-                    }
-                    try {
-                        if (!await handlers.onRefresh())
-                            status('OneDriveに接続済みです。', 'ok');
-                        return;
-                    }
-                    catch (error) {
-                        // Local edit/operation restrictions are not authentication failures.
-                        if (error instanceof GraphError || classifyMicrosoftAuthError(error) !== 'unknown')
-                            recordCloudConnectionFailure(error);
-                        if (!reauthenticationRequired)
-                            throw error;
-                    }
-                }
             }
-            if (await recoverAuthentication(instance, current))
+        }
+        if (await recoverAuthentication(instance, current))
+            return;
+        const auth = authContext(), valid = handlers.confirmationContext();
+        if (handlers.canNavigate) {
+            if (!await handlers.canNavigate())
                 return;
-            const auth = authContext(), valid = handlers.confirmationContext();
-            if (handlers.canNavigate) {
-                if (!await handlers.canNavigate())
-                    return;
-            }
-            else if (handlers.hasUnsavedChanges() && !await confirmAction({ title: '認証画面へ移動しますか？', message: '未保存の変更があります。', acceptLabel: '認証へ進む', destructive: true }))
-                return;
-            if (!auth() || !valid() || instance !== msal || current?.homeAccountId !== account()?.homeAccountId)
-                return;
-            await instance.loginRedirect({ scopes: SCOPES, state: redirectState(), ...(current?.username ? { loginHint: current.username } : {}), ...(!current && authState === 'mismatch' ? { prompt: 'select_account' } : {}) });
-        });
+        }
+        else if (handlers.hasUnsavedChanges() && !await confirmAction({ title: '認証画面へ移動しますか？', message: '未保存の変更があります。', acceptLabel: '認証へ進む', destructive: true }))
+            return;
+        if (!auth() || !valid() || instance !== msal || current?.homeAccountId !== account()?.homeAccountId)
+            return;
+        await instance.loginRedirect({ scopes: SCOPES, state: redirectState(), ...(current?.username ? { loginHint: current.username } : {}), ...(!current && authState === 'mismatch' ? { prompt: 'select_account' } : {}) });
+    }
+    $('cloud-login').addEventListener('click', () => { void action(login); });
+    // The onboarding form shares the exact settings persistence and sign-in path.
+    $('cloud-connect-form').addEventListener('submit', event => {
+        event.preventDefault();
+        const dialog = $('cloud-connect-dialog');
+        if (dialog.dataset.mode !== 'setup' || !dialog.open || busy || confirmationPending())
+            return;
+        const input = $('cloud-connect-client-id'), button = $('cloud-connect-continue'), error = $('cloud-connect-error');
+        const value = input.value.trim();
+        error.hidden = true;
+        error.textContent = '';
+        if (!validId(value)) {
+            error.textContent = 'Client IDの形式が不正です。';
+            error.hidden = false;
+            input.focus();
+            return;
+        }
+        input.disabled = true;
+        button.disabled = true;
+        void action(async () => {
+            // Reject changing a connected client before mutating the canonical input.
+            await saveClientId(value);
+            $('cloud-client-id').value = value;
+            dialog.close();
+            await login();
+        }, reason => {
+            error.textContent = reason;
+            error.hidden = false;
+            if (!dialog.open && !document.querySelector('dialog[open]'))
+                dialog.showModal();
+            else if (!dialog.open)
+                status(reason, 'error');
+        }).finally(() => { input.disabled = dialog.dataset.mode !== 'setup'; button.disabled = false; if (dialog.open && !input.disabled)
+            input.focus(); });
     });
     $('cloud-reauth').addEventListener('click', () => {
         void action(async () => {

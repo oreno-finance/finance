@@ -56,8 +56,8 @@ test('summary category including recurring bank expense equals the existing deta
 });
 test('asset reconciliation restores its own account details open state before re-render',()=>{
   const ui=str('src/ui/assets-settings.ts');
-  assert.match(ui,/reconciliation\.querySelector<HTMLDetailsElement>\('details\.assets-reconcile-card'\)\?\.open\?\?false/);
-  assert.match(ui,/block\.open=reconciliationWasOpen/);
+  assert.match(ui,/reconciliation\.querySelector<HTMLDetailsElement>\('details\.assets-reconcile-breakdown'\)\?\.open\?\?false/);
+  assert.match(ui,/breakdown\.open=breakdownWasOpen/);
 });
 test('archived reports show selected year only, preserving selected month and keyboard focus',()=>{
   const ui=str('src/ui/monthly-reports.ts');

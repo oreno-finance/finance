@@ -1,10 +1,8 @@
-import {monthlyCopyText} from '../summary/monthly-copy.js';
-import {showActivity} from './activity-feedback.js';
 import {incomeMetricBreakdown} from './income-breakdown.js';
 import {CardNoUseRefreshRequired} from '../cloud/live-vault.js';
 import {observeChartWidth} from './chart-layout.js';
 import {requestConfirmation,confirmationPending,cancelConfirmation} from './modal.js';
-import {DATA_STATUS,financialStatusClass,formatYen as sharedYen,formatSignedYen,formatMonth,formatDate,formatShortDate,formatDateTime} from './formatters.js';
+import {DATA_STATUS,financialStatusClass,formatYen as sharedYen,formatSignedYen,formatMonth,formatDate,formatShortDate} from './formatters.js';
 import {bindMonthNavigator,localMonth,monthInRange} from './period-navigator.js';
 /** Monthly summary view. DOM updates only; all financial figures are computed from vault snapshots. */
 import { PAYROLL_STALE_NOTICE, monthlyReport, monthlyCashflow, expenseComparable, prepareMonthlyReports, changePeriod, type MonthlyReport, type PreparedMonthlyReports, type MonthlySource, type SummaryCard } from '../summary/monthly-summary.js';
@@ -17,7 +15,7 @@ import { bankChartData, type BankChartPoint } from './bank-chart-data.js';
 import { ASSET_ACCOUNTS, type AssetAccountId } from '../cloud/assets.js';
 import type { AnalysisDrilldown } from './analysis-drilldown.js';
 
-export interface MonthlySummaryUi {render():void;refreshPayrollStatus():void;reset():void;setPeriod(period:string):void;isBusy():boolean}
+export interface MonthlySummaryUi {render():void;reset():void;setPeriod(period:string):void;isBusy():boolean}
 export interface MonthlySummaryDeps {source():MonthlySource|null;canWrite?():boolean;scopedSource?(period:string):{source:MonthlySource|null;status?:string;retry?:()=>void};openRecord(id:string,billingMonth?:string|null):void;openDrilldown(request:AnalysisDrilldown):void;openReport?(period:string):void;openCardSettings?():void;openRecurring?(entryId:string):void;openFixedCost?(id:string):void;openOneTime?(id:string):void;saveCardAccounts?(accounts:Record<string,'rakuten-bank'|'cash-savings'>):Promise<void>;refreshCardData?():Promise<void>;saveCardNoUseMonth?(period:string,confirmed:boolean):Promise<void>}
 function element(tag:string, cls='',text?:string):HTMLElement{
   const node=document.createElement(tag);
@@ -210,18 +208,6 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
   const options=()=>({label:'集計年月',min:'1900-02',today:localPeriod()});
   const go=(next:string)=>{if(!monthInRange(next,options()))throw new Error('年月が不正です。');period=next;syncPeriod();render();};
   const syncPeriod=bindMonthNavigator($('monthly-period-controls'),{picker,previous:$('monthly-prev') as HTMLButtonElement,next:$('monthly-next') as HTMLButtonElement,current:$('monthly-today') as HTMLButtonElement},()=>period,go,options);
-  const copyButton=(document.getElementById('monthly-copy') as HTMLButtonElement|null)??document.createElement('button');
-  copyButton.type='button';copyButton.id='monthly-copy';copyButton.className='text-button';copyButton.textContent='支出明細をコピー';copyButton.disabled=true;
-  $('monthly-period-controls').append(copyButton);
-  copyButton.onclick=async()=>{
-    try{
-      const source=currentSource();if(!source)return;
-      // Capture the selected month and the current saved snapshot synchronously,
-      // while the clipboard still has the user's explicit gesture.
-      await navigator.clipboard.writeText(monthlyCopyText(period,source));
-      showActivity('支出明細をコピーしました。','good');
-    }catch{showActivity('支出明細をコピーできませんでした。もう一度お試しください。','bad');}
-  };
   function metric(grid:HTMLElement,title:string,value:string,detail:string,tone=''):HTMLElement{
     const box=element('section',`monthly-metric ${tone}`);
     box.append(element('span','monthly-metric-label',title),element('strong',`monthly-metric-value ${financialStatusClass(value)}`,value));if(detail)box.append(element('small','monthly-muted',detail));grid.append(box);return box;
@@ -236,7 +222,7 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     stopBankChartResize();stopBankChartResize=()=>{};
     syncPeriod();
     label.textContent=periodDisplay(period);
-    main.replaceChildren();copyButton.disabled=true;
+    main.replaceChildren();
     const scoped=deps.scopedSource?.(period);
     const source=scoped?scoped.source:deps.source();
     if(scoped?.status){const state=element('div','panel monthly-lock',scoped.status);if(scoped.retry){const retry=document.createElement('button');retry.type='button';retry.className='secondary-action';retry.textContent='再試行';retry.onclick=scoped.retry;state.append(retry);}main.append(state);return;}
@@ -246,7 +232,7 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
       report=monthlyReport(period,source,prepared);prev=monthlyReport(changePeriod(period,-1),source,prepared);}
     catch(err){main.append(element('div','panel monthly-lock',`集計できませんでした：${err instanceof Error?err.message:'データエラー'}`));return;}
     const openRecord=(id:string)=>deps.openRecord(id,source.records.find(record=>record.id===id)?.statement.billingMonth);
-    copyButton.disabled=false;
+
     const grid=element('div','monthly-metrics');main.append(grid);
     const cashflow=monthlyCashflow(report);
     const incomeMetric=metric(grid,'収入',yen(report.income),
@@ -400,7 +386,6 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     }
     for(const item of report.oneTimeLines.filter(e=>e.kind==='income'))line(incomes,`${item.name} · ${formatDate(item.date)} · ${item.status==='planned'?'予定':'実行済み'}`,yen(item.amount));
     for(const item of report.recurringLines.filter(e=>e.kind==='income'))line(incomes,`${item.name} · ${accountName(item.toAccountId)}入金予定 · ${formatDate(item.date)}`,yen(item.amount));
-    if(report.payrollReady&&report.payrollSyncedAt){const freshness=element('p','monthly-muted',`Payroll最終同期：${formatDateTime(report.payrollSyncedAt,true)}`);freshness.dataset.payrollFreshness='';incomes.append(freshness);}
     const cards=addPair('カード別引落額');
     if(report.cardNoUseConfirmed)empty(cards,'利用なし確認済み');else if(!report.cardLines.length)empty(cards,'明細未取得');else cardRows(cards,[...report.cardLines].sort((a,b)=>(a.paymentDate??'').localeCompare(b.paymentDate??'')||a.name.localeCompare(b.name,'ja')),openRecord);
     if(report.cardOutflow!==null){line(cards,'カード合計',yen(report.cardOutflow));line(cards,'うちNISA積立（資産移動）',yen(report.nisaOutflow));line(cards,'NISA積立を除いた金額',yen(report.livingOutflow));}
@@ -446,9 +431,5 @@ export function initMonthlySummary(deps:MonthlySummaryDeps):MonthlySummaryUi {
     }
     if(qualityBox&&!report.issues.length&&!report.provisional.length&&!report.unknownConfirmationCount&&!report.recurringCardOverlap)main.append(qualityBox);
   }
-  const refreshPayrollStatus=()=>{
-    const node=main.querySelector<HTMLElement>('[data-payroll-freshness]'),source=currentSource();
-    if(node&&source?.payroll.ready&&source.payroll.syncedAt)node.textContent=`Payroll最終同期：${formatDateTime(source.payroll.syncedAt,true)}`;
-  };
-  return {render,refreshPayrollStatus,isBusy:()=>cardCheckBusy||confirmationPending(confirmationOwner),setPeriod:(next:string)=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))throw new Error("年月が不正です。");go(next);},reset:()=>{copyButton.disabled=true;stopBankChartResize();stopBankChartResize=()=>{};epoch++;cancelConfirmation(confirmationOwner);cardCheckError=null;cardCheckErrorPeriod=null;cardCheckRefresh=false;period=localPeriod();syncPeriod();main.replaceChildren();label.textContent=periodDisplay(period);}};
+  return {render,isBusy:()=>cardCheckBusy||confirmationPending(confirmationOwner),setPeriod:(next:string)=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))throw new Error("年月が不正です。");go(next);},reset:()=>{stopBankChartResize();stopBankChartResize=()=>{};epoch++;cancelConfirmation(confirmationOwner);cardCheckError=null;cardCheckErrorPeriod=null;cardCheckRefresh=false;period=localPeriod();syncPeriod();main.replaceChildren();label.textContent=periodDisplay(period);}};
 }

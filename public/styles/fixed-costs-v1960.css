@@ -5,9 +5,6 @@
 #summary-view > .monthly-controls.finance-period-nav{display:flex;justify-content:flex-start;align-items:center;flex-wrap:wrap;width:fit-content;max-width:100%;margin:0 0 20px}
 #summary-view > .monthly-controls #monthly-report-open{width:auto;flex:0 0 auto}
 /* Use the lightweight text action inside the otherwise outlined period navigator. */
-#summary-view > .monthly-controls > #monthly-copy{border:0;background:transparent;box-shadow:none;color:var(--ink);font-size:11px;white-space:nowrap}
-#summary-view > .monthly-controls > #monthly-copy:not(:disabled):hover{background:rgba(0,0,0,.06);text-decoration:none}
-[data-theme="dark"] #summary-view > .monthly-controls > #monthly-copy:not(:disabled):hover{background:rgba(255,255,255,.09)}
 .fixed-cost-metrics{min-width:0;padding:4px 16px}
 .fixed-cost-conversion{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .fixed-cost-conversion :is(th,td){padding:12px 6px;text-align:right;overflow-wrap:anywhere;vertical-align:middle}

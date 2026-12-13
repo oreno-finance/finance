@@ -1,11 +1,4 @@
 /* Finance 1.5.8: one-off bank movements and consistent balance-history count. */
-.assets-account-layout .assets-history > summary.assets-history-summary{
-  display:flex!important;align-items:center;justify-content:flex-start;gap:3px;
-  width:100%;min-width:0;white-space:nowrap;line-height:1.6;
-}
-.assets-history-caption,.assets-history-counter{display:inline!important;flex:0 0 auto;white-space:nowrap;margin:0!important;line-height:inherit;transform:none!important;letter-spacing:normal}
-.assets-history-counter{font-variant-numeric:tabular-nums}
-.assets-history-summary::after{flex:0 0 16px;margin-left:auto!important}
 .assets-one-time-panel{padding:20px 23px;margin:18px 0;min-width:0}
 .assets-once-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:12px}
 .assets-once-heading h2{margin:0 0 2px;font-size:17px;line-height:1.5}

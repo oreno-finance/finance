@@ -22,7 +22,6 @@ details[open] > summary::after{
 .cloud-advanced[open] > summary span,
 .sidebar .sidebar-group[open] .sidebar-group-chevron,
 .assets-payroll-summary[open] .assets-payroll-chevron{transform:none!important;transition:none!important}
-.assets-history > summary{width:100%}
 
 /* The old two-line input had min-height:88px. One merchant = one line. */
 .rules-form-panel input#rule-pattern{height:var(--finance-action-height)!important;min-height:var(--finance-action-height)!important;resize:none!important;padding:8px 12px!important;line-height:1.4!important}

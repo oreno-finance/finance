@@ -17,8 +17,8 @@ test('unlock shows one understandable radio group with a safe default',()=>{
 });
 
 test('settings displays only the relevant action, never two confusing disabled buttons',()=>{
-  assert.match(html,/id="cloud-remember-register" class="secondary-action hidden" disabled/);
-  assert.match(html,/id="cloud-remember-forget" class="cloud-link-action hidden" disabled/);
+  assert.match(html,/id="cloud-remember-register" class="quiet-action hidden" disabled/);
+  assert.match(html,/id="cloud-remember-forget" class="quiet-action hidden" disabled/);
   assert.match(main,/register\.classList\.add\('hidden'\);register\.disabled=true/);
   assert.match(main,/forget\.classList\.add\('hidden'\);forget\.disabled=true/);
   assert.match(main,/if\(remembered\)\{/);

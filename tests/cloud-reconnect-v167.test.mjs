@@ -12,7 +12,8 @@ test('reconnect button remains available with a cached account and allows accoun
   assert.match(cloud,/cloud-login'\)\.toggleAttribute\('disabled',busy\)/);
   assert.match(cloud,/通信再試行/);
   assert.match(html,/id="cloud-reauth"[^>]*>再認証/);
-  const handler=cloud.split("$('cloud-login').addEventListener('click'")[1]?.split("$('cloud-reauth').addEventListener('click'")[0]??'';
+  const handler=cloud.split('async function login():Promise<void>')[1]?.split("$('cloud-login').addEventListener('click'")[0]??'';
+  assert.match(cloud,/cloud-login'\)\.addEventListener\('click',\(\)=>\{void action\(login\)/);
   assert.match(handler,/await graphClientWithoutRedirect\(\)/);
   assert.match(handler,/loginRedirect\(\{scopes:SCOPES,state:redirectState\(\),\.\.\./);
   assert.match(cloud,/await instance.acquireTokenPopup\(\{scopes:SCOPES,account:current\}\)/);
@@ -30,7 +31,7 @@ test('refresh never offers new vault creation when remote data is missing',()=>{
 });
 
 test('new vault creation is a separate guarded explicit action',()=>{
-  assert.match(html,/id="cloud-new-vault"[^>]*class="secondary-action hidden"/);
+  assert.match(html,/id="cloud-new-vault"[^>]*class="save-action hidden"/);
   assert.match(main,/cloud-new-vault'\)\.classList\.toggle\('hidden',/);
   assert.match(main,/const nowExists=await vault\.discover\(\)/);
   assert.match(main,/if\(!answer\|\|!valid\(\)[\s\S]*const exists=await vault\.discover\(\);[\s\S]*if\(!valid\(\)[\s\S]*else await askVault\('create'\)/);

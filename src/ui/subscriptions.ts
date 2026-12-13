@@ -486,13 +486,13 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
         const card=el('article','panel fixed-cost-item');const left=el('div','fixed-cost-item-info');
         left.append(el('strong','',candidate.merchant),el('small','',`${candidate.cardName} · ${freqName(candidate.frequency)}の候補 · ${candidate.months.length}回の請求`));
         const right=el('div','fixed-cost-item-price');right.append(el('strong','',yen(candidate.amount)));
-        const actions=el('div','fixed-cost-item-actions');actions.append(btn('登録',()=>{void markCandidate(candidate,false);},'save-action'),btn('候補から除外',()=>{void markCandidate(candidate,true);}));actions.querySelector('button')!.dataset.localEdit='true';
+        const actions=el('div','fixed-cost-item-actions');actions.append(btn('登録',()=>{void markCandidate(candidate,false);},'save-action'),btn('除外',()=>{void markCandidate(candidate,true);},'quiet-action'));actions.querySelector('button')!.dataset.localEdit='true';
         card.append(left,right,actions);list.append(card);
       }
       if(!pending.length)list.append(el('p','subscriptions-empty','未確認の候補はありません。'));
     }else if(tab==='ignored'){
       for(const [key,decision] of ignored){
-        const card=el('article','panel fixed-cost-item');const info=el('div','fixed-cost-item-info');info.append(el('strong','',decision.label),el('small','',`${source.assets.cardPreferences?.[decision.cardId]?.name??CARDS.find(c=>c.id===decision.cardId)?.name??'カード'} · ${freqName(decision.frequency)}`));const actions=el('div','fixed-cost-item-actions');actions.append(btn('候補に戻す',()=>{void changeCandidateDecision(key,null);}));card.append(info,actions);list.append(card);
+        const card=el('article','panel fixed-cost-item');const info=el('div','fixed-cost-item-info');info.append(el('strong','',decision.label),el('small','',`${source.assets.cardPreferences?.[decision.cardId]?.name??CARDS.find(c=>c.id===decision.cardId)?.name??'カード'} · ${freqName(decision.frequency)}`));const actions=el('div','fixed-cost-item-actions');actions.append(btn('候補に戻す',()=>{void changeCandidateDecision(key,null);},'quiet-action'));card.append(info,actions);list.append(card);
       }
       if(!ignored.length)list.append(el('p','subscriptions-empty','対象外にした候補はありません。'));
     }else {
@@ -530,8 +530,6 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
         const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','18');svg.setAttribute('height','18');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');
         const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','M13.5 6.5l4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20z');svg.append(path);edit.append(svg);edit.setAttribute('aria-label',item.automatic?'ルールを編集':'詳細・編集');edit.title=item.automatic?'ルールを編集':'詳細・編集';edit.disabled=busy;actions.append(edit);
         if(item.lastDifference!==undefined&&item.lastDifference!==0)info.append(el('small','',`${item.priceKind==='variable'?'請求時の予算':'請求時の契約額'}との差額 ${item.lastDifference>0?'+':''}${yen(item.lastDifference)}`));
-        if(item.decision&&!item.contract)info.append(el('small','','旧形式の簡易登録です。詳細・編集から正式な契約情報を保存してください。'));
-        if(item.bank&&!item.bank.enabled)info.append(el('small','',`旧形式で停止中の予定です。再開は契約状態の変更から行えます。`));
         card.append(info,price,actions);return card;
       };
       if(tab==='registered'){

@@ -59,7 +59,7 @@ function mutationError(error:unknown,action:'保存'|'削除'|'解除'='保存')
 }
 function addButton(label:string,handler:()=>void,remove=false):HTMLButtonElement {
   const button=document.createElement('button');button.type='button';button.textContent=label;
-  button.className=remove?'assets-item-button danger danger-action':'assets-item-button';button.addEventListener('click',handler);return button;
+  button.className=remove?'assets-item-button quiet-action':'assets-item-button';button.addEventListener('click',handler);return button;
 }
 const weekdayLabels=['日','月','火','水','木','金','土'];
 function frequencyLabel(e:Pick<RecurringEntry,'frequency'|'dayOfMonth'|'monthOfYear'|'weekday'>):string {
@@ -177,6 +177,15 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   const latestTexts=new Map<AssetAccountId,HTMLElement>();
   const reconciliationViews=new Map<AssetAccountId,HTMLElement>();
   const histories=new Map<AssetAccountId,HTMLElement>();
+  let historyAccount:AssetAccountId|null=null;
+  const historyDialog=document.createElement('dialog');historyDialog.className='finance-modal assets-history-dialog';
+  historyDialog.setAttribute('aria-labelledby','assets-history-dialog-title');
+  const historyHead=make('div','finance-modal-head'),historyTitle=make('h2','','記録履歴');historyTitle.id='assets-history-dialog-title';
+  const historyClose=document.createElement('button');historyClose.type='button';historyClose.className='finance-modal-x';historyClose.textContent='×';historyClose.setAttribute('aria-label','閉じる');
+  const historyList=make('div','assets-history-full');historyHead.append(historyTitle,historyClose);historyDialog.append(historyHead,historyList);document.body.append(historyDialog);
+  const closeHistory=()=>{if(historyDialog.open)historyDialog.close();};
+  historyClose.addEventListener('click',closeHistory);bindModalDismiss(historyDialog,closeHistory);
+  historyDialog.addEventListener('close',()=>{const previous=historyAccount;historyAccount=null;historyList.replaceChildren();if(previous)histories.get(previous)?.querySelector<HTMLButtonElement>('.assets-history-all')?.focus();});
   const accountDetails=new Map<AssetAccountId,HTMLElement>();
   let mizuhoPlanDirty=false,balanceWarningDirty=false;
   const simpleBaselines=new Map<string,string>();
@@ -265,6 +274,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   const recurringSemanticSnapshot=()=>recurringDraftSnapshot(Array.from($('assets-recurring-form').querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input,select,textarea')).filter(f=>{const hidden=f.closest('.hidden');return !hidden||!$('assets-recurring-form').contains(hidden);}));
   const recurringHasChanges=():boolean=>recurringSemanticSnapshot()!==recurringBaseline;
+  function syncRecurringClear():void {const dirty=recurringHasChanges();const button=$('assets-recurring-clear');button.hidden=!dirty&&!editingId;button.textContent=dirty?'変更を取り消す':'編集を終了';}
   function resetForm():void {
     recoveryBases.delete('recurring');cacheIntents.delete('recurring');
     editingId=null;recurringDraftId=null;
@@ -282,7 +292,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     $('assets-recurring-form-title').textContent='定期入金・振替を追加';
     $('assets-recurring-save').textContent='保存';
     updateFormFields();
-    recurringBaseline=recurringSemanticSnapshot();
+    recurringBaseline=recurringSemanticSnapshot();syncRecurringClear();
   }
   function updateFormFields():void {
     const frequency=value('assets-recurring-frequency') as RecurringFrequency;
@@ -353,7 +363,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     $('assets-recurring-form-title').textContent=`「${item.name}」を編集`;
     $('assets-recurring-save').textContent='保存';
     updateFormFields();
-    recurringBaseline=recurringSemanticSnapshot();
+    recurringBaseline=recurringSemanticSnapshot();syncRecurringClear();
   }
   async function saveSnapshot(accountId:AssetAccountId):Promise<void> {
     if(busy||confirming())return;
@@ -669,24 +679,24 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       label.append(make('small','assets-balance-caption','現在の推定残高'),make('strong',`assets-balance ${current.balance===null?'data-status-muted':''}`,current.balance!==null?yen(current.balance):current.baseline?DATA_STATUS.unavailable:DATA_STATUS.unregistered));
       const details=accountDetails.get(account.id)!;details.replaceChildren();
       if(latest){
-        label.append(make('small','assets-balance-date',`最終確認：${yen(latest.balance)}（${formatDateTime(latest.observedAt,true)}）`));
-        const parts=[];
-        if(current.recurringDelta)parts.push(`定期入出金 ${current.recurringDelta>0?'+':''}${yen(current.recurringDelta)}`);
-        if(current.oneTimeDelta)parts.push(`単発入出金 ${current.oneTimeDelta>0?'+':''}${yen(current.oneTimeDelta)}`);
-        if(current.cardNisaDelta)parts.push(`カード積立 +${yen(current.cardNisaDelta)}`);
-        if(current.payrollDelta)parts.push(`Payroll給与 +${yen(current.payrollDelta)}`);
+        const line=(name:string,amount:string)=>{const row=make('div','assets-calculation-line');row.append(make('span','',name),make('span','',amount));details.append(row);};
+        line(`確認残高（${formatDateTime(latest.observedAt,true)}）`,yen(latest.balance));
+        const signed=(n:number)=>`${n>0?'+':'−'}${yen(Math.abs(n))}`;
+        if(current.recurringDelta)line('定期入出金',signed(current.recurringDelta));
+        if(current.oneTimeDelta)line('単発入出金',signed(current.oneTimeDelta));
+        if(current.cardNisaDelta)line('カード積立',signed(current.cardNisaDelta));
+        if(current.payrollDelta)line('Payroll給与',signed(current.payrollDelta));
         const cardDebits=currentReport.cardDebitByAccount[account.id]??0;
-        if(cardDebits)parts.push(`カード引落 −${yen(cardDebits)}`);
+        if(cardDebits)line('カード引落',signed(-cardDebits));
         const autoTransfer=currentReport.autoTransferByAccount[account.id]??0;
-        if(autoTransfer)parts.push(`みずほ送金予測 ${autoTransfer>0?'+':''}${yen(autoTransfer)}`);
+        if(autoTransfer)line('みずほ送金予測',signed(autoTransfer));
         const estimatedCardDebits=currentReport.fixedCostCardEstimatesByAccount[account.id]??0;
-        if(estimatedCardDebits)parts.push(`カード固定費 −${yen(estimatedCardDebits)}（見込み）`);
+        if(estimatedCardDebits)line('カード固定費（見込み）',signed(-estimatedCardDebits));
         const estimatedTransfer=currentReport.estimatedTransferByAccount[account.id]??0;
-        if(estimatedTransfer)parts.push(`みずほ送金 ${estimatedTransfer>0?'+':''}${yen(estimatedTransfer)}（見込み）`);
+        if(estimatedTransfer)line('みずほ送金（見込み）',signed(estimatedTransfer));
         const expected=currentReport.estimatedByAccount[account.id]??0;
-        if(expected)parts.push(`給与 +${yen(expected)}（見込み）`);
+        if(expected)line('給与（見込み）',signed(expected));
         // Calculation details belong to this account.
-        if(parts.length)details.append(make('p','',parts.join(' / ')));
         if(current.warning)details.append(make('p','',current.warning));
         if(current.nisaOverlap?.scheduledDelta&&current.balance!==null)details.append(make('p','',`重複候補の未確認予定を除いた場合の参考値：${yen(current.balance-current.nisaOverlap.scheduledDelta)}`));
         if(current.overdue&&current.balance!==null)details.append(make('p','',`期限経過・未確認 ${current.overdue.count}件：すべて実行された場合 ${yen(current.balance+current.overdue.delta)}（差額 ${yen(current.overdue.delta)}、参考値）`));
@@ -695,10 +705,8 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
           else if(!payroll.ready)details.append(make('p','','Payrollの給与は未取得です。'));
         }
         if(account.id==='rakuten-bank'&&!data.payrollDepositAccount)details.append(make('p','','給与の振込先は「設定」で登録できます。'));
-        if(!details.childElementCount)details.append(make('p','','入出金の変動なし'));
-      }else{label.append(make('small','assets-balance-date','まず残高を登録してください。'));details.append(make('p','','残高未登録'));}
+      }else{label.append(make('small','assets-balance-date','まず残高を登録してください。'));}
       const reconciliation=reconciliationViews.get(account.id)!;
-      const reconciliationWasOpen=reconciliation.querySelector<HTMLDetailsElement>('details.assets-reconcile-card')?.open??false;
       const breakdownWasOpen=reconciliation.querySelector<HTMLDetailsElement>('details.assets-reconcile-breakdown')?.open??false;
       reconciliation.replaceChildren();
       let match:BalanceReconciliation|null=null;
@@ -714,16 +722,14 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       if(match&&match.difference!==0&&!match.accepted){
         const report=match;
         const gap=report.difference;
-        const block=document.createElement('details');
-        block.className='assets-reconcile-card';
-        block.open=reconciliationWasOpen;
-        const summary=make('summary','assets-reconcile-summary');
-        const heading=make('span','assets-reconcile-title','残高照合（再計算と実績）');
+        const block=make('section','assets-reconcile-card');
+        const summary=make('div','assets-reconcile-summary');
+        const heading=make('span','assets-reconcile-title','残高差額');
         const text=make('strong','assets-reconcile-difference',`${gap>0?'+':'−'}${yen(Math.abs(gap))}`);
         summary.append(heading,text);block.append(summary);
         const body=make('div','assets-reconcile-body');
         const pair=make('div','assets-reconcile-figures');
-        for(const [name,value] of [['前回の確認残高',report.previous.balance],['現在の設定による再計算残高',report.predicted],['今回の実際の残高',report.actual]] as const){
+        for(const [name,value] of [['再計算残高',report.predicted],['確認残高',report.actual]] as const){
           const cell=make('div','assets-reconcile-figure');cell.append(make('span','',name),make('strong','',yen(value)));pair.append(cell);
         }
         body.append(make('p','assets-reconcile-period',`${report.previousDay} → ${report.latestDay} の入出金を現在の設定で再計算`),pair);
@@ -740,9 +746,6 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
         addLine('前回の確認残高',yen(report.previous.balance),report.previousDay,'is-total');
         for(const movement of included)addLine(movement.name,signed(movement.delta),`${movement.date} · ${movement.source}`);
         if(!included.length)ledger.append(make('p','assets-reconcile-advice','期間内に計算へ反映された入出金はありません。'));
-        addLine('再計算残高',yen(report.predicted),'','is-total');
-        addLine('実際の残高',yen(report.actual),report.latestDay);
-        addLine('差額',signed(report.difference),'','is-total');
         if(pending.length){
           ledger.append(make('p','assets-reconcile-advice','以下の未確認予定は再計算残高に含まれていません。'));
           for(const movement of pending)addLine(movement.name,signed(movement.delta),`${movement.date} · ${movement.source}`,'is-excluded');
@@ -750,27 +753,14 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
         breakdown.append(ledger);body.append(breakdown);
         if(report.oneTimeOverlap)body.append(make('p','assets-reconcile-advice','単発入出金と定期予定・給与の対応が確認できないため、照合結果は参考値です。'));
         if(report.nisaOverlap)body.append(make('p','assets-reconcile-advice','NISA積立の対応が確認できないため、照合結果は参考値です。'));
-        body.append(make('p','assets-reconcile-advice','未記録の入出金がないか確認してください。予測と実際のズレは、未反映の予定や設定変更でも発生します。'));
         const findings:string[]=[];
         if(report.provisionalEntries)findings.push(`予定のままの単発入出金：${report.provisionalEntries}件（実行時の差額 ${yen(report.provisionalDelta)}）`);
         if(report.unmappedCard)findings.push('引落口座が未設定のカード明細があります');
         if(report.payrollNotReady)findings.push('給与データを取得できていません');
         if(findings.length){const hints=make('ul','assets-reconcile-findings');
           for(const item of findings)hints.append(make('li','',item));body.append(hints);}
-        if(!report.provisionalEntries&&!report.nisaOverlap&&!report.oneTimeOverlap){
-          const action=mutationButton('入出金を確認・登録',()=>{
-            openOnce();
-            if(!onceDialog.open)return;
-            const kind=gap<0?'expense':'income';
-            $<HTMLFormElement>('assets-once-form').querySelector<HTMLInputElement>(`input[name="assets-once-kind"][value="${kind}"]`)!.checked=true;
-            if(kind==='expense')$<HTMLSelectElement>('assets-once-from').value=account.id;
-            else $<HTMLSelectElement>('assets-once-to').value=account.id;
-            onceFormFields();onceBaseline=onceSemanticSnapshot();
-          },false,true);
-          action.classList.add('assets-reconcile-action');body.append(action);
-        }
-        const accept=mutationButton('今回の残高で問題なし',()=>{void acceptReconciliation(report);});
-        accept.classList.add('assets-reconcile-action');body.append(accept);
+        const accept=mutationButton('確認済みとする',()=>{void acceptReconciliation(report);});
+        accept.classList.add('quiet-action');body.append(accept);
         block.append(body);reconciliation.append(block);
       }
       renderBalanceHistory(account.id,data);
@@ -778,16 +768,15 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   }
   function renderBalanceHistory(accountId:AssetAccountId,data:Pick<ReturnType<LiveVault['assetSettings']>,'snapshots'>):void {
     const history=histories.get(accountId)!;history.replaceChildren();
-      const items=data.snapshots.filter(x=>x.accountId===accountId).sort((a,b)=>b.observedAt.localeCompare(a.observedAt)||b.id.localeCompare(a.id));
-      for(const item of items.slice(0,12)){
-        const row=make('div','assets-history-row');
-        const copy=make('span','',`${formatDateTime(item.observedAt,true)}　${yen(item.balance)}`);
-        row.append(copy,mutationButton('削除',()=>{void deleteSnapshot(item);},true));history.append(row);
-      }
-      if(!items.length)history.append(make('p','assets-help','まだ残高履歴はありません。'));
-      if(items.length>12)history.append(make('p','assets-help',`直近12件を表示（全${items.length}件）`));
-      const count=document.getElementById(`assets-history-count-${accountId}`);
-      if(count)count.textContent=`（${items.length}件）`;
+    const items=data.snapshots.filter(x=>x.accountId===accountId).sort((a,b)=>b.observedAt.localeCompare(a.observedAt)||b.id.localeCompare(a.id));
+    history.hidden=!items.length;
+    const rowFor=(item:BalanceSnapshot)=>{const row=make('div','assets-history-row');row.append(make('span','',formatDateTime(item.observedAt,true)),make('span','assets-history-amount',yen(item.balance)),mutationButton('削除',()=>{void deleteSnapshot(item);},true));return row;};
+    if(items.length){
+      const heading=make('div','assets-history-heading');heading.append(make('span','','記録履歴'));
+      if(items.length>3){const all=addButton('すべて見る',()=>{historyAccount=accountId;historyTitle.textContent=`${accountName(accountId)}の記録履歴`;renderBalanceHistory(accountId,displayAssets()!);historyDialog.showModal();});all.className='quiet-action assets-history-all';heading.append(all);}
+      history.append(heading,...items.slice(0,3).map(rowFor));
+    }
+    if(historyAccount===accountId){historyList.replaceChildren(...items.map(rowFor));if(!items.length)historyList.append(make('p','assets-help','記録履歴はありません。'));}
   }
   function renderBalanceWarnings():void {
     const data=displayAssets();if(!data||balanceWarningDirty)return;
@@ -1163,17 +1152,10 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     const save=document.createElement('button');save.type='submit';save.className='save-action';save.textContent='保存';save.setAttribute('aria-label',`${account.name}の残高を保存`);save.disabled=busy;
     fields.append(amountLabel,save);
     fields.addEventListener('submit',event=>{event.preventDefault();void saveSnapshot(account.id);});
-    const historyDetails=document.createElement('details');historyDetails.className='assets-history';
-    const sum=make('summary','assets-history-summary');
-    sum.append(make('span','assets-history-caption','残高の記録履歴'));
-    const count=make('span','assets-history-counter', '（0件）');count.id=`assets-history-count-${account.id}`;
-    sum.append(count);historyDetails.append(sum);
-    const history=make('div','assets-history-content');historyDetails.append(history);histories.set(account.id,history);
+    const history=make('div','assets-history');history.hidden=true;histories.set(account.id,history);
     const reconciliation=make('div','assets-reconciliation');reconciliationViews.set(account.id,reconciliation);
-    const calculation=document.createElement('details');calculation.className='assets-history assets-account-calculation';
-    calculation.append(make('summary','assets-history-summary','残高の計算内訳・注意事項'));
-    const detail=make('div','assets-info-text assets-history-content');accountDetails.set(account.id,detail);calculation.append(detail);
-    article.append(header,balance,reconciliation,fields,historyDetails,calculation);
+    const detail=make('div','assets-account-calculation assets-info-text');accountDetails.set(account.id,detail);
+    article.append(header,balance,detail,reconciliation,fields,history);
     $(account.id==='rakuten-bank'||account.id==='mizuho-bank'?'assets-account-main':'assets-account-savings').append(article);
   }
   choices($<HTMLSelectElement>('assets-once-from'),ASSET_ACCOUNTS.map(x=>({value:x.id,label:x.name})));
@@ -1223,6 +1205,8 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
   });
   $<HTMLSelectElement>('assets-recurring-frequency').addEventListener('change',updateFormFields);
   $('assets-recurring-from').addEventListener('change',updateFormFields);
+  $('assets-recurring-form').addEventListener('input',syncRecurringClear);
+  $('assets-recurring-form').addEventListener('change',syncRecurringClear);
   $('assets-recurring-clear').addEventListener('click',()=>{
     if(busy||confirming()||!displayAssets())return;
     resetForm();status($('assets-recurring-status'),'入力をクリアしました。');
@@ -1270,7 +1254,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     if(!match)return false;
     return openRecurringEditor(match);
   },refreshPayroll,payrollSnapshot,reset:()=>{
-    onceEpoch++;cancelConfirmation(confirmationOwner);if(onceDialog.open)onceDialog.close();unlockOncePage();
+    onceEpoch++;cancelConfirmation(confirmationOwner);closeHistory();historyAccount=null;historyList.replaceChildren();if(onceDialog.open)onceDialog.close();unlockOncePage();
     recoveryBases.clear();cacheIntents.clear();simpleBaselines.clear();balanceDrafts.clear();resetForm();resetOnceForm();onceShowAll=false;nisaDirty=false;birthDirty=false;payrollAccountDirty=false;mizuhoPlanDirty=false;balanceWarningDirty=false;
     for(const id of BALANCE_WARNING_ACCOUNTS)$<HTMLInputElement>(`balance-warning-${id}`).value='';
     status($('balance-warning-status'),'');
@@ -1284,7 +1268,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       amounts.get(account.id)!.value='';
       latestTexts.get(account.id)!.replaceChildren();histories.get(account.id)!.replaceChildren();
       reconciliationViews.get(account.id)!.replaceChildren();accountDetails.get(account.id)!.replaceChildren();
-      $(`assets-history-count-${account.id}`).textContent='（0件）';
+      histories.get(account.id)!.hidden=true;
     }
     for(const id of ['assets-once-list','assets-recurring-list','assets-nisa-match-count','assets-payroll-stale-note','assets-payroll-mapping-warning'])document.getElementById(id)?.replaceChildren();
     $('assets-once-count').textContent='0件';$('assets-recurring-count').textContent='0件';

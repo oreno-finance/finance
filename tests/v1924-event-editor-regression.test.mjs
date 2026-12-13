@@ -39,11 +39,11 @@ test('cloud connection and pending-save controls are registered once, not per re
   vm.createContext(context);
   vm.runInContext(src,context);
   vm.runInContext('initCloudActionControls(); for(let i=0;i<30;i++)renderSortControls();',context);
-  for(const [id,name] of [['cloud-connect-later','click'],['cloud-connect-close','click'],['cloud-connect-dialog','cancel'],['cloud-connect-continue','click'],['cloud-resume-batch','click']]){
+  for(const [id,name] of [['cloud-connect-later','click'],['cloud-connect-close','click'],['cloud-connect-dialog','cancel'],['cloud-connect-form','submit'],['cloud-resume-batch','click']]){
     assert.equal(nodes.get(id).listeners.get(name)?.length,1,`${id} must have exactly one listener`);
   }
   const dialog=nodes.get('cloud-connect-dialog');
-  for(const fn of nodes.get('cloud-connect-continue').listeners.get('click'))fn();
+  for(const fn of nodes.get('cloud-connect-form').listeners.get('submit'))fn({preventDefault(){}});
   assert.equal(dialog.closeCount,1);
   assert.equal(nodes.get('cloud-login').clickCount,1);
 });

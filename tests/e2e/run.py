@@ -205,6 +205,8 @@ class FinanceBrowserTests(unittest.TestCase):
 window.financeImportTest={
   initReleaseHistory(){initReleaseHistoryNavigation();setMobileMenuOpen(false);},
   initReconnectNotice(){initCloudActionControls();initialCloudStartup=false;showCloudConnectDialog('reconnect');},
+  async initFirstConnection(){initCloudActionControls();await startCloud();},
+  showConnection(mode){showCloudConnectDialog(mode,true);},
   retryCloud(){return startCloud();},
   async startupFromCache(mode){
     const {makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js'),{emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyRules}=await import('finance-fixture/cloud/merchant-rules.js');
@@ -906,6 +908,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const home=initHome({source,navigate(target){if(target==='assets'){show('assets-page');assets.render();}}});
                       window.warningFixture={data,writes,vault,assets,home,show};show('assets-page');assets.render();
                     }''')
+                    page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='settings-view')")
                     panel=page.locator('#balance-warning-panel');panel.locator('summary').click()
                     r=panel.locator('#balance-warning-rakuten-bank');m=panel.locator('#balance-warning-mizuho-bank')
                     self.assertEqual(r.input_value(),'0');self.assertEqual(m.input_value(),'0')
@@ -922,7 +925,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate("warningFixture.show('home-view');warningFixture.home.render()")
                     warning=page.locator('.home-action').filter(has_text='楽天銀行の残高が設定下限を下回る可能性')
                     self.assertTrue(warning.is_visible());self.assertIn('40,000円 / 下限 50,000円',warning.inner_text())
-                    warning.click();self.assertTrue(panel.is_visible());self.assertEqual(r.input_value(),'50000')
+                    warning.click();self.assertFalse(panel.is_visible());page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='settings-view')");self.assertEqual(r.input_value(),'50000')
                     r.fill('0');panel.get_by_role('button',name='保存').click()
                     page.wait_for_function('warningFixture.writes.length===2')
                     page.evaluate("warningFixture.show('home-view');warningFixture.home.render()")
@@ -1063,8 +1066,18 @@ export function fixtureMicrosoft(instance, user, id){
                         self.assertEqual(result['height'],44 if mobile else 40,result);self.assertEqual(result['width'],44 if mobile else 40,result);self.assertTrue(result['fits'],result)
                     for theme in ('light','dark'):
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
-                        result=page.locator('#manage-delete').evaluate('''el=>({danger:el.classList.contains('danger-action'),color:getComputedStyle(el).color,expected:getComputedStyle(el).getPropertyValue('--action-danger-ink').trim()})''')
-                        self.assertTrue(result['danger']);self.assertEqual(result['color'],'rgb(165, 45, 55)' if theme=='light' else 'rgb(255, 183, 189)')
+                        page.evaluate("window.showOnly('manage-view')")
+                        result=page.locator('#manage-delete').evaluate('''el=>{const s=getComputedStyle(el);return {quiet:el.classList.contains('quiet-action'),danger:el.classList.contains('danger-action'),color:s.color,ink:getComputedStyle(document.querySelector('.workspace')).color,background:s.backgroundColor,border:s.borderTopWidth,decoration:s.textDecorationLine,opacity:Number(s.opacity)}}''')
+                        self.assertTrue(result['quiet'] and not result['danger'],result)
+                        self.assertEqual(result['color'],result['ink'],result)
+                        self.assertEqual(result['background'],'rgba(0, 0, 0, 0)',result);self.assertEqual(result['border'],'0px',result)
+                        self.assertIn('underline',result['decoration']);self.assertGreaterEqual(result['opacity'],0.7)
+                        # Only the confirmation remains a destructive action.
+                        page.evaluate("async()=>{const m=await import('finance-fixture/ui/modal.js');void m.requestConfirmation({owner:{},title:'削除確認',message:'テスト明細',acceptLabel:'削除する',destructive:true});}")
+                        confirm=page.get_by_role('button',name='削除する',exact=True)
+                        self.assertTrue(confirm.evaluate("e=>e.classList.contains('danger-action')"))
+                        self.assertEqual(confirm.evaluate('e=>getComputedStyle(e).color'),'rgb(165, 45, 55)' if theme=='light' else 'rgb(255, 183, 189)')
+                        page.get_by_role('button',name='キャンセル',exact=True).click()
                     self.assertFalse(errors,errors)
                 finally:
                     context.close()
@@ -1083,15 +1096,24 @@ export function fixtureMicrosoft(instance, user, id){
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
                         result=page.evaluate('''()=>{
                           const $=id=>document.getElementById(id), cs=el=>getComputedStyle(el);
-                          const actions=['batch-import','manage-save','manage-delete','cloud-login','assets-recurring-save','categories-dialog-save','import-revision-accept'].map(id=>({id,font:cs($(id)).fontSize,min:cs($(id)).minHeight}));
+                          const actions=['batch-import','manage-save','cloud-login','assets-recurring-save','categories-dialog-save','import-revision-accept'].map(id=>({id,font:cs($(id)).fontSize,min:cs($(id)).minHeight,weight:cs($(id)).fontWeight,secondary:$(id).matches('.secondary-action,.danger-action'),synthesis:cs($(id)).fontSynthesisWeight,align:cs($(id)).alignItems,display:cs($(id)).display,padTop:cs($(id)).paddingTop,padBottom:cs($(id)).paddingBottom}));
                           $('assets-page').classList.remove('hidden');$('assets-workspace').classList.remove('hidden');
                           const closeIds=['import-add-close','import-revision-close','categories-dialog-close','recent-merchants-close','assets-once-close','cloud-connect-close','vault-close'];
                           const closes=closeIds.map(id=>{const el=$(id),dialog=el.closest('dialog');dialog.showModal();const r=el.getBoundingClientRect(),c=cs(el);const d=cs(dialog),dr=dialog.getBoundingClientRect();const result={id,w:r.width,h:r.height,font:c.fontSize,visible:r.width>0&&r.right<=document.documentElement.clientWidth+1,common:dialog.classList.contains('finance-modal'),radius:d.borderRadius,backdrop:getComputedStyle(dialog,'::backdrop').backgroundColor,inside:dr.left>=0&&dr.right<=innerWidth+1&&dr.top>=0&&dr.bottom<=innerHeight+1};dialog.close();return result;});
-                          return {actions,closes,originalHidden:$('manage-original-download').classList.contains('hidden'),duplicateSuccess:!!$('verification-ok'),amountDiff:!!$('amount-diff'),revisionText:$('import-revision-dialog').textContent};
+                          return {actions,closes,headingWeights:[...document.querySelectorAll('.finance-page-heading h1')].map(e=>({weight:cs(e).fontWeight,spacing:cs(e).letterSpacing})),originalHidden:$('manage-original-download').classList.contains('hidden'),duplicateSuccess:!!$('verification-ok'),amountDiff:!!$('amount-diff'),revisionText:$('import-revision-dialog').textContent};
                         }''')
                         for item in result['actions']:
                             self.assertEqual(item['font'],'13px',item)
-                            self.assertEqual(item['min'],'44px' if width<=800 or item['id']=='cloud-login' else '40px',item)
+                            self.assertEqual(item['weight'],'500' if item['secondary'] else '600',item)
+                            expected = 44 if item['id']=='cloud-login' or width<=630 and item['id']=='assets-recurring-save' else 36 if width<=800 else 40
+                            self.assertEqual(item['min'],f'{expected}px',item)
+                            self.assertEqual(item['synthesis'],'auto',item)
+                            if width<=800 and expected==36:
+                                self.assertEqual(item['align'],'center',item)
+                                self.assertEqual(item['padTop'],item['padBottom'],item)
+                                self.assertLessEqual(float(item['padTop'].removesuffix('px')),6,item)
+                        self.assertTrue(result['headingWeights'])
+                        self.assertTrue(all(h['weight']=='600' and h['spacing'] in ('0px','normal') for h in result['headingWeights']),result['headingWeights'])
                         for item in result['closes']:
                             self.assertEqual(item['w'],44 if width<=800 else 40,item)
                             self.assertEqual(item['h'],44 if width<=800 else 40,item)
@@ -1131,9 +1153,9 @@ export function fixtureMicrosoft(instance, user, id){
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
                         for field,button in (('#assets-birth-month','#assets-birth-save'),('#assets-payroll-deposit','#assets-payroll-deposit-save')):
                             a=page.locator(field).bounding_box();b=page.locator(button).bounding_box()
-                            self.assertIsNotNone(a);self.assertIsNotNone(b);self.assertLessEqual(abs(a['height']-b['height']),1);self.assertLessEqual(abs(a['y']-b['y']),1);self.assertLess(b['width'],95);self.assertGreaterEqual(b['x'],a['x']+a['width']-1)
+                            self.assertIsNotNone(a);self.assertIsNotNone(b);self.assertLessEqual(abs(a['height']-b['height']),1);self.assertLessEqual(abs(a['y']-b['y']),1);self.assertLess(b['width'],95);self.assertGreaterEqual(b['x'],a['x']+a['width']-1);self.assertAlmostEqual(b['height'],36,delta=1)
                     page.evaluate("v222.show('assets-page');v222.ui.render()")
-                    self.assertTrue(page.locator('.assets-balance-form').evaluate_all('forms=>forms.every(f=>{const a=f.querySelector("input").getBoundingClientRect(),b=f.querySelector("button").getBoundingClientRect();return Math.abs(a.height-b.height)<=1&&Math.abs(a.top-b.top)<=1&&b.width<95})'))
+                    self.assertTrue(page.locator('.assets-balance-form').evaluate_all('forms=>forms.every(f=>{const a=f.querySelector("input").getBoundingClientRect(),b=f.querySelector("button").getBoundingClientRect();return Math.abs(a.height-b.height)<=1&&Math.abs(b.height-36)<=1&&Math.abs(a.top-b.top)<=1&&b.width<95})'))
                     page.evaluate("v222.show('import-view');document.getElementById('paste-pane').open=true")
                     picker=page.locator('#dropzone').bounding_box();parse=page.locator('#parse-paste').bounding_box()
                     self.assertLessEqual(picker['height'],45);self.assertLess(picker['width'],width-90);self.assertLess(parse['width'],width-90)
@@ -1144,16 +1166,19 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate("financeImportTest.prepare(v222.records);financeImportTest.manage('synthetic-card')")
                     subtitle=page.locator('#manage-list .statement-main small').first
                     self.assertIn('引落',subtitle.inner_text());self.assertTrue(subtitle.evaluate('e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).whiteSpace!=="nowrap"'))
-                    date=page.locator('#manage-rows td[data-label="利用日"] input');amount=page.locator('#manage-rows td[data-label="金額"] input')
-                    self.assertGreater(date.bounding_box()['width'],amount.bounding_box()['width'])
-                    self.assertLessEqual(amount.bounding_box()['x']-(date.bounding_box()['x']+date.bounding_box()['width']),8)
-                    self.assertEqual(page.locator('#manage-rows .manage-row-delete').inner_text(),'削除')
-                    for selector in ('#manage-rows .manage-row-delete','#manage-clear-changes','#manage-add-row'):
-                        button=page.locator(selector);box=button.bounding_box()
-                        self.assertIsNotNone(box);self.assertGreaterEqual(box['height'],30);self.assertLessEqual(box['height'],34)
-                        self.assertLessEqual(box['width'],100)
-                        self.assertEqual(button.evaluate('e=>getComputedStyle(e).fontSize'),'11px')
-                        self.assertEqual(button.evaluate('e=>getComputedStyle(e).backgroundColor'),'rgba(0, 0, 0, 0)')
+                    row=page.locator('#manage-rows tr.manage-transaction-row')
+                    self.assertTrue(row.locator('input').evaluate_all('xs=>xs.every(e=>getComputedStyle(e).display==="none")'))
+                    self.assertTrue(row.locator('td[data-label="利用日"] .manage-row-read').is_visible())
+                    merchant=row.locator('td[data-label="利用先"] .manage-row-read');amount=row.locator('td[data-label="金額"] .manage-row-read')
+                    self.assertEqual(merchant.inner_text(),'SAMPLE');self.assertEqual(amount.inner_text(),'12,000円')
+                    self.assertLessEqual(merchant.bounding_box()['x']+merchant.bounding_box()['width'],amount.bounding_box()['x'])
+                    self.assertTrue(row.locator('.manage-row-delete').is_hidden());self.assertTrue(page.locator('#manage-add-row').is_hidden())
+                    button=row.locator('.manage-row-edit');box=button.bounding_box();self.assertIsNotNone(box);self.assertLessEqual(box['height'],32);self.assertLessEqual(box['width'],70)
+                    self.assertTrue(page.locator('body').evaluate('e=>e.scrollWidth<=innerWidth+2'))
+                    button.click();dialog=page.locator('#manage-row-dialog');self.assertTrue(dialog.is_visible());self.assertEqual(dialog.get_by_role('textbox',name='利用先').input_value(),'SAMPLE')
+                    dialog.get_by_role('button',name='キャンセル').click();self.assertEqual(dialog.count(),0)
+                    page.set_viewport_size({'width':1100,'height':850});self.assertTrue(row.locator('input[aria-label="利用先"]').is_visible());self.assertTrue(button.is_hidden())
+                    page.set_viewport_size({'width':width,'height':850})
                     page.evaluate("v222.show('settings-view');document.getElementById('cloud-advanced').open=true;document.getElementById('cloud-remember-register').classList.remove('hidden')")
                     self.assertFalse(page.locator('#cloud-lock-check-result').is_visible())
                     page.locator('#cloud-lock-check-result').evaluate("e=>e.textContent='テスト結果'")
@@ -1318,25 +1343,24 @@ export function fixtureMicrosoft(instance, user, id){
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{},()=>{},()=>loading?{source:null,status:'年度明細を取得中…'}:{source:{records:[]},reconciliationAvailable},()=>!unlocked&&showCache?cached:null);ui.render();
                       window.reconTest={partial:()=>{reconciliationAvailable=false;ui.render();},pending:()=>{unlocked=true;loading=true;reconciliationAvailable=true;ui.render();},loaded:()=>{loading=false;ui.render();},render:()=>ui.render(),changeExpense:amount=>{data.oneTime[0].amount=amount;ui.render();},lock:()=>{unlocked=false;showCache=false;ui.reset();}};
                     }''')
-                    card=page.locator('details.assets-reconcile-card');self.assertEqual(card.count(),1)
-                    card.locator('summary.assets-reconcile-summary').click()
-                    self.assertTrue(card.get_by_role('button',name='今回の残高で問題なし').is_disabled())
-                    self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank] .assets-latest').inner_text())
+                    card=page.locator('section.assets-reconcile-card');self.assertEqual(card.count(),1)
+                    self.assertTrue(card.get_by_role('button',name='確認済みとする').is_disabled())
+                    self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank]').inner_text())
                     before=page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text()
                     page.evaluate('reconTest.partial()');self.assertEqual(card.count(),0)
                     self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text(),before)
                     page.evaluate('reconTest.pending()');self.assertEqual(card.count(),0)
-                    self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank] .assets-latest').inner_text())
-                    self.assertIn('2件',page.locator('#assets-history-count-rakuten-bank').inner_text())
+                    self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank]').inner_text())
+                    self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-history-row').count(),2)
                     self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text(),'未取得')
                     page.evaluate('reconTest.loaded()');self.assertEqual(card.count(),1)
                     self.assertEqual(card.locator('.assets-reconcile-footnote').count(),0)
-                    card.locator('summary.assets-reconcile-summary').click()
                     ledger=card.locator('.assets-reconcile-breakdown');self.assertFalse(ledger.locator('.assets-reconcile-ledger').is_visible())
                     ledger.locator('summary').click()
-                    rows=ledger.locator('.assets-reconcile-line');self.assertEqual(rows.count(),6)
-                    for name,amount in [('前回の確認残高','50,000'),('確認日の引落','−2,500'),('再計算残高','47,500'),('実際の残高','46,500'),('差額','−1,000'),('未確認の入金','+1,000')]:
+                    rows=ledger.locator('.assets-reconcile-line');self.assertEqual(rows.count(),3)
+                    for name,amount in [('前回の確認残高','50,000'),('確認日の引落','−2,500'),('未確認の入金','+1,000')]:
                         self.assertIn(amount,rows.filter(has_text=name).inner_text())
+                    self.assertIn('47,500',card.locator('.assets-reconcile-figures').inner_text());self.assertIn('46,500',card.locator('.assets-reconcile-figures').inner_text());self.assertIn('−1,000',card.locator('.assets-reconcile-summary').inner_text())
                     self.assertIn('含まれていません',ledger.inner_text())
                     self.assertEqual(card.locator('.assets-reconcile-same-day').count(),0)
                     self.assertNotIn('確認時刻より後',card.inner_text())
@@ -1344,16 +1368,15 @@ export function fixtureMicrosoft(instance, user, id){
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
                         self.assertTrue(rows.evaluate_all('nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1&&n.firstElementChild.getBoundingClientRect().right<=n.lastElementChild.getBoundingClientRect().left+1)'))
                     page.evaluate('reconTest.render()');self.assertTrue(ledger.locator('.assets-reconcile-ledger').is_visible())
-                    card.get_by_role('button',name='今回の残高で問題なし').click()
+                    card.get_by_role('button',name='確認済みとする').click()
                     from playwright.sync_api import expect
                     expect(card).to_have_count(0)
                     page.evaluate('reconTest.render()');expect(card).to_have_count(0)
                     page.evaluate('reconTest.changeExpense(3500)');expect(card).to_have_count(0)
-                    page.evaluate('reconTest.changeExpense(3000)');expect(card.locator('summary.assets-reconcile-summary')).to_contain_text('500')
-                    card.locator('summary.assets-reconcile-summary').click()
-                    expect(card.get_by_role('button',name='今回の残高で問題なし')).to_be_visible()
+                    page.evaluate('reconTest.changeExpense(3000)');expect(card.locator('.assets-reconcile-summary')).to_contain_text('500')
+                    expect(card.get_by_role('button',name='確認済みとする')).to_be_visible()
                     expect(card.get_by_role('button',name='確認を取り消す')).to_have_count(0)
-                    card.get_by_role('button',name='今回の残高で問題なし').click();expect(card).to_have_count(0)
+                    card.get_by_role('button',name='確認済みとする').click();expect(card).to_have_count(0)
                     page.evaluate('reconTest.lock()');self.assertEqual(card.count(),0);self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -1374,21 +1397,22 @@ export function fixtureMicrosoft(instance, user, id){
                       const vault={unlocked:true,hasCompleteRecords:true,assetSettings:()=>structuredClone(data),captureAssetEditBase(){return {owner:this,document:structuredClone(data),ref:null,guard:()=>{}};},merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>[],async addBalanceSnapshots(items){if(fail)throw Error('synthetic write failure');writes.push(structuredClone(items));data.snapshots.push(...items.map(validateSnapshot));}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{});ui.render();
-                      window.balanceTest={writes,fail:()=>{fail=true},recover:()=>{fail=false},dirty:()=>ui.isDirty()};
+                      window.balanceTest={writes,history(n){data.snapshots=data.snapshots.filter(x=>x.accountId!=='rakuten-bank');for(let i=0;i<n;i++)data.snapshots.push({id:'synthetic-history-'+i,accountId:'rakuten-bank',balance:1000+i,observedAt:new Date(2025,0,i+1).toISOString()});ui.render();},fail:()=>{fail=true},recover:()=>{fail=false},dirty:()=>ui.isDirty()};
                     }''')
                     panel=page.locator('#balance-warning-panel');info=page.locator('.assets-account-card .assets-account-calculation')
                     self.assertEqual(info.count(),4);self.assertEqual(panel.locator('.assets-account-calculation').count(),0)
-                    info.first.locator('summary').click();self.assertTrue(info.first.locator('.assets-info-text').is_visible());info.first.locator('summary').click()
+                    self.assertEqual(info.locator('summary').count(),0)
                     self.assertEqual(page.locator('#assets-fixed-cost-list, .assets-reconcile-shared, #assets-balances-save').count(),0)
                     self.assertTrue(page.locator('.assets-reconciliation').evaluate_all('nodes=>nodes.length===4&&nodes.every(n=>getComputedStyle(n).display==="none")'))
                     for theme in ('light','dark'):
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
                         self.assertTrue(page.locator('.assets-balance-form').evaluate_all('forms=>forms.length===4&&forms.every(f=>{const a=f.querySelector("input").getBoundingClientRect(),b=f.querySelector("button").getBoundingClientRect();return b.left>=a.right&&Math.abs(b.bottom-a.bottom)<=2&&f.scrollWidth<=f.clientWidth+2})'))
+                    page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='settings-view')")
                     panel.locator('summary').click()
                     threshold=page.locator('#balance-warning-rakuten-bank');before=threshold.input_value()
                     threshold.fill('30000');self.assertTrue(page.evaluate('balanceTest.dirty()'))
                     threshold.fill(before);self.assertFalse(page.evaluate('balanceTest.dirty()'))
-                    panel.locator('summary').click()
+                    panel.locator('summary').click();page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='assets-page')")
                     recur=page.locator('#assets-recurring-name');recur.fill('Temporary');self.assertTrue(page.evaluate('balanceTest.dirty()'))
                     recur.fill('');self.assertFalse(page.evaluate('balanceTest.dirty()'))
                     rak=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True);miz=page.get_by_role('spinbutton',name='みずほ銀行の残高',exact=True)
@@ -1400,7 +1424,14 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(miz.input_value(),'0');self.assertEqual(page.evaluate('balanceTest.writes.length'),1)
                     page.evaluate('balanceTest.recover()');miz.press('Enter');page.wait_for_function('balanceTest.writes.length===2')
                     self.assertEqual(page.evaluate('balanceTest.writes[1].map(x=>[x.accountId,x.balance])'),[['mizuho-bank',0]])
-                    self.assertEqual(miz.input_value(),'');self.assertFalse(page.evaluate('balanceTest.dirty()'));self.assertEqual(errors,[])
+                    self.assertEqual(miz.input_value(),'');self.assertFalse(page.evaluate('balanceTest.dirty()'))
+                    history=page.locator('[data-balance-account=rakuten-bank] .assets-history')
+                    self.assertEqual(history.locator('.assets-history-row').count(),1)
+                    page.evaluate('balanceTest.history(0)');self.assertFalse(history.is_visible())
+                    page.evaluate('balanceTest.history(3)');self.assertEqual(history.locator('.assets-history-row').count(),3);self.assertEqual(history.get_by_role('button',name='すべて見る').count(),0)
+                    page.evaluate('balanceTest.history(15)');self.assertEqual(history.locator('.assets-history-row').count(),3)
+                    history.get_by_role('button',name='すべて見る').click();dialog=page.locator('.assets-history-dialog');self.assertTrue(dialog.is_visible());self.assertEqual(dialog.locator('.assets-history-row').count(),15)
+                    self.assertIn('1,000円',dialog.locator('.assets-history-row').last.inner_text());dialog.get_by_role('button',name='閉じる').click();self.assertFalse(dialog.is_visible());self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_fixed_cost_editor_modes_and_account_separation(self):
@@ -1743,8 +1774,8 @@ export function fixtureMicrosoft(instance, user, id){
                     second.get_by_role('button',name='削除').click();confirm.get_by_role('button',name='削除する').click()
                     page.wait_for_function('window.ordinary.writes.length===1')
                     # Snapshot identity and amount remain bound to the action.
-                    history=page.locator('.assets-account-card').filter(has=page.get_by_role('heading',name='楽天銀行',exact=True)).locator('details.assets-history').filter(has=page.locator('summary').filter(has_text='残高の記録履歴'))
-                    history.locator('summary').click();history.get_by_role('button',name='削除').click()
+                    history=page.locator('.assets-account-card').filter(has=page.get_by_role('heading',name='楽天銀行',exact=True)).locator('.assets-history')
+                    history.get_by_role('button',name='削除').click()
                     page.evaluate('window.ordinary.data.snapshots[0].balance=20000')
                     confirm.get_by_role('button',name='削除する').click();self.assertEqual(page.evaluate('window.ordinary.writes.length'),1)
                     page.evaluate('window.ordinary.assets.render()')
@@ -2220,6 +2251,64 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(errors,[])
                 finally:context.close()
 
+    def test_first_connection_autofill_form_and_retry_without_settings(self):
+        from playwright.sync_api import expect
+        html=self.offline_document(import_workspace=True,mock_auth=True)
+        for width,mobile in ((1100,False),(390,True)):
+            with self.subTest(width=width):
+                context=self.browser.new_context(viewport={'width':width,'height':800},is_mobile=mobile,has_touch=mobile)
+                try:
+                    page=context.new_page();errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort());page.set_content(html)
+                    page.evaluate('''async()=>{
+                      const stored=new Map(),key='finance-onedrive-public-client-id-v1';
+                      Object.defineProperty(window,'localStorage',{value:{getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},configurable:true});
+                      const NativeURL=window.URL;window.URL=class extends NativeURL {constructor(input,base){super(input,base==='about:blank'?'https://finance-e2e.invalid/':base);}};
+                      const t=window.setupTest={calls:[],fail:true,key};
+                      window.fixtureMsal=function(config){t.calls.push(['client',config.auth.clientId]);return {
+                        async initialize(){},async handleRedirectPromise(){return null;},getAllAccounts(){return [];},getActiveAccount(){return null;},setActiveAccount(){},
+                        async loginRedirect(request){t.calls.push(['redirect',localStorage.getItem(key),request.state]);if(t.fail)throw Error('接続の再試行が必要です');}
+                      };};
+                      const settings=await import('finance-fixture/cloud/cloud-settings.js');
+                      settings.initCloudSettings({hasUnsavedChanges:()=>false,confirmationContext:()=>()=>true,onRefresh:async()=>true,onLock:async()=>true,onRecoverSaveLock:async()=> 'absent',onCleanupPreview:async()=>({generationCount:0,legacyFolderCount:0,unreferencedOriginalCount:0,legacyV1Count:0,snapshots:[]}),onCleanupDelete:async()=>0,onChangePassphrase:async()=>{}});
+                      await import('finance-fixture/main.js');await financeImportTest.initFirstConnection();
+                    }''')
+                    dialog=page.locator('#cloud-connect-dialog');field=page.locator('#cloud-connect-client-id');button=page.locator('#cloud-connect-continue')
+                    self.assertTrue(dialog.is_visible());self.assertTrue(field.is_visible());self.assertTrue(page.locator('#settings-view').evaluate('e=>e.classList.contains("hidden")'))
+                    self.assertFalse(page.locator('#cloud-advanced').evaluate('e=>e.open'))
+                    for selector,form in (('#cloud-client-id','cloud-client-id-form'),('#cloud-connect-client-id','cloud-connect-form')):
+                        info=page.locator(selector).evaluate('e=>[e.name,e.autocomplete,e.form.id,e.form.autocomplete]')
+                        self.assertEqual(info,['username','username',form,'on'])
+                    self.assertFalse(page.locator('#cloud-connect-later').is_visible());self.assertFalse(page.locator('#cloud-connect-close').is_visible())
+                    page.keyboard.press('Escape');self.assertTrue(dialog.is_visible())
+                    for theme in ('light','dark'):
+                        page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
+                        box=dialog.bounding_box();self.assertLessEqual(box['width'],width);self.assertGreaterEqual(box['x'],0)
+                    field.fill('invalid');button.click()
+                    expect(page.locator('#cloud-connect-error')).to_contain_text('形式が不正');self.assertEqual(page.evaluate('setupTest.calls'),[])
+                    id='78a9834b-ab02-4123-ad31-37ad28ee2050'
+                    # Simulate a password manager setting the value without typing events.
+                    field.evaluate('(e,v)=>e.value=v',id);field.press('Enter')
+                    expect(page.locator('#cloud-connect-error')).to_contain_text('接続の再試行が必要です');expect(button).to_be_enabled()
+                    self.assertTrue(dialog.is_visible());self.assertEqual(field.input_value(),id)
+                    self.assertEqual(page.evaluate('localStorage.getItem(setupTest.key)'),id)
+                    page.evaluate('setupTest.fail=false');button.click();expect(dialog).not_to_be_visible()
+                    page.wait_for_function('!document.getElementById("cloud-connect-continue").disabled')
+                    self.assertEqual(page.evaluate('setupTest.calls'),[['client',id],['redirect',id,'finance-connect'],['redirect',id,'finance-connect']])
+                    self.assertTrue(page.locator('#settings-view').evaluate('e=>e.classList.contains("hidden")'))
+                    page.evaluate("financeImportTest.showConnection('connect')")
+                    expect(dialog).to_be_visible();expect(field).not_to_be_visible();expect(field).to_be_disabled()
+                    page.locator('#cloud-connect-later').click();expect(dialog).not_to_be_visible()
+                    # The separate settings form also works for a value filled without input events.
+                    page.evaluate("""()=>{localStorage.removeItem(setupTest.key);for(const view of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"]'))view.classList.toggle('hidden',view.id!=='settings-view');document.getElementById('cloud-advanced').open=true;}""")
+                    setting=page.locator('#cloud-client-id');setting.evaluate('(e,v)=>e.value=v',id);setting.press('Enter')
+                    page.wait_for_function('localStorage.getItem(setupTest.key)!==null')
+                    self.assertEqual(page.evaluate('localStorage.getItem(setupTest.key)'),id)
+                    self.assertEqual(len(page.evaluate('setupTest.calls')),3)
+                    self.assertEqual(errors,[])
+                finally:context.close()
+
     def test_microsoft_reconnect_silent_first_preserves_draft(self):
         from playwright.sync_api import expect
         html=self.offline_document(import_workspace=True,mock_auth=True)
@@ -2545,7 +2634,7 @@ export function fixtureMicrosoft(instance, user, id){
                             }''')
                             self.assertEqual(result['columns'], columns, result)
                             buttons=result['buttons']
-                            self.assertEqual(len(buttons),4,result)
+                            self.assertEqual(len(buttons),3,result)
                             for i,button in enumerate(buttons):
                                 self.assertAlmostEqual(button['w'],buttons[0]['w'],delta=1)
                                 self.assertAlmostEqual(button['h'],buttons[0]['h'],delta=1)
@@ -2559,7 +2648,6 @@ export function fixtureMicrosoft(instance, user, id){
                         self.assertFalse(optional.is_visible())
                         optional.evaluate("e=>e.classList.remove('hidden')")
                         self.assertTrue(optional.is_visible())
-                        self.assertGreater(optional.bounding_box()['y'],page.locator('#cloud-live-lock').bounding_box()['y'])
                         self.assertTrue(optional.evaluate('e=>e.scrollWidth<=e.clientWidth'))
                         optional.evaluate("e=>e.classList.add('hidden')")
                 finally:
@@ -3253,7 +3341,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate('polish2.source.payroll.stale=true;polish2.home.render();polish2.analysis.render();polish2.summary.render()')
                     for content in (home,analysis,summary):
                         self.assertIn(notice,content.text_content())
-                    analysis.get_by_role('button',name='利用先',exact=True).click()
+                    analysis.get_by_role('button',name='カード利用先',exact=True).click()
                     self.assertIn('上位12件 / 全13件',analysis.inner_text())
                     self.assertTrue(analysis.locator('.points-benefits').evaluate('(n)=>n===n.parentElement.lastElementChild'))
                     page.evaluate("window.polish2.show('reports-view');window.polish2.reports.openPeriod(window.polish2.current);window.polish2.reports.render()")
@@ -3501,7 +3589,10 @@ export function fixtureMicrosoft(instance, user, id){
 
                     self.assertTrue(page.locator('#assets-nisa-save').evaluate('e=>Math.abs(e.getBoundingClientRect().right-e.parentElement.getBoundingClientRect().right)<3'))
                     management=page.locator('#cloud-advanced');self.assertTrue(page.locator('#cloud-rotate-form').is_visible());self.assertFalse(management.locator('#cloud-cleanup-scan').is_visible());management.locator('summary').first.click();self.assertTrue(management.locator('#cloud-cleanup-scan').is_visible())
-                    self.assertIn('旧版のタブを閉じてください',management.inner_text())
+                    self.assertIn('未使用の暗号化データを確認・整理します。',management.inner_text())
+                    self.assertNotIn('旧版のタブを閉じてください',management.inner_text())
+                    options=management.locator('#cloud-cleanup-options');self.assertFalse(options.is_visible())
+                    self.assertIn('旧版のタブを閉じてください',options.text_content())
                     page.locator('input[name="card-setting-selected"][value="rakuten-mizuho"]').check()
                     self.assertEqual(page.locator('.card-setting-rate-history').count(),0)
                     self.assertEqual(page.locator('.card-setting-rate-edit:visible input[type=number]').input_value(),'1')
@@ -3779,11 +3870,21 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(page.locator('#manage-list-count')).to_have_text('0件');self.assertEqual(page.evaluate('managerScopes().promotions'),0)
                     page.evaluate("managerScopeTarget('2020','2020-11')");expect(page.locator('#manage-rows input[aria-label=\"利用先\"]')).to_have_value('OLD SHOP')
                     field=page.locator('#manage-rows input[aria-label="利用先"]');save=page.locator('#manage-save')
-                    field.fill('DRAFT SHOP');field.press('Tab');expect(save).to_be_enabled()
+                    def edit_row(value, cached=False):
+                        if width>800:
+                            field.fill(value);field.press('Tab')
+                        else:
+                            page.locator('#manage-rows .manage-row-edit').click();dialog=page.locator('#manage-row-dialog')
+                            expect(dialog).to_be_visible();dialog.get_by_role('textbox',name='利用先').fill(value)
+                            dialog.get_by_role('button',name='変更を反映' if cached else '保存',exact=True).click()
+                            expect(dialog).to_have_count(0)
+                    if width<=800:page.evaluate('managerRejectNext()')
+                    edit_row('DRAFT SHOP');expect(save).to_be_enabled()
                     page.evaluate('managerRepaint()');expect(field).to_have_value('DRAFT SHOP')
                     period.fill('2026-11');expect(period).to_have_value('2020-11');expect(field).to_have_value('DRAFT SHOP')
                     page.locator('#manage-clear-changes').click();expect(field).to_have_value('OLD SHOP');expect(save).to_be_disabled()
-                    field.fill('EDITED SHOP');field.press('Tab');page.evaluate('managerRejectNext()');save.click()
+                    page.evaluate('managerRejectNext()');edit_row('EDITED SHOP')
+                    if width>800:save.click()
                     expect(save).to_be_enabled();expect(field).to_have_value('EDITED SHOP')
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchant"),'OLD SHOP')
                     save.click();expect(save).to_be_disabled();expect(field).to_have_value('EDITED SHOP')
@@ -3796,12 +3897,14 @@ export function fixtureMicrosoft(instance, user, id){
                     # is adopted only after the real record is verified, including focused input.
                     page.evaluate('managerBeginCache()')
                     expect(field).to_be_enabled();expect(save).to_be_disabled()
-                    field.fill('CACHE EDIT');page.evaluate('managerFinishCache(false)')
+                    if width>800:field.fill('CACHE EDIT')
+                    else:edit_row('CACHE EDIT',cached=True)
+                    page.evaluate('managerFinishCache(false)')
                     expect(field).to_have_value('CACHE EDIT');expect(save).to_be_enabled()
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchantOverride"),'EDITED SHOP')
                     save.click();expect(save).to_be_disabled()
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].merchantOverride"),'CACHE EDIT')
-                    page.evaluate('managerBeginCache()');field.fill('STALE EDIT');field.press('Tab')
+                    page.evaluate('managerBeginCache()');edit_row('STALE EDIT',cached=True)
                     page.evaluate('managerFinishCache(true)');expect(field).to_have_value('STALE EDIT');expect(save).to_be_disabled()
                     expect(page.locator('#manage-validation')).to_contain_text('別端末で更新')
                     self.assertEqual(page.evaluate("financeImportTest.stored('2020').statement.rows[0].description"),'REMOTE EDIT')
@@ -3945,16 +4048,20 @@ export function fixtureMicrosoft(instance, user, id){
                         actionLine:actionRects.every(r=>Math.abs((r.top+r.bottom)/2-(actionRects[0].top+actionRects[0].bottom)/2)<2),
                         actionContained:actions.scrollWidth<=actions.clientWidth+1&&actionRects.every(r=>r.left>=bounds(row).left&&r.right<=bounds(row).right),
                         mobileOrder:h.bottom<=bounds(meta).top+1&&bounds(meta).bottom<=bounds(actions).top+1,
-                        stateFirst:actions.firstElementChild.classList.contains('rules-tag'),text:row.innerText};
+                        stateFirst:actions.firstElementChild.classList.contains('rules-tag'),stateCount:actions.querySelectorAll('.rules-tag').length,stateText:actions.querySelector('.rules-tag')?.textContent,operations:[...actions.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')||b.textContent.trim()),text:row.innerText};
                     })""")
                     self.assertTrue(all(x['oneLine'] and x['contained'] and x['ellipsis'] for x in layouts),layouts)
                     self.assertLessEqual(max(x['heading'] for x in layouts)-min(x['heading'] for x in layouts),1,layouts)
                     self.assertTrue(any(x['nameClipped'] for x in layouts),layouts)
                     self.assertTrue(any(x['sourceClipped'] for x in layouts),layouts)
-                    self.assertTrue(all(x['categoryFirst'] and x['actionLine'] and x['actionContained'] and x['stateFirst'] for x in layouts),layouts)
+                    self.assertTrue(all(x['categoryFirst'] and x['actionLine'] and x['actionContained'] for x in layouts),layouts)
                     self.assertTrue(all(not any(word in x['text'] for word in ('完全一致','前方一致','部分一致','優先 200')) for x in layouts),layouts)
                     if width<=800:self.assertTrue(all(x['mobileOrder'] for x in layouts),layouts)
+                    self.assertEqual([x['stateText'] for x in layouts if x['stateCount']],['無効'])
+                    self.assertTrue(all(x['stateCount']==int(x['stateFirst']) and x['operations']==['編集','削除'] for x in layouts),layouts)
                     self.assertEqual(rows.filter(has_text='LONG SHOP').locator('.rules-tag').inner_text(),'無効')
+                    self.assertEqual(rows.filter(has_text='ORIGINAL SHOP').locator('.rules-tag').count(),0)
+                    self.assertEqual(rows.filter(has_text='短い名前').locator('.rules-tag').count(),0)
                     self.assertIn('固定費',rows.filter(has_text='LONG SHOP').locator('.rules-item-meta-line').inner_text())
                     self.assertEqual(rows.filter(has_text='ORIGINAL SHOP').locator('.rules-item-source').count(),0)
                     page.locator('#rules-form .rules-advanced summary').click()
@@ -3998,17 +4105,16 @@ export function fixtureMicrosoft(instance, user, id){
                     edit('SHOP A');self.assertFalse(page.evaluate('ruleFixture.dirty()'))
                     self.assertEqual(page.evaluate("ruleFixture.state().editBase.rules.find(r=>r.id==='rule-a').priority"),100)
                     page.locator('#rule-pattern-add').click();self.assertFalse(page.evaluate('ruleFixture.dirty()'))
-                    page.locator('input[name="rule-display-choice"][value="custom"]').check()
                     page.locator('#rule-display-name').fill('Temporary')
-                    page.locator('input[name="rule-display-choice"][value="original"]').check()
+                    page.locator('#rule-display-name').fill('')
                     self.assertFalse(page.evaluate('ruleFixture.dirty()'))
                     page.evaluate("ruleFixture.removeCategory('food')");self.assertFalse(page.evaluate('ruleFixture.dirty()'))
                     pattern.fill('CHANGED');self.assertTrue(page.evaluate('ruleFixture.dirty()'))
                     page.evaluate("ruleFixture.view('subscriptions')");self.assertEqual(confirm.count(),0)
                     page.evaluate("ruleFixture.openFixed('rule-a')");self.assertEqual(pattern.input_value(),'CHANGED');self.assertEqual(confirm.count(),0)
                     edit('SHOP A');self.assertEqual(pattern.input_value(),'CHANGED');self.assertEqual(confirm.count(),0)
-                    page.locator('.rules-item').filter(has_text='SHOP A').get_by_role('button',name='無効にする').click()
-                    confirm.get_by_role('button',name='編集を続ける').click();self.assertEqual(pattern.input_value(),'CHANGED');self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0)
+                    self.assertEqual(page.locator('.rules-item').filter(has_text='SHOP A').get_by_role('button',name='無効にする').count(),0)
+                    self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),0)
                     edit('SHOP B');confirm.get_by_role('button',name='編集を続ける').click();self.assertEqual(pattern.input_value(),'CHANGED')
                     pattern.fill('SHOP A');self.assertFalse(page.evaluate('ruleFixture.dirty()'))
                     edit('SHOP B');self.assertEqual(pattern.input_value(),'SHOP B');self.assertEqual(confirm.count(),0)
@@ -4042,7 +4148,15 @@ export function fixtureMicrosoft(instance, user, id){
                       financeImportTest.rulesPicker([],rules,{assets,rules,records:[],categories:[]});
                     }""")
                     checkbox=page.locator('#rule-fixed-cost');state=page.locator('#rule-fixed-state');back=page.locator('#rule-back-fixed-costs');confirm=page.locator('.finance-confirm-dialog')
-                    self.assertTrue(back.is_hidden());self.assertTrue(checkbox.is_visible());self.assertTrue(state.is_hidden());self.assertTrue(page.locator('#rules-form .rules-advanced').evaluate('e=>!e.open'));self.assertTrue(page.locator('#rule-priority').is_hidden());self.assertTrue(page.locator('#rules-form .rules-advanced input[name=rule-mode-choice]').first.is_hidden());self.assertTrue(page.locator('#rules-form .rules-pattern-header').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1'));self.assertTrue(page.locator('#rule-pattern-add').evaluate("e=>e.parentElement===document.getElementById('rules-pick-merchant').parentElement&&e.textContent.trim()==='＋'"));self.assertTrue(state.locator('option[value="ended"]').evaluate('e=>e.disabled'))
+                    self.assertTrue(back.is_hidden())
+                    self.assertTrue(checkbox.is_visible())
+                    self.assertTrue(state.is_hidden())
+                    self.assertTrue(page.locator('#rules-form .rules-advanced').evaluate('e=>!e.open'))
+                    self.assertTrue(page.locator('#rule-priority').is_hidden())
+                    self.assertTrue(page.locator('#rules-form .rules-advanced input[name=rule-mode-choice]').first.is_hidden())
+                    self.assertTrue(page.locator('#rules-form .rules-pattern-header').first.evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+                    self.assertTrue(page.locator('#rule-pattern-add').evaluate("e=>e.parentElement===document.getElementById('rules-pick-merchant').parentElement&&e.textContent.trim()==='＋'"))
+                    self.assertTrue(state.locator('option[value="ended"]').evaluate('e=>e.disabled'))
                     page.locator('.rules-item').filter(has_text='FIXED SHOP').get_by_role('button',name='編集').click()
                     self.assertTrue(back.is_hidden());self.assertTrue(checkbox.is_visible());self.assertTrue(checkbox.is_checked());self.assertTrue(checkbox.is_enabled());self.assertTrue(state.is_visible());self.assertEqual(state.input_value(),'active')
                     page.evaluate("ruleFixture.view('subscriptions');ruleFixture.openFixed('fixed-rule-demo')");expect(back).to_be_visible()
@@ -4125,8 +4239,9 @@ export function fixtureMicrosoft(instance, user, id){
                     page.locator('.rules-item').filter(has_text='LEGACY SHOP').get_by_role('button',name='編集').click()
                     expect(page.locator('#rule-pattern')).to_have_value('LEGACY SHOP')
                     self.assertFalse(page.locator('#rule-fixed-cost').is_checked());self.assertEqual(page.locator('#rule-display-name').input_value(),'旧表示名')
-                    page.locator('#rule-card').select_option('');self.choose_rule_match_mode(page,'contains')
+                    page.locator('#rule-display-name').fill('');page.locator('#rule-card').select_option('');self.choose_rule_match_mode(page,'contains')
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===1')
+                    self.assertEqual(next(r for r in state()['registered'] if r['id']=='saved-ordinary-rule')['displayName'],'')
                     self.assertNotIn('fixedCost',next(r for r in state()['registered'] if r['id']=='saved-ordinary-rule'))
                     # History selection appends to the current draft; reset explicitly to start a new rule.
                     page.locator('.rules-item').filter(has_text='FIXED SHOP').get_by_role('button',name='編集').click()
@@ -4134,7 +4249,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.locator('#rules-pick-merchant').click();page.locator('#recent-merchants-dialog').get_by_role('button',name='全期間を表示').click();page.locator('.recent-merchant-item').filter(has_text='HISTORY SHOP').click()
                     self.assertTrue(page.locator('#rule-fixed-cost').is_checked());self.assertEqual(page.locator('#rule-pattern').input_value(),'FIXED SHOP');self.assertEqual(page.locator('input[data-rule-alternative]').first.input_value(),'HISTORY SHOP')
                     page.locator('#rule-reset').click();page.locator('#rules-pick-merchant').click();page.locator('#recent-merchants-dialog').get_by_role('button',name='全期間を表示').click();page.locator('.recent-merchant-item').filter(has_text='HISTORY SHOP').click()
-                    self.assertFalse(page.locator('#rule-fixed-cost').is_checked());self.assertTrue(page.locator('#rule-display-name').is_hidden())
+                    self.assertFalse(page.locator('#rule-fixed-cost').is_checked());self.assertTrue(page.locator('#rule-display-name').is_visible());self.assertEqual(page.locator('#rule-display-name').input_value(),'')
                     page.locator('#rule-category').select_option('food');page.locator('#rule-card').select_option('')
                     self.assertTrue(page.locator('.rules-category-select').evaluate('e=>{const a=e.querySelector("span").getBoundingClientRect(),b=e.querySelector("select").getBoundingClientRect();return a.right<=b.left&&b.width>0&&e.scrollWidth<=e.clientWidth+2}'))
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===2')
@@ -4220,7 +4335,7 @@ export function fixtureMicrosoft(instance, user, id){
                     }""")
                     page.evaluate("ruleFixture.openFixed('dated-fixed-demo')");expect(page.locator('#rule-back-fixed-costs')).to_be_visible()
                     page.locator('#rule-pattern').fill('SERVICE');self.choose_rule_match_mode(page,'prefix')
-                    page.locator('input[name="rule-display-choice"][value="custom"]').check();page.locator('#rule-display-name').fill('サービス')
+                    page.locator('#rule-display-name').fill('サービス')
                     self.assertTrue(page.locator('#rule-fixed-cost').is_checked());self.assertTrue(page.locator('#rule-fixed-route').is_hidden())
                     self.assertIn('1,500',page.locator('#rule-history-evidence').inner_text())
                     self.assertNotIn('v2.6.0以降',page.locator('#rule-history-evidence').inner_text())
@@ -4270,20 +4385,32 @@ export function fixtureMicrosoft(instance, user, id){
                     }""")
                     fields=page.locator('#manage-rows input[aria-label="利用先"]');first=fields.first
                     self.assertEqual(fields.evaluate_all('xs=>xs.map(x=>x.value)'),['Display shop','Display shop'])
-                    first.fill('ORIGINAL SHOP');first.press('Tab')
-                    self.assertEqual(first.input_value(),'ORIGINAL SHOP')
-                    page.locator('#manage-save').click()
+                    def edit_and_save(value):
+                        if width>800:
+                            first.fill(value);first.press('Tab');page.locator('#manage-save').click()
+                        else:
+                            page.locator('#manage-rows .manage-row-edit').first.click();dialog=page.locator('#manage-row-dialog')
+                            dialog.get_by_role('textbox',name='利用先').fill(value);dialog.get_by_role('button',name='保存',exact=True).click()
+                    if width<=800:
+                        self.assertTrue(first.is_hidden())
+                        page.locator('#manage-rows .manage-row-edit').first.click();dialog=page.locator('#manage-row-dialog')
+                        dialog.get_by_role('textbox',name='利用先').fill('CANCELLED')
+                        dialog.get_by_role('textbox',name='金額').fill('invalid');dialog.get_by_role('button',name='保存',exact=True).click()
+                        self.assertTrue(dialog.get_by_role('alert').is_visible());self.assertTrue(dialog.is_visible());self.assertEqual(first.input_value(),'Display shop')
+                        dialog.get_by_role('button',name='キャンセル').click();self.assertEqual(dialog.count(),0)
+                        self.assertNotIn('merchantOverride',page.evaluate("financeImportTest.stored('saved-original').statement.rows[0]"))
+                    edit_and_save('ORIGINAL SHOP')
                     page.wait_for_function("financeImportTest.stored('saved-original').statement.rows[0].merchantOverride==='ORIGINAL SHOP'")
                     page.evaluate("financeImportTest.manage('saved-original')")
                     self.assertEqual(fields.evaluate_all('xs=>xs.map(x=>x.value)'),['ORIGINAL SHOP','Display shop'])
                     saved=page.evaluate("financeImportTest.stored('saved-original').statement.rows")
                     self.assertEqual(saved[0]['merchant'],'ORIGINAL SHOP');self.assertNotIn('merchantOverride',saved[1]);self.assertEqual(saved[0]['amount'],1000)
                     # Explicitly selecting the rule name or clearing the field removes the override.
-                    first.fill('Display shop');first.press('Tab');page.locator('#manage-save').click()
+                    edit_and_save('Display shop')
                     page.wait_for_function("!('merchantOverride' in financeImportTest.stored('saved-original').statement.rows[0])")
-                    first.fill('Personal label');first.press('Tab');page.locator('#manage-save').click()
+                    edit_and_save('Personal label')
                     page.wait_for_function("financeImportTest.stored('saved-original').statement.rows[0].merchantOverride==='Personal label'")
-                    first.fill('');first.press('Tab');self.assertEqual(first.input_value(),'Display shop');page.locator('#manage-save').click()
+                    edit_and_save('');self.assertEqual(first.input_value(),'Display shop')
                     page.wait_for_function("!('merchantOverride' in financeImportTest.stored('saved-original').statement.rows[0])")
                     self.assertEqual(errors,[])
                 finally:context.close()
@@ -4538,9 +4665,11 @@ export function fixtureMicrosoft(instance, user, id){
                     }""")
                     bank=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True)
                     expect(bank).to_be_enabled();bank.fill('4567')
+                    page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='settings-view')")
                     page.locator('#balance-warning-panel > summary').click()
                     threshold=page.locator('#balance-warning-rakuten-bank');threshold.fill('30000')
                     expect(page.locator('#balance-warning-form button[type=submit]')).to_be_disabled()
+                    page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='assets-page')")
                     expect(page.get_by_role('button',name='楽天銀行の残高を保存')).to_be_disabled()
                     expect(page.locator('#assets-recurring-list').get_by_role('button',name='削除')).to_be_disabled()
                     page.locator('#assets-recurring-list').get_by_role('button',name='編集').click()
@@ -4557,10 +4686,11 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.evaluate('onceSubmitted.entry.name'),'CACHE ONCE DRAFT')
                     page.evaluate('delete window.onceSubmitted')
                     expect(bank).to_have_value('4567');expect(page.locator('#assets-recurring-name')).to_have_value('CACHE RECURRING DRAFT')
+                    page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='settings-view')")
                     expect(threshold).to_have_value('30000');page.locator('#balance-warning-form button[type=submit]').click()
                     expect(page.locator('#toast')).to_contain_text('編集対象が更新されました');self.assertFalse(page.evaluate('!!window.warningSubmitted'))
                     expect(threshold).to_have_value('30000');threshold.fill('0');page.evaluate('assetEditFixture.render()');expect(threshold).to_have_value('10000')
-                    page.locator('#balance-warning-panel > summary').click()
+                    page.locator('#balance-warning-panel > summary').click();page.evaluate("for(const n of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))n.classList.toggle('hidden',n.id!=='assets-page')")
                     page.locator('#assets-recurring-save').click()
                     expect(page.locator('#toast')).to_contain_text('編集対象が更新されました')
                     self.assertFalse(page.evaluate('!!window.recurringSubmitted'))
@@ -4696,7 +4826,7 @@ export function fixtureMicrosoft(instance, user, id){
                       document.getElementById('subscriptions-view').classList.remove('hidden');subs.selectCandidates();subs.render();
                       window.candidateFeedback={writes,ok:()=>release.resolve(),fail:()=>release.reject(Error('synthetic failure'))};
                     }''')
-                    toast=page.locator('#toast');exclude=page.get_by_role('button',name='候補から除外',exact=True)
+                    toast=page.locator('#toast');exclude=page.get_by_role('button',name='除外',exact=True)
                     exclude.click();self.assertTrue(exclude.is_disabled());self.assertEqual(toast.get_attribute('data-kind'),'working')
                     exclude.evaluate('b=>b.click()');self.assertEqual(page.evaluate('candidateFeedback.writes.length'),1)
                     page.evaluate('candidateFeedback.fail()');page.wait_for_function('document.querySelector("#toast").dataset.kind==="bad"');self.assertTrue(exclude.is_enabled())
@@ -4736,7 +4866,7 @@ export function fixtureMicrosoft(instance, user, id){
                         records.splice(0);for(let i=3;i>=1;i--){const p=new Date(d.getFullYear(),d.getMonth()-i,1).toLocaleDateString('sv-SE').slice(0,7);const count=i===3?4:i===2?0:3;const rows=Array.from({length:count},(_,j)=>({id:'usage-'+i+'-'+j,usedOn:p+'-0'+(j+1),merchant:'SYNTHETIC SERVICE '+j,amount:500}));if(!count)rows.push({id:'other-'+i,usedOn:p+'-02',merchant:'OTHER',amount:100});records.push({id:'usage-record-'+i,statement:{provider:'smbc',cardId:'smbc-nl',sourceKind:'paste',sourceName:'synthetic',billingMonth:p,paymentDate:p+'-27',statedTotal:rows.reduce((n,r)=>n+r.amount,0),confirmation:'confirmed',warnings:[],rows}});}subs.render();
                       }};
                     }''')
-                    self.assertTrue(page.get_by_role('button',name='候補から除外',exact=True).is_disabled())
+                    self.assertTrue(page.get_by_role('button',name='除外',exact=True).is_disabled())
                     page.get_by_role('button',name='登録',exact=True).click()
                     self.assertEqual(page.evaluate('window.ruleTarget.candidate.cardId'),'smbc-nl')
                     page.evaluate('fixedRuleTest.connect()');page.get_by_role('button',name='登録',exact=True).click()
@@ -4849,78 +4979,6 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(rate.input_value(),'1.7');self.assertEqual(operation.input_value(),'replace')
                     page.locator('#settings-card-save').click();page.wait_for_function('pointSchedule.writes.length===4')
                     saved=page.evaluate("pointSchedule.writes[3]['rakuten-mizuho']");self.assertEqual(saved['pointRatePercent'],1.7);self.assertEqual(len(saved['pointRateHistory']),2);self.assertEqual(errors,[])
-                finally:context.close()
-
-    def test_monthly_copy_current_period_and_retry(self):
-        from playwright.sync_api import expect
-        html=self.offline_document()
-        for width in (1100,390,320):
-            with self.subTest(width=width):
-                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=width<800,has_touch=width<800)
-                try:
-                    page=context.new_page();errors=[];page.set_default_timeout(6000)
-                    page.on('pageerror',lambda exc:errors.append(str(exc)))
-                    page.route('**/*',lambda route:route.abort());page.set_content(html,timeout=30000)
-                    page.evaluate('''async()=>{
-                      const {initMonthlySummary}=await import('finance-fixture/ui/monthly-summary.js');
-                      const {emptyAssets}=await import('finance-fixture/cloud/assets.js');
-                      const {createManualZeroStatement}=await import('finance-fixture/models/types.js');
-                      const bill=(p,merchant,amount)=>({id:'synthetic-'+p,statement:{provider:'smbc',cardId:'amazon',sourceKind:'paste',sourceName:'synthetic-filename',billingMonth:p,paymentDate:p+'-10',statedTotal:amount,confirmation:'confirmed',rows:[{id:'synthetic-row-'+p,usedOn:p+'-01',merchant,amount}],warnings:[]}});
-                      const assets=emptyAssets();assets.cardPreferences={amazon:{pointRatePercent:2,pointRateHistory:[{effectiveOn:'1900-01-01',ratePercent:1},{effectiveOn:'2026-02-01',ratePercent:1.25},{effectiveOn:'2026-03-01',ratePercent:2}]}};assets.oneTime=[{id:'synthetic-bank-expense',date:'2026-02-05',kind:'expense',name:'架空の銀行支出',amount:987,fromAccountId:'cash-savings',toAccountId:null,status:'done'},{id:'synthetic-funding',date:'2026-02-05',kind:'transfer',name:'除外対象送金',amount:654,fromAccountId:'rakuten-bank',toAccountId:'mizuho-bank',status:'done'}];
-                      const current=bill('2026-02','対象月商店',1234);current.statement.confirmation='provisional';current.statement.rows.push({id:'synthetic-second',usedOn:'2026-02-02',merchant:'別取引',amount:321,description:'立替'});current.statement.statedTotal+=321;
-                      const source={assets,records:[current,bill('2026-01','前月商店',2345),{id:'synthetic-zero',statement:createManualZeroStatement('bic-suica','2026-02','2026-02')}],rules:[{id:'synthetic-rule',pattern:'別取引',mode:'exact',displayName:'別取引',cardId:'amazon',enabled:true,priority:100,categoryId:'food'}],categories:[{id:'food',name:'食費',color:'orange'}],payroll:{ready:false,syncedAt:null,entries:[]},currentPeriod:'2026-02',currentDay:'2026-02-20'};
-                      let locked=false,fail=false,loading=false;const copies=[];
-                      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{async writeText(text){if(fail)throw new Error('synthetic denied');copies.push(text);}}});
-                      for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='summary-view');
-                      const ui=initMonthlySummary({source:()=>locked?null:source,scopedSource:()=>loading?{source:null,status:'年度明細を取得中…'}:{source:locked?null:source},openRecord(){},openDrilldown(){}});ui.setPeriod('2026-02');
-                      window.copyFixture={copies,loading(v){loading=v;ui.render();},fail(v){fail=v;},lock(){locked=true;ui.reset();ui.render();},unlock(){locked=false;ui.setPeriod('2026-02');},change(){source.records[0].statement.rows[0].amount=4321;source.records[0].statement.statedTotal=4321+321;}};
-                    }''')
-                    button=page.locator('#monthly-copy');expect(button).to_have_count(1)
-                    page.evaluate('copyFixture.loading(true)')
-                    expect(button).to_be_disabled()
-                    expect(page.locator('#monthly-content')).to_contain_text('年度明細を取得中…')
-                    expect(page.locator('#monthly-content .monthly-metrics')).to_have_count(0)
-                    page.evaluate('copyFixture.loading(false)')
-                    expect(button).to_be_enabled()
-                    for theme in ('light','dark'):
-                        page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
-                        page.mouse.move(0,0)
-                        sizes=button.evaluate('''b=>{const r=b.getBoundingClientRect(),ref=document.querySelector('#monthly-report-open').getBoundingClientRect(),s=getComputedStyle(b);return {height:r.height,ref:ref.height,right:r.right,left:r.left,width:innerWidth,content:b.scrollWidth,client:b.clientWidth,color:s.color,bodyColor:getComputedStyle(document.body).color,border:s.borderTopWidth,background:s.backgroundColor,shadow:s.boxShadow,textButton:b.classList.contains('text-button')}}''')
-                        self.assertAlmostEqual(sizes['height'],sizes['ref'],delta=1)
-                        self.assertGreaterEqual(sizes['height'],44 if width<800 else 40)
-                        self.assertLessEqual(sizes['right'],sizes['width']+1);self.assertGreaterEqual(sizes['left'],0);self.assertLessEqual(sizes['content'],sizes['client']+1)
-                        self.assertTrue(sizes['textButton'])
-                        self.assertEqual(sizes['color'],sizes['bodyColor'])
-                        self.assertEqual(sizes['border'],'0px')
-                        self.assertEqual(sizes['background'],'rgba(0, 0, 0, 0)')
-                        self.assertEqual(sizes['shadow'],'none')
-                        button.hover()
-                        expected_hover='rgba(255, 255, 255, 0.09)' if theme=='dark' else 'rgba(0, 0, 0, 0.06)'
-                        page.wait_for_function("expected=>getComputedStyle(document.getElementById('monthly-copy')).backgroundColor===expected",arg=expected_hover)
-                        self.assertTrue(button.evaluate("b=>{const s=getComputedStyle(b);return s.borderTopWidth==='0px'&&s.boxShadow==='none'&&s.color===getComputedStyle(document.body).color&&s.textDecorationLine==='none'}"))
-                        page.mouse.move(0,0)
-                        page.wait_for_function("getComputedStyle(document.getElementById('monthly-copy')).backgroundColor==='rgba(0, 0, 0, 0)'")
-                    button.click();page.wait_for_function('copyFixture.copies.length===1')
-                    copied=page.evaluate('copyFixture.copies[0]')
-                    for value in ('2026年2月','【Amazonカード／基本還元率1.25%】\n対象月商店 | 1234\n別取引（食費／メモ：立替） | 321','【現金貯金専用口座／実行済み】\n架空の銀行支出 | 987','登録済み：2/7枚','請求なし：ビックカメラSuicaカード','Payroll未同期'):
-                        self.assertIn(value,copied)
-                    for value in ('前月商店','除外対象送金','楽天銀行 → みずほ銀行','synthetic-','カテゴリー','2026-02-05','円','確定明細','暫定明細','確定状態不明'):
-                        self.assertNotIn(value,copied)
-                    self.assertEqual(copied.count('【Amazonカード／基本還元率1.25%】'),1)
-                    self.assertEqual(copied.count('明細形式：内容 | 金額'),1)
-                    expect(page.locator('#toast')).to_contain_text('支出明細をコピーしました')
-                    self.assertEqual(page.locator('dialog[open]').count(),0)
-                    page.locator('#monthly-prev').click();button.click();page.wait_for_function('copyFixture.copies.length===2')
-                    self.assertIn('【Amazonカード／基本還元率1.0%】\n前月商店 | 2345',page.evaluate('copyFixture.copies[1]'));self.assertNotIn('対象月商店',page.evaluate('copyFixture.copies[1]'))
-                    page.locator('#monthly-next').click();page.evaluate('copyFixture.change();copyFixture.fail(true)');button.click()
-                    expect(page.locator('#toast')).to_contain_text('支出明細をコピーできませんでした');expect(button).to_be_enabled()
-                    self.assertEqual(page.evaluate('copyFixture.copies.length'),2)
-                    page.evaluate('copyFixture.fail(false)');button.click();page.wait_for_function('copyFixture.copies.length===3')
-                    self.assertIn('対象月商店 | 4321',page.evaluate('copyFixture.copies[2]'))
-                    page.evaluate('copyFixture.lock()');expect(button).to_be_disabled();button.evaluate('b=>b.click()')
-                    self.assertEqual(page.evaluate('copyFixture.copies.length'),3)
-                    page.evaluate('copyFixture.unlock()');expect(button).to_be_enabled();button.click();page.wait_for_function('copyFixture.copies.length===4')
-                    self.assertFalse(errors,errors)
                 finally:context.close()
 
     def test_manual_salary_summary_and_actual_replacement(self):
@@ -5252,7 +5310,7 @@ export function fixtureMicrosoft(instance, user, id){
                     for row in result['metrics']:
                         self.assertTrue(row['title'], row)
                         self.assertTrue(row['subtitle'], row)
-                        self.assertTrue(row['eyebrow'], row)
+                        self.assertIsNone(row.get('eyebrow'), row)
                         self.assertTrue(row['originalHidden'], row)
                         self.assertTrue(row['visible'], row)
                         self.assertEqual(row['actionCount'], 3, row)

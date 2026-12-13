@@ -278,6 +278,8 @@ let manageMonth = initialCalendar.month;
 let manageProvisionalOnly = false;
 let managerRequestedId = null;
 let cachedManagerSelection = null;
+let managerRowDialog = null;
+function closeManagerRowDialog() { managerRowDialog?.close(); }
 // A single local editing intent, separate from the authenticated statement store.
 // It is promoted into the ordinary editor only after exact remote record comparison.
 let cachedManagerDraft = null;
@@ -482,6 +484,8 @@ function interruptionState() {
         unsaved.push('カード明細');
     if (cachedManagerDirty())
         unsaved.push('同期前の明細編集');
+    if (managerRowDialog?.dirty())
+        unsaved.push('取引明細の編集');
     if (assetsUi?.isDirty())
         unsaved.push('口座設定');
     if (cardSettingsUi?.isDirty())
@@ -746,6 +750,7 @@ function broadcastVaultLock() {
 function clearUnlockedFinanceViews() {
     lockSequence++;
     revokeOriginalDownloadUrls();
+    closeManagerRowDialog();
     cachedManagerDraft = null;
     payrollCacheEpoch++;
     startupPayroll = null;
@@ -754,6 +759,7 @@ function clearUnlockedFinanceViews() {
     openingCompletion = null;
     pageReads.clear();
     invalidateMicrosoftTokens();
+    $('manage-clear-changes').hidden = true;
     $('manage-clear-changes').disabled = true;
     importAbort?.abort();
     clearActivity();
@@ -1393,21 +1399,19 @@ function makeInput(value, className, update, ariaLabel) {
 /** Bind permanent cloud actions once; rendering must never add event handlers. */
 function initCloudActionControls() {
     const connectionDialog = $('cloud-connect-dialog');
-    const dismissConnection = () => { cloudConnectDismissed = true; connectionDialog.close(); };
+    const dismissConnection = () => { if (connectionDialog.dataset.mode === 'setup')
+        return; cloudConnectDismissed = true; connectionDialog.close(); };
     $('cloud-connect-later').addEventListener('click', dismissConnection);
     $('cloud-connect-close').addEventListener('click', dismissConnection);
     bindModalDismiss(connectionDialog, dismissConnection);
-    $('cloud-connect-continue').addEventListener('click', () => {
+    $('cloud-connect-form').addEventListener('submit', event => {
+        event.preventDefault();
         const mode = connectionDialog.dataset.mode;
+        if (mode === 'setup')
+            return; // Shared Client ID persistence and login are handled in cloud-settings.
         const reauthenticate = connectionDialog.dataset.reauthenticate === 'true';
         cloudConnectDismissed = true;
         connectionDialog.close();
-        if (mode === 'setup') {
-            showView('settings');
-            $('cloud-advanced').open = true;
-            $('cloud-client-id').focus();
-            return;
-        }
         if (reauthenticate)
             $('cloud-reauth').click();
         else
@@ -1673,6 +1677,7 @@ function syncCloudGate() {
     $('cloud-pending-status').textContent = pending ? progress : '';
     const refresh = $('cloud-live-refresh');
     refresh.disabled = opening;
+    refresh.classList.toggle('hidden', !liveVault?.unlocked && !cached && notice.kind !== 'connected' && !liveVault?.exists);
     refresh.textContent = opening ? '保管庫を確認中…' : liveVault?.exists && !liveVault.unlocked && vaultDiscoveryCompleted ? '保管庫を解除' : liveVault?.hasSettingsWriteRecovery ? '保存結果を確認' : '最新データ取得';
     $('cloud-new-vault').disabled = opening;
     syncFinanceCloudGates({
@@ -1682,6 +1687,7 @@ function syncCloudGate() {
         locked: !!liveVault?.exists && !liveVault.recoveryOnly && vaultDiscoveryCompleted && notice.kind === 'connected',
         checking, progress,
         notice,
+        onSetup: cloudConnectPrompt() === 'setup' ? () => showCloudConnectDialog('setup', true) : undefined,
         onRetry: () => { $('cloud-login').click(); },
         onReauthenticate: () => { $('cloud-reauth').click(); },
         onUnlock: () => { void askVault('unlock'); },
@@ -2025,24 +2031,41 @@ async function confirmSettingsRecovery(review) {
 }
 let cloudConnectDismissed = false;
 function showCloudConnectDialog(mode, explicit = false) {
-    if (!mode || cloudConnectDismissed && !explicit)
+    if (!mode || mode !== 'setup' && cloudConnectDismissed && !explicit)
         return;
     const dialog = $('cloud-connect-dialog');
     if (dialog.open || document.querySelector('dialog[open]'))
         return;
     const setup = mode === 'setup';
-    $('cloud-connect-title').textContent = setup ? 'OneDriveの設定' : mode === 'reconnect' ? 'OneDriveに再接続' : 'OneDriveに接続';
-    $('cloud-connect-copy').textContent = setup ? '接続設定を完了してください。' : 'Microsoftアカウントで接続してください。';
-    $('cloud-connect-continue').textContent = setup ? '設定を開く' : mode === 'reconnect' ? '再接続' : 'Microsoftアカウントで接続';
+    $('cloud-connect-title').textContent = mode === 'reconnect' ? 'OneDriveに再接続' : 'OneDriveに接続';
+    $('cloud-connect-copy').textContent = 'Microsoftアカウントで接続してください。';
+    $('cloud-connect-continue').textContent = mode === 'reconnect' ? '再接続' : 'Microsoftアカウントで接続';
+    const input = $('cloud-connect-client-id');
+    input.disabled = !setup;
+    input.value = setup ? clientIdForTab() : '';
+    $('cloud-connect-id-group').classList.toggle('hidden', !setup);
+    $('cloud-connect-close').classList.toggle('hidden', setup);
+    $('cloud-connect-later').classList.toggle('hidden', setup);
+    $('cloud-connect-error').hidden = true;
+    $('cloud-connect-error').textContent = '';
     dialog.dataset.mode = mode;
     dialog.dataset.reauthenticate = String(explicit);
     dialog.showModal();
-    $('cloud-connect-continue').focus();
+    if (setup)
+        input.focus();
+    else
+        $('cloud-connect-continue').focus();
 }
 async function startCloud() {
     return traceFinanceOperation('startup', async () => {
         if (cloudStartupRunning || liveVault?.unlocked)
             return;
+        if (cloudConnectPrompt() === 'setup') {
+            initialCloudStartup = false;
+            updateCloudStatus();
+            showCloudConnectDialog('setup');
+            return;
+        }
         cloudStartupRunning = true;
         lastCloudCheckAt = Date.now();
         const allowStartupReconnect = initialCloudStartup;
@@ -2609,6 +2632,7 @@ function showView(view) {
     if (view !== 'manage')
         manageReturnToSummary = false;
     if (view !== 'manage') {
+        closeManagerRowDialog();
         managerRequestedId = null;
         activeAnalysisDrilldown = null;
         analysisDrilldownSeed = null;
@@ -2810,6 +2834,7 @@ function openRecurringForReview(entryId) {
 }
 /** Update editing feedback without replacing inputs, rows or action buttons. */
 function updateManagerEditState(s) {
+    $('manage-clear-changes').hidden = !savedIds.has(s) || importStaged.has(s) || !hasUnsavedChanges(s);
     $('manage-clear-changes').disabled = batchBusy || filesBusy || cloudRefreshing || !savedIds.has(s) || importStaged.has(s) || !hasUnsavedChanges(s) || !liveVault?.unlocked;
     $('manage-points').querySelector('strong').textContent = s.cardId && !displayIssues(s).length ? formatPoints(statementPoints(s, liveVault?.unlocked ? liveVault.assetSettings().cardPreferences : undefined)) : '—';
     $('manage-save').disabled = batchBusy || filesBusy || !hasUnsavedChanges(s);
@@ -2965,6 +2990,7 @@ function managerIntentBlocks() {
 /** Cache records are never installed in statements, savedIds or scopedStatementBases
  * until an exact, authenticated online record has been obtained. */
 function clearCachedManagerDom() {
+    closeManagerRowDialog();
     for (const id of ['manage-list', 'manage-rows', 'manage-validation', 'manage-drilldown-title', 'manage-drilldown-description'])
         $(id).replaceChildren();
     $('manage-list-count').textContent = '—';
@@ -3043,6 +3069,8 @@ function renderCachedManager() {
     renderManagerDetail(cachedManagerDraft.statement, record, matches?.get(record.id));
 }
 function renderManager() {
+    if (managerRowDialog && !managerRowDialog.valid())
+        closeManagerRowDialog();
     if (cacheOnly()) {
         flushCachedManagerInput();
         // A dirty draft pins the selected bill just as the existing scoped editor does.
@@ -3174,12 +3202,14 @@ function renderManager() {
     empty.querySelector('h3').textContent = indices.length ? '編集する明細を選択してください' : '該当する明細がありません';
     $('manage-content').classList.toggle('hidden', !s);
     if (!s) {
+        $('manage-clear-changes').hidden = true;
         $('manage-clear-changes').disabled = true;
         return;
     }
     renderManagerDetail(s);
 }
 function updateCachedManagerEditState(s, cached) {
+    $('manage-clear-changes').hidden = !cachedManagerDirty();
     $('manage-clear-changes').disabled = !cachedManagerDirty() || batchBusy || filesBusy || confirmationPending();
     $('manage-confirm-statement').classList.add('hidden');
     $('manage-save').disabled = true;
@@ -3188,6 +3218,98 @@ function updateCachedManagerEditState(s, cached) {
     const message = cachedManagerDraft?.status ?? (errors.length ? `要確認：${errors.join(' / ')}` : '');
     $('manage-validation').textContent = message;
     $('manage-validation').hidden = !message;
+}
+/** Mobile rows are text until an explicit, isolated edit is requested. The
+ * existing statement draft and guarded OneDrive save remain the only write path. */
+function openManagerRowDialog(s, row, fields, opener, cached) {
+    if (managerRowDialog || document.querySelector('dialog[open]') || !window.matchMedia('(max-width:800px)').matches)
+        return;
+    const epoch = lockSequence, vault = liveVault, baseline = statementWorkingFingerprint(s);
+    const valid = () => epoch === lockSequence && liveVault === vault && managerWorkingStatement() === s && s.rows.includes(row) && statementWorkingFingerprint(s) === baseline && !$('manage-view').classList.contains('hidden') && !batchBusy && !filesBusy && !cloudRefreshing && !openingCompletion && !revisionBusy && !confirmationPending() && !conflictStorageYears.has(s) && !cached?.storageYear && (cached ? cacheOnly() && !!displayCache() : canWriteOnline() && savedIds.has(s) && !liveVault?.hasPendingYearBatch);
+    if (!valid())
+        return;
+    const directSave = !cached && !hasUnsavedChanges(s);
+    const dialog = document.createElement('dialog');
+    dialog.id = 'manage-row-dialog';
+    dialog.className = 'finance-modal manage-row-dialog';
+    dialog.setAttribute('aria-labelledby', 'manage-row-dialog-title');
+    const form = document.createElement('form');
+    form.className = 'manage-row-form';
+    form.autocomplete = 'off';
+    form.noValidate = true;
+    const title = document.createElement('h2');
+    title.id = 'manage-row-dialog-title';
+    title.textContent = '取引明細を編集';
+    const head = div('finance-modal-head'), x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'finance-modal-x';
+    x.textContent = '×';
+    x.setAttribute('aria-label', '閉じる');
+    head.append(title, x);
+    form.append(head);
+    const inputs = fields.map(field => {
+        const label = document.createElement('label');
+        label.textContent = field.getAttribute('aria-label');
+        const input = document.createElement('input');
+        input.type = field.type;
+        input.inputMode = field.inputMode;
+        input.value = field.value;
+        input.autocomplete = 'off';
+        input.setAttribute('aria-label', label.textContent ?? '');
+        label.append(input);
+        form.append(label);
+        return input;
+    });
+    const error = div('manage-row-error');
+    error.setAttribute('role', 'alert');
+    error.hidden = true;
+    form.append(error);
+    const actions = div('finance-modal-actions'), cancel = document.createElement('button'), save = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'secondary-action';
+    cancel.textContent = 'キャンセル';
+    save.type = 'submit';
+    save.className = 'save-action';
+    save.textContent = directSave ? '保存' : '変更を反映';
+    actions.append(cancel, save);
+    form.append(actions);
+    dialog.append(form);
+    document.body.append(dialog);
+    const close = () => { if (managerRowDialog?.close !== close)
+        return; managerRowDialog = null; unbind(); for (const field of inputs)
+        field.value = ''; if (dialog.open)
+        dialog.close(); dialog.remove(); if (opener.isConnected)
+        opener.focus({ preventScroll: true }); };
+    const initialValues = inputs.map(input => input.value);
+    const unbind = bindModalDismiss(dialog, close);
+    managerRowDialog = { close, valid, dirty: () => inputs.some((input, index) => input.value !== initialValues[index]) };
+    x.addEventListener('click', close);
+    cancel.addEventListener('click', close);
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!valid()) {
+            close();
+            operationResult('明細の状態が変わりました。再度編集してください。', 'warn');
+            return;
+        }
+        const date = inputs[0], amount = inputs[2], raw = amount.value.trim();
+        const message = !validDate(date.value) ? '有効な利用日を選択してください' : !/^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw) || !Number.isSafeInteger(Number(raw.replace(/,/g, ''))) ? '金額は有効な整数で入力してください' : '';
+        if (message) {
+            error.textContent = message;
+            error.hidden = false;
+            (!validDate(date.value) ? date : amount).focus();
+            return;
+        }
+        const values = inputs.map(input => input.value);
+        close();
+        fields.forEach((field, index) => { field.value = values[index]; field.dispatchEvent(new Event('change')); });
+        if (directSave && hasUnsavedChanges(s))
+            void saveEditedStatement(s, true);
+        else
+            render();
+    });
+    dialog.showModal();
+    inputs[0]?.focus({ preventScroll: true });
 }
 function renderManagerDetail(s, cached, cachedMatches) {
     renderCardOptions(s);
@@ -3261,6 +3383,8 @@ function renderManagerDetail(s, cached, cachedMatches) {
     for (const { row } of orderedPreviewRows(visibleRows, manageSort)) {
         const meta = present(row, s);
         const tr = document.createElement('tr');
+        tr.className = 'manage-transaction-row';
+        const editorFields = [];
         const fields = [
             [row.usedOn, '利用日', (value, input) => {
                     const next = value.trim().replace(/\//g, '-');
@@ -3327,16 +3451,20 @@ function renderManagerDetail(s, cached, cachedMatches) {
             if (cached)
                 field.defaultValue = field.value;
             field.disabled = editBusy || yearConflict;
+            field.classList.add('manage-inline-input');
+            editorFields.push(field);
+            const read = div('manage-row-read', aria === '金額' ? yen(row.amount) : field.value);
+            field.addEventListener('change', () => { read.textContent = aria === '金額' ? yen(row.amount) : field.value; });
             if (aria === '利用先') {
                 const cell = div('manage-merchant-control manage-merchant-quiet');
                 const main = div('manage-merchant-main');
-                main.append(field);
+                main.append(field, read);
                 cell.append(main);
                 updateManagerMerchantMetadata(cell, row, meta, s, yearConflict || !!cached);
                 td.append(cell);
             }
             else
-                td.append(field);
+                td.append(field, read);
             tr.append(td);
             if (aria === '金額')
                 td.classList.add('amount-cell');
@@ -3345,7 +3473,7 @@ function renderManagerDetail(s, cached, cachedMatches) {
         td.dataset.label = '操作';
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'manage-row-delete danger-action';
+        remove.className = 'manage-row-delete quiet-action';
         remove.textContent = '削除';
         remove.setAttribute('aria-label', 'この取引を削除');
         remove.title = 'この取引を削除';
@@ -3360,7 +3488,14 @@ function renderManagerDetail(s, cached, cachedMatches) {
             markDirty(s);
             $('manage-clear-changes').focus();
         });
-        td.append(remove);
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'manage-row-edit';
+        edit.textContent = '編集';
+        edit.setAttribute('aria-label', `${meta.name}の取引を編集`);
+        edit.disabled = editBusy || yearConflict || (!cached && !savedIds.has(s));
+        edit.addEventListener('click', () => openManagerRowDialog(s, row, editorFields, edit, cached));
+        td.append(remove, edit);
         tr.append(td);
         body.append(tr);
     }
@@ -3427,10 +3562,10 @@ function renderRulePatternAlternatives(values) {
         input.setAttribute('aria-label', '追加の利用先名');
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'rule-pattern-remove';
+        remove.className = 'rule-pattern-remove quiet-action';
         remove.textContent = '削除';
         remove.setAttribute('aria-label', 'この利用先を削除');
-        remove.addEventListener('click', () => { row.remove(); $('rule-pattern-add').disabled = rulePatternInputs().length >= 19; updateFixedRulePreview(); });
+        remove.addEventListener('click', () => { row.remove(); $('rule-pattern-add').disabled = rulePatternInputs().length >= 19; updateFixedRulePreview(); syncRuleReset(); });
         row.append(input, remove);
         container.append(row);
     }
@@ -3555,15 +3690,15 @@ function ruleFormFingerprint() {
 function ruleDraftSnapshot() {
     const val = (id) => $(id).value;
     const checked = (id) => $(id).checked;
-    const custom = document.querySelector('input[name="rule-display-choice"][value="custom"]').checked;
     const fixed = checked('rule-fixed-cost');
     return JSON.stringify({ patterns: [$('rule-pattern'), ...rulePatternInputs()].map(f => f.value.trim()).filter(Boolean),
-        mode: currentRuleMode(), card: val('rule-card'), category: val('rule-category'), custom, name: custom ? val('rule-display-name').trim() : '',
+        mode: currentRuleMode(), card: val('rule-card'), category: val('rule-category'), name: val('rule-display-name').trim(),
         priority: val('rule-priority'), enabled: checked('rule-enabled'), fixed,
         aggregation: fixed ? val('rule-fixed-aggregation') : '', frequency: fixed && val('rule-fixed-aggregation') !== 'usage' ? val('rule-fixed-frequency') : '', state: fixed ? val('rule-fixed-state') : '',
         route: fixed && !$('rule-fixed-route').hidden ? val('rule-fixed-pattern').trim() : null });
 }
 function ruleFormHasChanges() { return ruleEditorBaseline !== null && ruleDraftSnapshot() !== ruleEditorBaseline; }
+function syncRuleReset() { const dirty = ruleFormHasChanges(); const button = $('rule-reset'); button.hidden = !dirty && !editingRuleId && !ruleReturnToFixedCosts && !ruleReturnToManager; button.textContent = dirty ? '変更を取り消す' : '編集を終了'; }
 function resetRuleEditor(keepReturn = false) {
     if (!keepReturn)
         setRuleReturnToFixedCosts(false);
@@ -3578,7 +3713,6 @@ function resetRuleEditor(keepReturn = false) {
     $('rules-form').reset();
     document.querySelector("#rules-form .rules-advanced").open = false;
     syncRuleModeRadios();
-    updateRuleDisplayNameMode();
     renderRulePatternAlternatives([]);
     $('rule-card').value = '';
     $('rule-category').value = '';
@@ -3588,6 +3722,7 @@ function resetRuleEditor(keepReturn = false) {
     $('rule-save').textContent = '保存';
     applyFixedRuleFields(undefined);
     ruleEditorBaseline = ruleDraftSnapshot();
+    syncRuleReset();
 }
 function finishRuleEditor() {
     const visible = !$('rules-view').classList.contains('hidden');
@@ -3632,8 +3767,6 @@ function populateRuleEditor(rule, fixed, sourceKey, isNew = false, fromFixedCost
     $('rule-mode').value = rule.mode;
     syncRuleModeRadios();
     $('rule-display-name').value = rule.displayName;
-    document.querySelectorAll('input[name="rule-display-choice"]').forEach(r => { r.checked = r.value === (rule.displayName ? 'custom' : 'original'); });
-    updateRuleDisplayNameMode();
     $('rule-card').value = rule.cardId ?? '';
     fillRuleCategoryOptions();
     $('rule-category').value = rule.categoryId ?? '';
@@ -3645,15 +3778,10 @@ function populateRuleEditor(rule, fixed, sourceKey, isNew = false, fromFixedCost
     // fixed-cost draft. The dedicated fixed-cost entry point supplies that draft.
     applyFixedRuleFields(fixed ?? rule.fixedCost, sourceKey ?? (fixedRuleEligible(rule) ? fixedRuleKey(rule) : undefined), rule.mode);
     ruleEditorBaseline = ruleDraftSnapshot();
+    syncRuleReset();
     if (!fromManager)
         $('rule-pattern').focus();
     $('rules-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-}
-function updateRuleDisplayNameMode() {
-    const custom = document.querySelector('input[name="rule-display-choice"][value="custom"]').checked;
-    const input = $('rule-display-name');
-    input.hidden = input.disabled = !custom;
-    input.required = custom;
 }
 function baseRule() {
     const patterns = [$('rule-pattern').value, ...rulePatternInputs().map(input => input.value)].map(p => p.trim()).filter(Boolean); /* finance-v147 */
@@ -3661,10 +3789,9 @@ function baseRule() {
     if (patterns.length > 20 || patterns.some(p => p.length > 200) ||
         new Set(patterns.map(normalizeMerchant)).size !== patterns.length)
         return null;
-    const custom = document.querySelector('input[name="rule-display-choice"][value="custom"]').checked;
-    const displayName = custom ? $('rule-display-name').value.trim() : '';
+    const displayName = $('rule-display-name').value.trim();
     const priority = Number($('rule-priority').value);
-    if (!normalizeMerchant(pattern) || (custom && !displayName) || !Number.isSafeInteger(priority) || priority < 0 || priority > 1000)
+    if (!normalizeMerchant(pattern) || !Number.isSafeInteger(priority) || priority < 0 || priority > 1000)
         return null;
     const rule = { id: editingRuleId ?? 'preview-rule', pattern, ...(patterns.length > 1 ? { patterns: patterns.slice(1) } : {}), mode: currentRuleMode(),
         displayName, cardId: $('rule-card').value || null, enabled: $('rule-enabled').checked, priority,
@@ -3775,6 +3902,7 @@ function renderRuleList() {
     const query = normalizeMerchant($('rules-search').value);
     const current = query ? all.filter(rule => [rule.pattern, ...(rule.patterns ?? []), rule.displayName].some(name => normalizeMerchant(name).includes(query))) : all;
     $('rules-list-count').textContent = query ? `${current.length}/${all.length}件` : `${all.length}件`;
+    syncRuleReset();
     const list = $('rules-list');
     list.replaceChildren();
     if (!current.length)
@@ -3802,36 +3930,24 @@ function renderRuleList() {
         top.append(main);
         item.append(top);
         const buttons = div('rules-item-actions');
-        buttons.append(div('rules-tag', rule.enabled ? '有効' : '無効'));
+        if (!rule.enabled)
+            buttons.append(div('rules-tag', '無効'));
         const edit = document.createElement('button');
         edit.type = 'button';
-        edit.textContent = '編集';
+        edit.className = 'quiet-action';
+        edit.textContent = '✎';
+        edit.setAttribute('aria-label', '編集');
         edit.disabled = rulesBusy;
         edit.addEventListener('click', () => { if (canWriteOnline() || cacheOnly())
             void editRuleWithGuard(rule); });
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.disabled = !!snapshot || rulesBusy;
-        toggle.textContent = rule.enabled ? '無効にする' : '有効にする';
-        toggle.addEventListener('click', () => {
-            if (snapshot || !canWriteOnline())
-                return;
-            void (async () => {
-                if (editingRuleId === rule.id && ruleFormHasChanges() && !await allowRuleReplacement())
-                    return;
-                if (JSON.stringify(rules().find(x => x.id === rule.id)) !== JSON.stringify(rule))
-                    return;
-                await saveRule({ ...rule, enabled: !rule.enabled });
-            })();
-        });
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'rules-remove danger-action';
+        remove.className = 'rules-remove quiet-action';
         remove.textContent = '削除';
         remove.disabled = !!snapshot || rulesBusy;
         remove.addEventListener('click', () => { if (!snapshot && canWriteOnline())
             void deleteRule(rule); });
-        buttons.append(edit, toggle, remove);
+        buttons.append(edit, remove);
         item.append(buttons);
         list.append(item);
     }
@@ -3923,7 +4039,7 @@ function renderCategoryDraft() {
         colorField.append(dot, select);
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'category-delete danger-action';
+        remove.className = 'category-delete quiet-action';
         remove.textContent = '削除';
         remove.setAttribute('aria-label', `${item.name}を削除予定にする`);
         remove.addEventListener('click', () => { categoryDraft = categoryDraft.filter(c => c.id !== item.id); renderCategoryDraft(); });
@@ -4187,6 +4303,7 @@ function renderRecentMerchants(append = false) {
             if (selected)
                 pickedMerchant = { item: selected, scope };
             updateFixedRulePreview();
+            syncRuleReset();
             $('recent-merchants-dialog').close();
             target.focus();
         });
@@ -5604,10 +5721,9 @@ function bindMerchantRuleControls() {
             updateFixedRulePreview();
         }
     }));
-    document.querySelectorAll('input[name="rule-display-choice"]').forEach(radio => radio.addEventListener('change', updateRuleDisplayNameMode));
-    $('rule-pattern-add').addEventListener('click', () => { addRulePatternAlternative(); updateFixedRulePreview(); });
-    $('rules-form').addEventListener('input', updateFixedRulePreview);
-    $('rules-form').addEventListener('change', updateFixedRulePreview);
+    $('rule-pattern-add').addEventListener('click', () => { addRulePatternAlternative(); updateFixedRulePreview(); syncRuleReset(); });
+    $('rules-form').addEventListener('input', () => { updateFixedRulePreview(); syncRuleReset(); });
+    $('rules-form').addEventListener('change', () => { updateFixedRulePreview(); syncRuleReset(); });
     $('rules-form').addEventListener('submit', event => {
         event.preventDefault();
         if (rulesBusy || confirmationPending() || !liveVault?.unlocked || !canWriteOnline())
@@ -5942,8 +6058,6 @@ function init() {
     }, (payrollOnly, dataChanged = true) => {
         if (!payrollOnly || dataChanged && ['home-view', 'assets-page', 'summary-view', 'analysis-view'].some(id => !$(id).classList.contains('hidden')))
             render();
-        if (payrollOnly && !dataChanged && !$('summary-view').classList.contains('hidden'))
-            summaryUi?.refreshPayrollStatus();
         if (payrollOnly && !$('reports-view').classList.contains('hidden'))
             reportsUi?.refreshSource();
     }, id => { showView('subscriptions'); if (id)
@@ -6580,6 +6694,7 @@ function init() {
         })();
     });
     ruleEditorBaseline = ruleDraftSnapshot();
+    syncRuleReset();
     // Every fresh app load starts on Home, regardless of the prior tab route.
     showView('home');
     void refreshVaultControls();
@@ -6587,7 +6702,7 @@ function init() {
     document.documentElement.dataset.financeReady = 'true';
     void startCloud();
     const resumeSync = (networkRestored = false) => {
-        if (cloudStartupRunning || cloudRefreshing || currentModal !== null || navigator.onLine === false)
+        if (cloudStartupRunning || cloudRefreshing || currentModal !== null || managerRowDialog || navigator.onLine === false)
             return;
         if (!shouldRefreshOnFocus(Date.now(), lastCloudCheckAt, !!liveVault?.unlocked || cacheOnly(), document.hidden, refreshInterruptionState(), networkRestored))
             return;

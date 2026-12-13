@@ -1,7 +1,6 @@
 /* Finance monthly report, aligned with the existing sidebar and panel palette. */
 .monthly-view{max-width:1350px;margin:0 auto;min-width:0}
 .monthly-heading{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:20px;flex-wrap:wrap}
-.monthly-heading .eyebrow{font-size:11px;letter-spacing:1.6px;font-weight:800;color:var(--accent)}
 .monthly-heading h1{margin:5px 0;font-size:28px;letter-spacing:-.7px;color:var(--ink)}
 .monthly-heading .lead{color:var(--muted);line-height:1.65;margin:3px 0}
 

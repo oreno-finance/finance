@@ -259,7 +259,7 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
   function ranking(data:PeriodAnalytics,source:MonthlySource):HTMLElement{
     const block=panel('カード・カテゴリー・利用先');
     const switcher=el('div','analysis-switch analysis-group-switch');
-    for(const [value,label] of [['card','カード'],['category','カテゴリー'],['merchant','利用先']] as const){
+    for(const [value,label] of [['card','カード'],['category','カテゴリー'],['merchant','カード利用先']] as const){
       const button=action(label,()=>{dimension=value;render();},'analysis-switch-button'+(dimension===value?' selected':''));
       button.setAttribute('aria-pressed',String(dimension===value));switcher.append(button);
     }
@@ -291,8 +291,6 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
       body.append(item);
     }
     table.append(body);scroll.append(table);block.body.append(scroll);
-    const caveat=dimension==='card'?'カードごとの引落月で集計しています。':dimension==='category'?'カード利用・定期支出・実行済み単発支出・NISA積立の分類です。':'カード利用先だけを集計しています。';
-    block.body.append(note(`${caveat} 名称・金額から明細を表示できます。`));
     return block.root;
   }
   function annualCompare(data:PeriodAnalytics,prior:PeriodAnalytics|null):HTMLElement{
@@ -315,7 +313,7 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
     if(prior&&data.months.length===prior.months.length&&
       [data,prior].every(item=>item.months.every(m=>m.coverage==='registered'))){
       const comparisons=el('div','analysis-change-columns');
-      for(const [dimension,heading] of [['category','カテゴリーの登録分前年比'],['merchant','利用先の登録分前年比']] as const){
+      for(const [dimension,heading] of [['category','カテゴリーの登録分前年比'],['merchant','カード利用先の登録分前年比']] as const){
         const old=new Map(prior.groups[dimension].map(g=>[g.id,g.total]));
         const current=new Map(data.groups[dimension].map(g=>[g.id,g.total]));
         const labels=new Map([...prior.groups[dimension],...data.groups[dimension]].map(g=>[g.id,g.label]));
@@ -330,7 +328,7 @@ export function initAnalysis(deps:AnalysisDeps):AnalysisUi{
         }
         comparisons.append(section);
       }
-      block.body.append(comparisons,note('前年比の項目から、前年・今年の両方の明細と月別内訳を確認できます。'));
+      block.body.append(comparisons);
     }
     return block.root;
   }

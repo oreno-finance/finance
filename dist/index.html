@@ -59,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.9.0</button></span><time id="app-updated-at" datetime="2026-12-13">ビルド 2026/12/13 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.9.1</button></span><time id="app-updated-at" datetime="2026-12-13">ビルド 2026/12/13 JST</time></div>
       </div>
       </div>
     </aside>
@@ -67,16 +67,16 @@
       <div class="content"><div id="cloud-live-bar" class="cloud-live-bar hidden" aria-hidden="true"></div>
         <div id="operation-result" class="operation-result hidden" aria-hidden="true"></div>
         <section id="home-view" class="home-view" aria-label="ホーム">
-          <header class="home-header finance-page-heading"><div class="eyebrow">OVERVIEW</div><h1>ホーム<span class="accent-dot">.</span></h1><p class="lead" id="home-period-label">今月の状況</p></header>
+          <header class="home-header finance-page-heading"><h1>ホーム<span class="accent-dot">.</span></h1><p class="lead" id="home-period-label">今月の状況</p></header>
           <p class="settings-unconfirmed-notice lead" role="status" hidden>設定の保存結果未確認：一部の集計は確認前の設定を使用しています。</p>
           <div id="home-content" class="home-content" aria-live="polite"></div>
         </section>
         <div id="import-view">
-          <header class="finance-page-heading import-page-heading"><div><div class="eyebrow">STATEMENT IMPORT</div><h1>明細インポート<span class="accent-dot">.</span></h1></div><div class="manual-zero-heading-actions"><button type="button" id="import-manual-zero-open" class="secondary-action import-add-open">請求なしを登録</button><button type="button" id="import-add-open" class="secondary-action import-add-open hidden">＋ 明細を追加</button></div></header>
+          <header class="finance-page-heading import-page-heading"><div><h1>明細インポート<span class="accent-dot">.</span></h1></div><div class="manual-zero-heading-actions"><button type="button" id="import-manual-zero-open" class="secondary-action import-add-open">請求なしを登録</button><button type="button" id="import-add-open" class="secondary-action import-add-open hidden">＋ 明細を追加</button></div></header>
           <div class="home-return-bar"><button type="button" id="import-back-home" class="secondary-action hidden">← ホームへ戻る</button></div>
         <div id="import-inline-entry" class="import-inline-entry">
         <section id="import-upload-panel" class="panel import-panel" aria-label="明細を追加">
-          <div class="panel-heading"><div><div class="step">STEP 01</div><h2>明細を追加</h2></div><span class="pill neutral">端末内で処理</span></div>
+          <div class="panel-heading"><div><h2>明細を追加</h2></div></div>
           <div class="import-methods">
             <div id="pdf-pane" class="import-method" role="group" aria-label="CSV・PDFファイルの追加">
               <label id="dropzone" class="dropzone" for="file-input" tabindex="0">
@@ -99,7 +99,7 @@
 
         <section class="results-grid" aria-label="解析結果">
           <div class="panel preview-panel statement-index-panel">
-            <div class="panel-heading"><div><div class="step">STEP 02</div><h2>取込待ちの明細</h2></div><div class="list-actions"><span class="pill neutral" id="list-count">0件</span><button id="import-discard-duplicates" type="button" class="text-button hidden">重複を除外</button><button id="import-clear-errors" type="button" class="text-button hidden">解析失敗をクリア</button><button id="clear-all" type="button" class="text-button">下書きを破棄</button></div></div>
+            <div class="panel-heading"><div><h2>取込待ちの明細</h2></div><div class="list-actions"><span class="pill neutral" id="list-count">0件</span><button id="import-discard-duplicates" type="button" class="text-button hidden">重複を除外</button><button id="import-clear-errors" type="button" class="text-button hidden">解析失敗をクリア</button><button id="clear-all" type="button" class="text-button">下書きを破棄</button></div></div>
             <div id="statement-list" class="statement-list"><div class="empty-list">取込待ちの明細はありません。</div></div>
           </div>
 
@@ -108,7 +108,7 @@
 
             <div id="preview-content" class="hidden detail-stack">
               <div class="detail-summary-block">
-                <div class="panel-heading detail-heading"><div><div class="step">STEP 03</div><h2>解析結果を確認</h2></div><span class="pill neutral" id="detail-status-pill">確認中</span></div>
+                <div class="panel-heading detail-heading"><div><h2>解析結果</h2></div><span class="pill neutral" id="detail-status-pill">確認中</span></div>
                 <div class="detail-summary-top">
                   <div class="amount-summary" role="group" aria-label="請求総額"><strong id="amount-stated">—</strong><div class="amount-line"><span>抽出した取引の合計</span><b id="amount-calculated">—</b></div><div class="amount-line diff"><span>差額</span><b id="amount-diff">—</b></div></div>
                   <div class="summary-main">
@@ -177,7 +177,7 @@
 
         <section id="summary-view" class="hidden monthly-view" aria-label="月別サマリー">
           <div class="monthly-heading finance-page-heading">
-            <div><div class="eyebrow">MONTHLY SUMMARY</div><h1>月別サマリー<span class="accent-dot">.</span></h1>
+            <div><h1>月別サマリー<span class="accent-dot">.</span></h1>
               <p class="lead"><span id="monthly-heading-period">今月</span> · 口座引落月基準（カードは明細記載の支払日）</p></div>
           </div>
           <div id="monthly-period-controls" class="monthly-controls finance-period-nav" aria-label="表示年月を切り替える">
@@ -185,30 +185,30 @@
               <label for="monthly-period" class="sr-only">集計年月</label><input id="monthly-period" type="month" aria-label="集計年月">
               <button type="button" id="monthly-next" aria-label="翌月">›</button>
               <button type="button" id="monthly-today">今月</button>
-              <button type="button" id="monthly-report-open" class="secondary-action">レポート</button>
+              <button type="button" id="monthly-report-open" class="quiet-action">レポート</button>
           </div>
           <p class="settings-unconfirmed-notice lead" role="status" hidden>設定の保存結果未確認：一部の集計は確認前の設定を使用しています。</p>
           <div id="monthly-content" aria-live="polite"></div>
         </section>
 
         <section id="subscriptions-view" class="hidden subscriptions-view" aria-label="固定費管理">
-          <header class="finance-page-heading"><div class="eyebrow">SUBSCRIPTIONS</div><h1>固定費管理<span class="accent-dot">.</span></h1></header>
+          <header class="finance-page-heading"><h1>固定費管理<span class="accent-dot">.</span></h1></header>
           <div id="subscriptions-content" class="subscriptions-content"></div>
         </section>
 
         <section id="reports-view" class="hidden reports-view" aria-label="月次レポート">
-          <header class="finance-page-heading"><div class="eyebrow">MONTHLY REPORTS</div><h1>月次レポート<span class="accent-dot">.</span></h1></header>
+          <header class="finance-page-heading"><h1>月次レポート<span class="accent-dot">.</span></h1></header>
           <div id="reports-content" class="reports-content"></div>
         </section>
 
         <section id="analysis-view" class="hidden analysis-view" aria-label="収支分析">
-          <header class="analysis-header finance-page-heading"><div class="eyebrow">ANALYTICS</div><h1>収支分析<span class="accent-dot">.</span></h1></header>
+          <header class="analysis-header finance-page-heading"><h1>収支分析<span class="accent-dot">.</span></h1></header>
           <p class="settings-unconfirmed-notice lead" role="status" hidden>設定の保存結果未確認：一部の集計は確認前の設定を使用しています。</p>
           <div id="analysis-content" class="analysis-content"></div>
         </section>
 
         <section id="manage-view" class="hidden manage-view" aria-label="明細の管理">
-          <header class="finance-page-heading import-page-heading"><div><div class="eyebrow">STATEMENT MANAGEMENT</div><h1>明細管理<span class="accent-dot">.</span></h1></div><button type="button" id="manage-manual-zero-open" class="secondary-action import-add-open">請求なしを登録</button></header>
+          <header class="finance-page-heading import-page-heading"><div><h1>明細管理<span class="accent-dot">.</span></h1></div><button type="button" id="manage-manual-zero-open" class="secondary-action import-add-open">請求なしを登録</button></header>
           <div id="manage-period-controls" class="manage-period-controls finance-period-nav" role="group" aria-label="請求月で明細を絞り込む">
                 <button type="button" id="manage-prev-month" aria-label="前月">‹</button>
                 <label class="sr-only" for="manage-period">請求月</label>
@@ -236,9 +236,9 @@
                 </div>
                 <p id="manage-confirmation-basis" class="muted" hidden></p>
                 <details id="manage-debit-adjustment"><summary>引落額を調整</summary><div class="manage-fields"><div class="manage-fixed-field"><span>PDF記載の請求額</span><output id="manage-debit-original"></output></div><label>引落予定額<input id="manage-debit-amount" type="text" inputmode="numeric" maxlength="20" placeholder="未設定の場合は請求額"></label><label>備考（任意）<input id="manage-debit-note" maxlength="1000"></label><div class="manage-fixed-field"><span>調整差額</span><output id="manage-debit-difference"></output></div></div><button id="manage-debit-clear" type="button" class="secondary-action">調整解除</button></details>
-                <div class="manage-toolbar"><h3>取引明細</h3><div class="manage-toolbar-actions"><button type="button" id="manage-clear-changes" class="secondary-action" disabled>変更をクリア</button><button type="button" id="manage-add-row" class="secondary-action">＋ 行を追加</button></div></div>
+                <div class="manage-toolbar"><h3>取引明細</h3><div class="manage-toolbar-actions"><button type="button" id="manage-clear-changes" class="quiet-action" hidden disabled>変更を取り消す</button><button type="button" id="manage-add-row" class="secondary-action">＋ 行を追加</button></div></div>
                 <div class="table-scroll"><table class="transaction-table"><colgroup><col class="col-date"><col class="col-merchant"><col class="col-amount"><col class="col-note"><col class="col-operation"></colgroup><thead><tr><th aria-sort="none"><button type="button" id="manage-sort-date" class="sort-button" aria-label="利用日を昇順に並べ替え"><span>利用日</span><span class="sort-arrow" aria-hidden="true">↕</span></button></th><th>利用先</th><th class="amount-column" aria-sort="none"><button type="button" id="manage-sort-amount" class="sort-button sort-button-amount" aria-label="当月請求額を昇順に並べ替え"><span>当月請求額</span><span class="sort-arrow" aria-hidden="true">↕</span></button></th><th>補足</th><th>操作</th></tr></thead><tbody id="manage-rows"></tbody></table></div>
-                <div class="manage-foot"><p id="manage-validation" role="status" hidden></p><button type="button" id="manage-delete" class="danger-action">削除</button><button type="button" id="manage-original-download" class="secondary-action hidden" disabled>原本PDFをダウンロード</button><button type="button" id="manage-confirm-statement" class="secondary-action hidden">確定に更新</button><button type="button" id="manage-resolve-year" class="secondary-action hidden">この明細を保持</button><button type="button" id="manage-save" class="save-action">保存</button></div>
+                <div class="manage-foot"><p id="manage-validation" role="status" hidden></p><button type="button" id="manage-delete" class="quiet-action">削除</button><button type="button" id="manage-original-download" class="quiet-action hidden" disabled><span aria-hidden="true">▤</span> PDF原本</button><button type="button" id="manage-confirm-statement" class="secondary-action hidden">確定に更新</button><button type="button" id="manage-resolve-year" class="secondary-action hidden">この明細を保持</button><button type="button" id="manage-save" class="save-action">保存</button></div>
               </div>
             </section>
           </div>
@@ -246,7 +246,7 @@
 
         <section id="rules-view" class="hidden rules-view" aria-label="利用先ルールの管理">
           <div class="rules-heading finance-page-heading">
-            <div class="eyebrow">MERCHANT ALIASES</div>
+
             <h1>利用先ルール<span class="accent-dot">.</span></h1>
           </div>
           <div id="rules-lock-message" class="panel rules-lock-message hidden">ルールの管理には、OneDriveへの接続と保管庫のロック解除が必要です。</div>
@@ -259,21 +259,14 @@
                   <label class="sr-only" for="rule-pattern">利用先名</label>
                   <input id="rule-pattern" type="text" maxlength="200" required placeholder="AA運送" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore="true">
                   <div id="rule-pattern-alternatives" class="rule-pattern-alternatives"></div>
-                  <p id="rule-pattern-help" class="rules-help">複数の利用先を指定できます。ルールは過去の明細にも適用されます。表示名を変える場合は下の表示名を設定してください。</p>
+                  <p id="rule-pattern-help" class="rules-help">過去の明細にも適用されます。</p>
                 </div>
                 <div class="rules-form-pair">
                   <label class="rules-field" for="rule-card">対象カード
                     <select id="rule-card"><option value="">すべてのカード</option></select>
                   </label>
                 </div>
-                <fieldset class="rules-field rule-mode-fieldset rule-display-fieldset">
-                  <legend>Financeで表示する名前</legend>
-                  <div class="rule-mode-options" role="radiogroup" aria-label="Financeで表示する名前">
-                    <label><input type="radio" name="rule-display-choice" value="original" checked><span>そのまま表示</span></label>
-                    <label><input type="radio" name="rule-display-choice" value="custom"><span>表示名を変更</span></label>
-                  </div>
-                  <input id="rule-display-name" type="text" maxlength="120" aria-label="変更後の表示名" placeholder="Amazon" hidden disabled>
-                </fieldset>
+                <label class="rules-field" for="rule-display-name">表示名（任意）<input id="rule-display-name" type="text" maxlength="120" placeholder="空欄の場合は元の利用先名"></label>
                 <div class="rules-category-picker"><div class="rules-pattern-header"><label for="rule-category">カテゴリー</label><button type="button" id="rules-category-jump" class="rules-pick-button">カテゴリーを管理</button></div><div class="rules-field rules-category-select"><span id="rule-category-dot" class="rules-category-dot" aria-hidden="true"></span><select id="rule-category"><option value="">分類しない</option></select></div></div>
                 <div class="rule-fixed-settings">
                   <label class="rules-check" id="rule-fixed-choice"><input type="checkbox" id="rule-fixed-cost"> 固定費として管理する</label>
@@ -307,11 +300,11 @@
                     </label>
                     <label class="rules-check"><input type="checkbox" id="rule-enabled" checked> このルールを有効にする</label>
                   </div>
-                  <p class="rules-help">数字が大きいルールを優先。同点なら完全一致 → 前方一致 → 部分一致の順で判定し、同じ一致方法なら最も長い利用先条件を持つルールを優先します。カード指定は対象の絞り込みにのみ使用します。</p>
+                  <p class="rules-help">数値が大きいルールを優先します。</p>
                 </details>
                 <div class="rules-form-actions">
                   <button type="submit" id="rule-save" class="save-action">保存</button>
-                  <button type="button" id="rule-reset" class="secondary-action">入力をクリア</button>
+                  <button type="button" id="rule-reset" class="quiet-action" hidden>変更を取り消す</button>
                   <button type="button" id="rule-back-fixed-costs" class="secondary-action" hidden>固定費管理に戻る</button>
                 </div>
               </form>
@@ -320,7 +313,7 @@
               <div class="panel-heading"><div><h2 id="rules-list-title">登録済みルール</h2></div><div class="rules-list-tools"><span id="rules-list-count" class="pill neutral">0件</span></div></div>
               <label class="rules-field" for="rules-search">ルールを検索<input id="rules-search" type="search" placeholder="利用先名・表示名で検索"></label>
               <div id="rules-list" class="rules-list"></div>
-              <p id="rules-sync-status" class="rules-sync-status" role="status" aria-live="polite">OneDriveでルールを管理します。</p>
+              <p id="rules-sync-status" class="rules-sync-status" role="status" aria-live="polite"></p>
             </section>
           </div>
         </section>
@@ -368,43 +361,33 @@
         <div id="assets-page" class="hidden accounts-page">
         <section id="assets-view" class="assets-view" aria-label="資産と定期入出金の設定">
           <div class="assets-heading finance-page-heading">
-            <div class="eyebrow">ASSET MANAGEMENT</div>
+
             <h1>口座管理<span class="accent-dot">.</span></h1>
 
           </div>
           <div class="assets-return-bar"><button type="button" id="assets-back-home" class="secondary-action hidden">← ホームへ戻る</button></div>
           <div id="assets-lock-message" class="panel assets-lock-message">口座管理にはOneDriveへの接続と保管庫のロック解除が必要です。</div>
           <div id="assets-workspace" class="hidden">
-            <div class="assets-section-head"><div><h2>口座残高</h2><p>最後に確認した残高から、入出金後の残高を予測します。</p></div></div>
+
             <div id="assets-balances-form">
               <div id="assets-scope-status" class="assets-operation-status" role="status" aria-live="polite"></div>
               <div class="assets-account-layout">
               <section class="assets-account-group" aria-labelledby="assets-main-heading">
                 <div class="assets-group-heading">
-                  <div><h3 id="assets-main-heading">銀行口座</h3><p>日々の入出金</p></div>
+                  <div><h3 id="assets-main-heading">銀行口座</h3></div>
                 </div>
                 <div class="assets-account-grid assets-main-grid" id="assets-account-main"></div>
               </section>
               <section class="assets-account-group assets-investment-group" aria-labelledby="assets-investment-heading">
                 <div class="assets-group-heading">
-                  <div><h3 id="assets-investment-heading">貯蓄・投資資産</h3><p>積立や貯金として管理する口座</p></div>
+                  <div><h3 id="assets-investment-heading">貯蓄・投資資産</h3></div>
                 </div>
                 <div class="assets-account-grid assets-savings-grid" id="assets-account-savings"></div>
               </section>
               </div>
               <p class="assets-operation-status" id="assets-balances-status" role="status" aria-live="polite"></p>
             </div>
-            <details class="panel mizuho-plan-panel assets-warning-panel" id="balance-warning-panel">
-              <summary>残高警告の設定</summary>
-              <form id="balance-warning-form" autocomplete="off">
-                <p class="mizuho-plan-example">今日から45日先までの入出金を反映し、下限額を下回る見込みをホームでお知らせします。0円の場合はマイナスになるときだけ警告します。</p>
-                <div class="balance-warning-fields">
-                  <label class="rules-field">楽天銀行（円）<input id="balance-warning-rakuten-bank" type="number" min="0" step="1" inputmode="numeric" required value="0"></label>
-                  <label class="rules-field">みずほ銀行（円）<input id="balance-warning-mizuho-bank" type="number" min="0" step="1" inputmode="numeric" required value="0"></label>
-                </div>
-                <div class="mizuho-plan-actions"><button type="submit" class="save-action">保存</button><span id="balance-warning-status" class="assets-operation-status" role="status"></span></div>
-              </form>
-            </details>
+
             <section class="panel assets-one-time-panel" aria-labelledby="assets-once-title">
               <div class="assets-once-heading">
                 <div><h2 id="assets-once-title">入出金の記録</h2><span class="assets-help">単発の出金・入金・振替</span></div>
@@ -444,18 +427,7 @@
               <summary>みずほ送金の確認済み記録</summary>
               <div id="assets-funding-history" class="home-section-body"></div>
             </details>
-            <details class="panel mizuho-plan-panel" id="mizuho-plan-panel">
-              <summary id="mizuho-plan-title">みずほ銀行への送金予測</summary>
-              <form id="mizuho-plan-form" autocomplete="off">
-                <label class="mizuho-check"><input id="mizuho-plan-enabled" type="checkbox"> みずほ楽天カードの引落前に楽天銀行から送金する</label>
-                <div class="mizuho-plan-options">
-                  <label>引落の何日前に送金する？<input id="mizuho-plan-lead" type="number" min="0" max="20" value="3"></label>
-                  <label class="mizuho-check"><input id="mizuho-plan-extra" type="checkbox" checked> 5万円以下の請求は5,000円を追加</label>
-                </div>
-                <p class="mizuho-plan-example" id="mizuho-plan-example">5,000円単位で切り上げて送金額を予測します。</p>
-                <div class="mizuho-plan-actions"><button type="submit" class="secondary-action">送金予測を保存</button><span id="mizuho-plan-status" class="assets-operation-status" role="status"></span></div>
-              </form>
-            </details>
+
             <div class="assets-section-head assets-section-second"><div><h2>定期入金・振替</h2><p>口座への定期入金と口座間振替を登録します。銀行引落は固定費管理で編集できます。</p></div></div>
             <div class="assets-recurring-grid">
               <section class="panel assets-form-panel" aria-label="定期入出金の登録">
@@ -505,7 +477,7 @@
                   </div>
                   <label class="rules-check assets-enabled"><input type="checkbox" id="assets-recurring-enabled" checked> この設定を有効にする</label>
                   <p class="assets-help">「末日」は毎月の最終日、31日など存在しない日は月末に繰り上げます。実際の入出金確認は行わず、予定額で推定します。</p>
-                  <div class="rules-form-actions"><button type="submit" id="assets-recurring-save" class="save-action">保存</button><button type="button" id="assets-recurring-clear" class="secondary-action">入力をクリア</button></div>
+                  <div class="rules-form-actions"><button type="submit" id="assets-recurring-save" class="save-action">保存</button><button type="button" id="assets-recurring-clear" class="quiet-action" hidden>変更を取り消す</button></div>
                   <p class="assets-operation-status" id="assets-recurring-status" role="status" aria-live="polite"></p>
                 </form>
               </section>
@@ -521,7 +493,7 @@
 
         </div>
         <section id="future-view" class="hidden future-view" aria-label="将来の貯金・NISA予測">
-  <div class="assets-heading finance-page-heading"><div class="eyebrow">SAVINGS FORECAST</div><h1>資産予測<span class="accent-dot">.</span></h1></div>
+  <div class="assets-heading finance-page-heading"><h1>資産予測<span class="accent-dot">.</span></h1></div>
   <p class="settings-unconfirmed-notice lead" role="status" hidden>設定の保存結果未確認：一部の集計は確認前の設定を使用しています。</p>
           <section id="future-panel" class="panel future-panel" aria-label="資産形成の将来予測">
               <div class="future-header"><div><h2>将来の貯金・NISA予測</h2></div></div>
@@ -561,7 +533,7 @@
 
         <div id="settings-view" class="hidden settings-view">
           <div class="assets-heading settings-heading finance-page-heading">
-            <div class="eyebrow">APPLICATION SETTINGS</div>
+
             <h1>設定<span class="accent-dot">.</span></h1>
 
           </div>
@@ -585,15 +557,15 @@
             <div class="cloud-primary-actions" aria-label="接続・保管庫の操作">
               <button type="button" id="cloud-login" class="save-action">Microsoft接続</button>
               <button type="button" id="cloud-reauth" class="secondary-action">再認証</button>
-              <button type="button" id="cloud-live-refresh" class="secondary-action">最新データ取得</button>
-              <button type="button" id="cloud-live-lock" class="secondary-action">保管庫ロック</button>
+              <button type="button" id="cloud-live-refresh" class="save-action">最新データ取得</button>
               <button type="button" id="cloud-inspect-batch" class="secondary-action hidden">保存結果を確認</button>
               <button type="button" id="cloud-resume-batch" class="secondary-action hidden">残りの保存を再開</button>
-              <button type="button" id="cloud-new-vault" class="secondary-action hidden">保管庫作成</button>
+              <button type="button" id="cloud-new-vault" class="save-action hidden">保管庫作成</button>
             </div>
             <div class="cloud-account-actions" role="group" aria-label="Microsoftアカウントの操作">
-              <button type="button" id="cloud-switch-account" class="cloud-link-action">別のアカウントに切り替える</button>
-              <button type="button" id="cloud-logout" class="cloud-link-action">サインアウト</button>
+              <button type="button" id="cloud-live-lock" class="quiet-action">保管庫ロック</button>
+              <button type="button" id="cloud-switch-account" class="cloud-link-action quiet-action">アカウント切替</button>
+              <button type="button" id="cloud-logout" class="cloud-link-action quiet-action">サインアウト</button>
             </div>
             <div class="cloud-remember-controls">
               <div class="cloud-remember-copy">
@@ -602,8 +574,8 @@
                 <small>自分専用のブラウザだけで利用してください。金融データはOneDriveに保存されます。</small>
               </div>
               <div class="cloud-remember-actions">
-                <button type="button" id="cloud-remember-register" class="secondary-action hidden" disabled>このブラウザを記憶する</button>
-                <button type="button" id="cloud-remember-forget" class="cloud-link-action hidden" disabled>このブラウザの記憶を解除</button>
+                <button type="button" id="cloud-remember-register" class="quiet-action hidden" disabled>このブラウザを記憶する</button>
+                <button type="button" id="cloud-remember-forget" class="quiet-action hidden" disabled>このブラウザの記憶を解除</button>
               </div>
             </div>
           </section>
@@ -698,15 +670,38 @@
               <p id="assets-payroll-status" class="assets-operation-status" role="status" aria-live="polite"></p>
               </div>
             </details>
+          <details class="panel mizuho-plan-panel assets-warning-panel" id="balance-warning-panel">
+              <summary>残高警告の設定</summary>
+              <form id="balance-warning-form" autocomplete="off">
+                <p class="mizuho-plan-example">今日から45日先までの入出金を反映し、下限額を下回る見込みをホームでお知らせします。0円の場合はマイナスになるときだけ警告します。</p>
+                <div class="balance-warning-fields">
+                  <label class="rules-field">楽天銀行（円）<input id="balance-warning-rakuten-bank" type="number" min="0" step="1" inputmode="numeric" required value="0"></label>
+                  <label class="rules-field">みずほ銀行（円）<input id="balance-warning-mizuho-bank" type="number" min="0" step="1" inputmode="numeric" required value="0"></label>
+                </div>
+                <div class="mizuho-plan-actions"><button type="submit" class="save-action">保存</button><span id="balance-warning-status" class="assets-operation-status" role="status"></span></div>
+              </form>
+            </details>
+<details class="panel mizuho-plan-panel" id="mizuho-plan-panel">
+              <summary id="mizuho-plan-title">みずほ銀行への送金予測</summary>
+              <form id="mizuho-plan-form" autocomplete="off">
+                <label class="mizuho-check"><input id="mizuho-plan-enabled" type="checkbox"> みずほ楽天カードの引落前に楽天銀行から送金する</label>
+                <div class="mizuho-plan-options">
+                  <label>引落の何日前に送金する？<input id="mizuho-plan-lead" type="number" min="0" max="20" value="3"></label>
+                  <label class="mizuho-check"><input id="mizuho-plan-extra" type="checkbox" checked> 5万円以下の請求は5,000円を追加</label>
+                </div>
+                <p class="mizuho-plan-example" id="mizuho-plan-example">5,000円単位で切り上げて送金額を予測します。</p>
+                <div class="mizuho-plan-actions"><button type="submit" class="save-action">送金予測を保存</button><span id="mizuho-plan-status" class="assets-operation-status" role="status"></span></div>
+              </form>
+            </details>
           <details class="cloud-advanced" id="cloud-advanced">
             <summary><strong>詳細設定</strong></summary>
             <div class="cloud-advanced-content">
           <section class="panel cloud-panel cloud-cleanup-panel" aria-labelledby="cloud-cleanup-title">
             <div class="panel-heading"><div><h2 id="cloud-cleanup-title">暗号化データの整理</h2></div></div>
-            <p class="cloud-help">明細の削除後も残っているPDF原本と、パスフレーズ変更前の暗号化世代を確認できます。調査だけでは削除しません。</p>
-            <p class="cloud-help cloud-rotate-caution">すべての端末を最新版に更新し、旧版のタブを閉じてください。削除後は以前のパスフレーズによる復旧に使用できなくなります。OneDriveのバックアップを必ず確認してください。OneDriveのごみ箱や過去バージョンにもデータが残る場合があります。完全消去する場合はOneDrive側でも削除してください。旧v1保管庫・バックアップスナップショットも整理できます。スナップショットは復旧手段なので、削除するものだけ個別に選択してください。</p>
+            <p class="cloud-help">未使用の暗号化データを確認・整理します。</p>
             <button type="button" id="cloud-cleanup-scan" class="secondary-action cloud-button">不要データを調べる</button>
             <div id="cloud-cleanup-options" class="hidden">
+            <p class="cloud-help cloud-rotate-caution">すべての端末を最新版に更新し、旧版のタブを閉じてください。削除後は以前のパスフレーズによる復旧に使用できなくなります。OneDriveのバックアップを必ず確認してください。OneDriveのごみ箱や過去バージョンにもデータが残る場合があります。完全消去する場合はOneDrive側でも削除してください。旧v1保管庫・バックアップスナップショットも整理できます。スナップショットは復旧手段なので、削除するものだけ個別に選択してください。</p>
               <label class="rules-check"><input type="checkbox" id="cloud-cleanup-originals"> 未参照PDF原本 <span id="cloud-cleanup-original-count"></span></label>
               <label class="rules-check"><input type="checkbox" id="cloud-cleanup-versions"> 旧暗号化世代 <span id="cloud-cleanup-version-count"></span></label>
               <label class="rules-check"><input type="checkbox" id="cloud-cleanup-legacy"> 切替前の旧保存領域 <span id="cloud-cleanup-legacy-count"></span></label>
@@ -722,11 +717,13 @@
 <section class="panel cloud-panel">
                   <div class="panel-heading"><div><h2>接続先アプリの設定</h2></div></div>
 
-                  <label class="field-label" for="cloud-client-id">アプリID（Client ID）</label>
-                  <div class="cloud-client-id-inline">
-                    <input type="text" id="cloud-client-id" class="cloud-field" spellcheck="false" autocomplete="off" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
-                    <button type="button" id="cloud-save-id" class="secondary-action cloud-button">保存</button>
-                  </div>
+                  <form id="cloud-client-id-form" autocomplete="on" method="post">
+                    <label class="field-label" for="cloud-client-id">アプリID（Client ID）</label>
+                    <div class="cloud-client-id-inline">
+                      <input type="text" id="cloud-client-id" name="username" class="cloud-field" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+                      <button type="submit" id="cloud-save-id" class="secondary-action cloud-button">保存</button>
+                    </div>
+                  </form>
                   <label class="field-label cloud-label" for="cloud-redirect-uri">リダイレクトURI（SPA）</label>
                   <input type="text" id="cloud-redirect-uri" class="cloud-field cloud-readonly" readonly>
 
@@ -782,14 +779,19 @@
     </main>
   </div>
   <dialog id="cloud-connect-dialog" class="vault-dialog cloud-connect-dialog finance-modal" aria-labelledby="cloud-connect-title" aria-describedby="cloud-connect-copy">
-    <div class="vault-form">
+    <form id="cloud-connect-form" class="vault-form" autocomplete="on" method="post">
       <div class="finance-modal-head"><h2 id="cloud-connect-title">OneDriveに接続</h2><button type="button" id="cloud-connect-close" class="finance-modal-x" aria-label="閉じる">×</button></div>
       <p id="cloud-connect-copy">Microsoftアカウントで接続してください。</p>
+      <div id="cloud-connect-id-group" class="hidden">
+        <label class="field-label" for="cloud-connect-client-id">Client ID</label>
+        <input id="cloud-connect-client-id" name="username" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required disabled placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+      </div>
+      <p id="cloud-connect-error" class="vault-error" role="alert" hidden></p>
       <div class="vault-form-actions finance-modal-actions">
         <button type="button" id="cloud-connect-later" class="secondary-action">あとで</button>
-        <button type="button" id="cloud-connect-continue" class="save-action">Microsoftアカウントで接続</button>
+        <button type="submit" id="cloud-connect-continue" class="save-action">Microsoftアカウントで接続</button>
       </div>
-    </div>
+    </form>
   </dialog>
   <dialog id="vault-dialog" class="vault-dialog finance-modal" aria-labelledby="vault-dialog-title">
     <form id="vault-form" class="vault-form">

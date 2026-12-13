@@ -14,7 +14,7 @@ test('settings shows OneDrive above Payroll without duplicating the sections',()
   assert.equal(settings.match(/id="settings-payroll-disclosure"/g)?.length,1);
 });
 
-test('startup sign-in invitation is a dismissible native dialog with two clear actions',()=>{
+test('initial setup uses a native Autofill form; subsequent connection remains dismissible',()=>{
   assert.match(html,/<dialog id="cloud-connect-dialog"[^>]*aria-labelledby="cloud-connect-title"/);
   assert.match(html,/id="cloud-connect-later"[^>]*>あとで<\/button>/);
   assert.match(html,/id="cloud-connect-continue"[^>]*>Microsoftアカウントで接続<\/button>/);
@@ -22,6 +22,13 @@ test('startup sign-in invitation is a dismissible native dialog with two clear a
   assert.match(main,/cloudConnectDismissed=true;/);
   assert.match(main,/cloud-connect-later'\)\.addEventListener\('click'/);
   assert.match(main,/bindModalDismiss\(connectionDialog,dismissConnection\)/);
+  for(const id of ['cloud-client-id-form','cloud-connect-form'])assert.match(html,new RegExp(`<form id="${id}"[^>]*autocomplete="on"`));
+  for(const id of ['cloud-client-id','cloud-connect-client-id']){
+    const input=html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))?.[0]??'';
+    assert.match(input,/name="username"/);assert.match(input,/autocomplete="username"/);assert.doesNotMatch(input,/data-1p-ignore/);
+  }
+  assert.match(main,/if\(connectionDialog\.dataset\.mode==='setup'\)return/);
+  assert.match(cloud,/await saveClientId\(value\);[\s\S]*?dialog\.close\(\);[\s\S]*?await login\(\)/);
 });
 
 test('connect invitation follows account status, not a generic network error',()=>{
@@ -32,7 +39,7 @@ test('connect invitation follows account status, not a generic network error',()
   assert.match(main,/showCloudConnectDialog\(cloudConnectPrompt\(\)\)/);
   assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')>main.indexOf('async function startCloud()'));
   assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')<main.indexOf('async function refreshCloud('));
-  assert.match(main,/if\(!mode\|\|cloudConnectDismissed&&!explicit\)return/);
+  assert.match(main,/if\(!mode\|\|mode!=='setup'&&cloudConnectDismissed&&!explicit\)return/);
   assert.match(main,/\$<HTMLButtonElement>\('cloud-login'\)\.click\(\)/);
 });
 

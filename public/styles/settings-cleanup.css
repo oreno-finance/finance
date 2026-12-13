@@ -1,6 +1,5 @@
 /* Finance v1.4.4 — quieter settings UI, no changes to shared layout primitives. */
 .settings-heading{margin-bottom:14px}
-.settings-heading .eyebrow{font-size:10px}
 .settings-cloud-section>.assets-section-head{margin-bottom:12px}
 .settings-view .assets-payroll-panel{margin-bottom:18px;padding:21px 23px}
 .settings-view .assets-payroll-panel>.panel-heading{margin-bottom:15px}
@@ -48,6 +47,7 @@
 /* Connection first; Payroll follows. Keep the sign-in invitation compact on small screens. */
 .settings-view .settings-cloud-section{margin-bottom:18px}
 .cloud-connect-dialog .vault-form-actions{flex-wrap:wrap}
+#cloud-connect-close.hidden{display:none!important}
 @media(max-width:480px){
   .cloud-connect-dialog .vault-form-actions{flex-direction:column-reverse;align-items:stretch}
   .cloud-connect-dialog .vault-form-actions button{width:100%}
