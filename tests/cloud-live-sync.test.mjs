@@ -758,7 +758,7 @@ test('M201: an active foreign save prevents ordinary refresh from publishing its
  mock.inspectVaultMutationLock=async()=>({state:'present',createdAt:null});
  await assert.rejects(b.refresh(),/保存操作が進行中/);assert.strictEqual(b.readonlyRecords(),prior);
  let probes=0;mock.inspectVaultMutationLock=async()=>({state:++probes===1?'present':'absent',createdAt:null});
- await b.refresh();assert.equal(probes,4);assert.equal(b.recoveryOnly,false);
+ await b.refresh();assert.equal(probes,3);assert.equal(b.recoveryOnly,false);
 });
 
 test('M201: unlocking under a residual marker authenticates only for recovery, never publishes intermediate finances',async()=>{
@@ -932,15 +932,15 @@ test('failed parallel PDF upload stops dispatch and waits for the other upload b
  mock.uploadDatedOriginal=upload;await a.saveBatch(items);assert.equal(store.originals.size,3);assert.equal(a.records().length,3);
 });
 
-test('cold unlock preserves all three lock observations and closing metadata fence',async()=>{
+test('cold unlock and refresh retain the lock-free boundary and final metadata fence',async()=>{
  const [a,b,mock]=drivers();await a.create(secret);await a.saveBatch([{id:'saved',statement:statement()}]);
  const events=[];const list=mock.listYearFiles.bind(mock);
  mock.listYearFiles=async(fresh,download)=>{events.push(download?'cold-list':'closing-list');return list();};
  mock.inspectVaultMutationLock=async()=>{events.push('lock');return {state:'absent',createdAt:null};};
- await b.unlock(secret);assert.deepEqual(events,['lock','cold-list','lock','closing-list','lock']);
- events.length=0;await b.refresh();assert.deepEqual(events,['lock','closing-list','lock','closing-list','lock']);
+ await b.unlock(secret);assert.deepEqual(events,['cold-list','lock','closing-list','lock']);
+ events.length=0;await b.refresh();assert.deepEqual(events,['closing-list','lock','closing-list','lock']);
  let probes=0;mock.inspectVaultMutationLock=async()=>({state:++probes===2?'present':'absent',createdAt:null});
- await b.refresh();assert.equal(probes,5);assert.equal(b.records()[0].id,'saved');
+ await b.refresh();assert.equal(probes,4);assert.equal(b.records()[0].id,'saved');
  // Reuse a prefetched index only for the first attempt. A new year is committed while waiting.
  const savedKey=b.verifiedBrowserKey(),initial=await mock.readFinanceIndex();b.lock();
  let checks=0;const inspect=async()=>{
@@ -952,7 +952,7 @@ test('cold unlock preserves all three lock observations and closing metadata fen
   return {state:'absent',createdAt:null};
  };mock.inspectVaultMutationLock=inspect;
  await b.unlockBrowserKey(savedKey,initial);assert.equal(b.recoveryOnly,false);assert.deepEqual(b.records().map(x=>x.id).sort(),['new-year','saved']);
- assert.equal(checks,4);
+ assert.equal(checks,3);
 });
 
 test('existing-year PDF batch reuses the asset verification performed in its own write lease',async()=>{
@@ -1302,6 +1302,16 @@ test('scoped single-bill import, new-year creation and reviewed PDF replacement 
  assert.ok(partial.displayAvailableYears().includes('2015'));
  await assert.rejects(partial.saveDisplayedImport(bill('2015'),today),/重複/);
  assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2015']);
+ const {createManualZeroStatement}=await import('../dist/src/models/types.js');
+ const manual=createManualZeroStatement('rakuten-mizuho','2020-10','2026-12');
+ mock.calls=[];const manualId=await partial.saveDisplayedImport(manual,today);
+ assert.equal(partial.hasCompleteRecords,false);
+ assert.deepEqual(mock.calls.filter(x=>x.startsWith('year:')),['year:2020']);
+ assert.equal((await partial.readDisplayYears({years:['2020']})).records.find(r=>r.id===manualId).statement.sourceKind,'manual');
+ await assert.rejects(partial.saveDisplayedImport(createManualZeroStatement('rakuten-mizuho','2020-07','2026-12'),today),/支払月|重複/);
+ await writer.refresh();await writer.saveBatch([{id:'cross-year-payment',statement:{...bill('2021','12'),paymentDate:'2022-01-27'}}]);
+ await partial.refreshScopedOpening(today);
+ await assert.rejects(partial.saveDisplayedImport(createManualZeroStatement('rakuten-mizuho','2022-01','2026-12'),today),/支払月|重複/);
 });
 
 // A monthly transfer acknowledgement is an asset setting, not an all-year edit.

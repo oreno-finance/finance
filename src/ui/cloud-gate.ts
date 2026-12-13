@@ -84,10 +84,10 @@ export function syncFinanceCloudGates(state:FinanceCloudGateState):void {
     if(state.onSetup)appendAction(actions,'OneDriveに接続',state.onSetup,true);
     else if(state.locked)appendAction(actions,'保管庫を解除',state.onUnlock,true);
     else if(!state.recovery&&state.notice.kind!=='connected'){
-      appendAction(actions,state.notice.kind==='not-connected'?'Microsoftアカウントで接続':'通信を再試行',state.onRetry,true);
-      appendAction(actions,'Microsoft認証をやり直す',state.onReauthenticate);
+      if(['reauth','restore','mismatch'].includes(state.notice.kind))appendAction(actions,'Microsoftで再認証',state.onReauthenticate,true);
+      else appendAction(actions,state.notice.kind==='not-connected'?'Microsoftアカウントで接続':'通信を再試行',state.onRetry,true);
     }
-    if(!state.onSetup)appendAction(actions,'設定を開く',state.onSettings);
+    if(!state.onSetup&&(state.recovery||state.notice.kind==='connected'&&!state.locked))appendAction(actions,'設定を開く',state.onSettings);
     panel.append(title,description,actions);
     gate.replaceChildren(heading,panel);
   }

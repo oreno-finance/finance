@@ -162,7 +162,7 @@ test('Payroll credential metadata fast path skips matching bodies and detects re
  const calls=[],index=client.readFinanceIndex.bind(client),assets=client.readAssetSettings.bind(client);
  client.readFinanceIndex=async()=>{calls.push('body:index');return index();};
  client.readAssetSettings=async()=>{calls.push('body:assets');return assets();};
- client.readFinanceMetadata=async kind=>{calls.push('meta:'+kind);const file=kind==='index'?await index():kind==='assets'?await assets():await client.readMerchantRules();return file&&{id:file.id,etag:file.etag};};
+ client.readFinanceMetadata=async kind=>{calls.push('meta:'+kind);if(kind==='assets'){await Promise.resolve();assert.ok(calls.includes('meta:index'),'index metadata starts before assets returns');}const file=kind==='index'?await index():kind==='assets'?await assets():await client.readMerchantRules();return file&&{id:file.id,etag:file.etag};};
  assert.equal(await b.readPayrollCredential(),payrollSecret);assert.deepEqual(calls,['meta:assets','meta:index']);
  await a.setPayrollAutoPassphrase(null);calls.length=0;assert.equal(await b.readPayrollCredential(),null);assert.ok(calls.includes('body:assets'));
  await b.refresh();calls.length=0;assert.equal(await b.readPayrollCredential(),null);assert.deepEqual(calls,['meta:assets','meta:index']);

@@ -36,7 +36,7 @@ test('locked and checking states preserve an explicit accessible title and safe 
   assert.match(module,/state\.locked\?'OneDrive保管庫はロックされています'/);
   assert.match(module,/state\.checking\?\(state\.progress\?\?'OneDriveに接続中…'\)/);
   assert.match(module,/appendAction\(actions,'保管庫を解除',state\.onUnlock,true\)/);
-  assert.match(module,/appendAction\(actions,'Microsoft認証をやり直す',state\.onReauthenticate\)/);
+  assert.match(module,/appendAction\(actions,'Microsoftで再認証',state\.onReauthenticate,true\)/);
   assert.match(module,/const description=document\.createElement\('p'\);description\.textContent=displayMessage/);
   assert.doesNotMatch(module,/\.innerHTML\s*=/);
 });
@@ -55,8 +55,8 @@ test('checking takes precedence over locked on every page, then manual unlock re
   const node=(tag)=>({tag,dataset:{},classList:{toggle(){},contains(name){return name==='hidden'&&this.hidden===true;}},children:[],textContent:'',append(...items){this.children.push(...items);},prepend(item){this.children.unshift(item);item.remove=()=>{this.children=this.children.filter(n=>n!==item);};},replaceChildren(...items){this.children=items;},setAttribute(){},addEventListener(_,fn){this.click=fn;},querySelector(){return this.children.find(x=>x.className==='finance-cloud-gate')??null;}});
   const roots=new Map(pages.map(id=>[id,node()]));const old=globalThis.document;
   globalThis.document={getElementById:id=>roots.get(id),createElement:node,createTextNode:text=>({textContent:text,children:[]})};
-  const flatten=n=>[n,...n.children.flatMap(flatten)];let unlocks=0,retries=0,settings=0;
-  const base={blocked:true,locked:true,notice:{kind:'connected',message:''},onRetry(){retries++;},onReauthenticate(){},onUnlock(){unlocks++;},onSettings(){settings++;}};
+  const flatten=n=>[n,...n.children.flatMap(flatten)];let unlocks=0,retries=0,settings=0,reauths=0;
+  const base={blocked:true,locked:true,notice:{kind:'connected',message:''},onRetry(){retries++;},onReauthenticate(){reauths++;},onUnlock(){unlocks++;},onSettings(){settings++;}};
   try{
     syncFinanceCloudGates({...base,checking:true});
     for(const root of roots.values()){const items=flatten(root);assert.ok(items.some(n=>n.textContent==='OneDriveに接続中…'));assert.equal(items.filter(n=>n.tag==='button').length,0);assert.equal(items.filter(n=>n.tag==='section')[0].children.length,1);}
@@ -79,8 +79,11 @@ test('checking takes precedence over locked on every page, then manual unlock re
     for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.textContent),['OneDriveに接続']);buttons[0].click();}
     assert.equal(setups,pages.length);
     syncFinanceCloudGates({...base,checking:false,locked:false,notice:{kind:'network',message:'通信失敗'}});
-    for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.className),['save-action','secondary-action','secondary-action']);buttons[0].click();buttons[2].click();}
-    assert.equal(retries,pages.length);assert.equal(settings,pages.length);
+    for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.textContent),['通信を再試行']);buttons[0].click();}
+    assert.equal(retries,pages.length);assert.equal(settings,0);
+    syncFinanceCloudGates({...base,checking:false,locked:false,notice:{kind:'reauth',message:'認証失敗'}});
+    for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.textContent),['Microsoftで再認証']);buttons[0].click();}
+    assert.equal(reauths,pages.length);
     // Navigate between two blocked pages: only the visible page needs its DOM.
     for(const [id,root] of roots)root.classList.hidden=id!=='home-view';
     syncFinanceCloudGates({...base,checking:false});

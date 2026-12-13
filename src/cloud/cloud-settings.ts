@@ -5,7 +5,7 @@ import { OneDriveTestClient, GraphError } from './onedrive-api.js';
 import { clearPasswordField } from '../ui/password-fields.js';
 import { showActivity, simpleActivity } from '../ui/activity-feedback.js';
 import { diagnoseVaultFiles } from './vault-diagnostics.js';
-import { classifyMicrosoftAuthError, selectMicrosoftAccount, MicrosoftTokenRequests, withinMicrosoftAuthDeadline, restoreMicrosoftSession, type MicrosoftAuthFailure } from './msal-auth.js';
+import { classifyMicrosoftAuthError, selectMicrosoftAccount, MicrosoftTokenRequests, MicrosoftAccountMismatchError, withinMicrosoftAuthDeadline, restoreMicrosoftSession, type MicrosoftAuthFailure } from './msal-auth.js';
 const CLIENT_KEY='finance-onedrive-public-client-id-v1';
 const ACCOUNT_KEY='finance-msal-selected-account-v1:';
 const STARTUP_RECONNECT_KEY='finance-msal-startup-reconnect-v1';
@@ -33,6 +33,10 @@ let selectedAccount:MsalAccount|null=null;
 let initializing:Promise<MsalInstance>|null=null;
 let activeId='';let busy=false;
 let onConnectionStateChange:(()=>void)|undefined;
+let retryConnectionAction:(()=>Promise<void>)|undefined;
+let reauthenticateAction:(()=>Promise<void>)|undefined;
+export function retryMicrosoftConnection():void {void retryConnectionAction?.();}
+export function reauthenticateMicrosoft():void {void reauthenticateAction?.();}
 let settingsRecoveryAction:(()=>Promise<void>)|undefined;
 /** Reconcile the sent operation, independently of the current input. */
 export function offerSettingsDraftRecovery(anchor:HTMLElement):()=>void {
@@ -70,6 +74,7 @@ export function cloudAuthDiagnostic():string {
   return v?`段階: ${v.stage}\n分類: ${v.kind}\nエラーコード: ${v.code}\nHTTP: ${v.httpStatus??'なし'}`:'診断対象の接続エラーはありません。';
 }
 export function cloudConnectionNotice():{kind:CloudIssueKind;message:string} {
+  if((authState==='temporary'||authState==='reauth')&&typeof navigator!=='undefined'&&navigator.onLine===false)return {kind:'network',message:'ネットワークに接続できません。通信状態を確認してください'};
   if(authState==='restore')return {kind:'restore',message:'保存済みの認証状態を復旧できませんでした'};
   if(authState==='mismatch')return {kind:'mismatch',message:'前回使用したMicrosoftアカウントを確認できません'};
   if(authState==='reauth')return {kind:'reauth',message:'Microsoftの認証が必要です。再接続してください'};
@@ -81,7 +86,7 @@ export function cloudConnectionNotice():{kind:CloudIssueKind;message:string} {
   return {kind:'not-connected',message:'Microsoftアカウントで接続してください'};
 }
 class NoMicrosoftAccountError extends Error {}
-/** Graph/API failures are separate from MSAL token failures. Never redirect automatically. */
+/** Keep Graph/API failures separate from MSAL failures; only startup may recover a rejected token. */
 export function recordCloudConnectionFailure(error:unknown):void {
   if(error instanceof NoMicrosoftAccountError||authState==='restore'||authState==='mismatch'||
     ((lastAuthIssue?.stage==='initialize'||lastAuthIssue?.stage==='silent-token'||lastAuthIssue?.stage==='silent-sso')&&(authState==='temporary'||authState==='reauth')))return;
@@ -113,11 +118,11 @@ function rememberAccount(clientId:string,selected:MsalAccount):void {
 }
 function authStateText():string {return cloudConnectionNotice().message;}
 
-export const MICROSOFT_AUTH_TIMEOUT_MESSAGE='Microsoft認証が時間内に完了しませんでした。通信を再試行してください。';
+export const MICROSOFT_AUTH_TIMEOUT_MESSAGE='Microsoft認証が時間内に完了しませんでした。Microsoftで再認証してください。';
 
 function authErrorMessage(kind:MicrosoftAuthFailure):string {
   switch(kind){
-    case 'interaction': return 'Microsoftアカウントの再認証が必要です。「再認証」を押してください。';
+    case 'interaction': return 'Microsoftアカウントの再認証が必要です。';
     case 'network': return 'ネットワークに接続できません。接続を確認して再試行してください。';
     case 'timeout': return MICROSOFT_AUTH_TIMEOUT_MESSAGE;
     case 'server': return 'Microsoft認証サービスに一時的な障害があります。再試行してください。';
@@ -140,10 +145,11 @@ function updateUi():void {
   const diagnostic=$('cloud-auth-diagnostic');diagnostic.textContent=cloudAuthDiagnostic();diagnostic.hidden=!lastAuthIssue;
   // Recovery remains available in failure states and through account switching,
   // without competing with the normal vault actions on a healthy connection.
-  $('cloud-login').classList.toggle('hidden',connected&&authState==='connected');
-  $('cloud-reauth').classList.toggle('hidden',authState==='connected'||authState==='checking'||authState==='not-connected');
+  const requiresAuth=['reauth','mismatch','restore'].includes(cloudConnectionNotice().kind);
+  $('cloud-login').classList.toggle('hidden',connected&&authState==='connected'||requiresAuth);
+  $('cloud-reauth').classList.toggle('hidden',!requiresAuth);
   $('cloud-switch-account').toggleAttribute('disabled',busy);
-  $('cloud-login').textContent=connected?'通信再試行':'Microsoft接続';
+  $('cloud-login').textContent=authState==='temporary'||connected?'通信再試行':'Microsoft接続';
   const localDisplay=!!localDisplayAccountContext();
   $('cloud-logout').toggleAttribute('disabled',busy||(!connected&&!localDisplay));
   $('cloud-logout').hidden=!connected&&!localDisplay;
@@ -164,7 +170,7 @@ async function ensureMsal():Promise<MsalInstance> {
   if(!validId(id))throw new Error('Microsoft Entraで取得したClient IDを設定してください。');
   if(msal&&activeId===id)return msal;
   if(initializing){
-    let instance:MsalInstance;try{instance=await withinMicrosoftAuthDeadline(()=>initializing!);}
+    let instance:MsalInstance;try{instance=await initializing;}
     catch(error){throw new Error(authErrorMessage(classifyMicrosoftAuthError(error)),{cause:error});}
     if(activeId!==id)throw new Error('Microsoftの接続設定が変更されました。再接続してください。');return instance;
   }
@@ -173,14 +179,14 @@ async function ensureMsal():Promise<MsalInstance> {
   authState='checking';updateUi();
   initializing=(async()=>{
     let lib:MsalModule;
-    try {const url=new URL('../../vendor/msal/msal-browser.bundle.js',import.meta.url).href;lib=await import(url) as MsalModule;guard();}
+    try {const url=new URL('../../vendor/msal/msal-browser.bundle.js',import.meta.url).href;lib=await withinMicrosoftAuthDeadline(()=>import(url),8000) as MsalModule;guard();}
     catch {throw new Error('認証機能を読み込めませんでした。ページを再読み込みしてください。');}
     const instance=new lib.PublicClientApplication({
       auth:{clientId:id,authority:'https://login.microsoftonline.com/consumers',redirectUri:redirectUri(),postLogoutRedirectUri:appUri(),navigateToLoginRequestUrl:false},
       cache:{cacheLocation:'localStorage'},
     });
     let redirect:MsalResult|null;
-    try{await measureFinancePhase('auth.initialize',()=>instance.initialize());guard();redirect=await measureFinancePhase('auth.redirect',()=>instance.handleRedirectPromise());guard();}
+    try{await measureFinancePhase('auth.initialize',()=>withinMicrosoftAuthDeadline(()=>instance.initialize(),8000));guard();redirect=await measureFinancePhase('auth.redirect',()=>withinMicrosoftAuthDeadline(()=>instance.handleRedirectPromise(),8000));guard();if(redirect){try{sessionStorage.setItem(STARTUP_RECONNECT_KEY,'1');}catch{/* No automatic recovery without storage. */}}}
     catch(error){guard();const kind=classifyMicrosoftAuthError(error);rememberFailure(error,'initialize',kind);authState=kind==='timeout'||kind==='network'||kind==='server'?'temporary':'restore';updateUi();throw error;}
     const all=instance.getAllAccounts();
     // A previous sign-out cannot be undone by a delayed redirect from an older
@@ -189,7 +195,7 @@ async function ensureMsal():Promise<MsalInstance> {
     const rejectedRedirect=!!redirected&&(
       previous===''&&redirect?.state!=='finance-signed-out-connect'||
       previous!==''&&redirect?.state==='finance-signed-out-connect'||
-      redirect?.state==='finance-reconnect'&&redirected.homeAccountId!==previous);
+      !!previous&&redirected.homeAccountId!==previous&&redirect?.state!=='finance-switch');
     let active=!rejectedRedirect&&(redirected||previous!==''&&previous!==undefined)
       ?selectMicrosoftAccount(all,redirect?.account??null,previous||null,instance.getActiveAccount()):null;
     let restored:MsalResult|null=null;
@@ -199,11 +205,12 @@ async function ensureMsal():Promise<MsalInstance> {
       catch(error){
         guard();failed=true;
         const kind=classifyMicrosoftAuthError(error);rememberFailure(error,'silent-sso',kind);
-        reauthenticationRequired=kind==='interaction';authState=kind==='interaction'?'reauth':'temporary';
+        reauthenticationRequired=kind==='interaction'||kind==='timeout';authState=error instanceof MicrosoftAccountMismatchError?'mismatch':reauthenticationRequired?'reauth':'temporary';
       }
     }
     guard();
-    const mismatched=!!previous&&!active&&!failed;
+    const mismatched=!!previous&&!active&&!failed&&!!redirected&&redirected.homeAccountId!==previous;
+    if(previous&&!active&&!failed&&!mismatched){failed=true;rememberFailure({errorCode:'no_account_error'},'silent-sso','interaction');reauthenticationRequired=true;authState='reauth';}
     if(mismatched)rememberFailure({name:'AccountMismatch'},'initialize','unknown');
     instance.setActiveAccount(active);
     selectedAccount=active;
@@ -213,11 +220,10 @@ async function ensureMsal():Promise<MsalInstance> {
     if(!failed){const delayed=lastAuthIssue?.stage==='initialize'&&lastAuthIssue.kind==='timeout';reauthenticationRequired=false;lastAuthIssue=mismatched||delayed?lastAuthIssue:null;authState=active?(delayed?'temporary':'checking'):mismatched?'mismatch':'not-connected';}
     return instance;
   })().finally(()=>{initializing=null;});
-  try{return await withinMicrosoftAuthDeadline(()=>initializing!);}
+  try{return await initializing;}
   catch(error){guard();const kind=classifyMicrosoftAuthError(error);if((authState as AuthState)!=='restore'){rememberFailure(error,'initialize',kind);authState=kind==='timeout'||kind==='network'||kind==='server'?'temporary':'restore';updateUi();}throw new Error(authErrorMessage(kind),{cause:error});}
 
 }
-class MicrosoftAccountMismatchError extends Error {}
 /** Only the same MSAL instance's Graph AppFolder grant can seed the cache. */
 function reuseSessionToken(id:string,user:MsalAccount,result:MsalResult|null):void {
   if(result?.account?.homeAccountId!==user.homeAccountId||!result.scopes)return;
@@ -250,7 +256,7 @@ async function silentToken(instance:MsalInstance,user:MsalAccount,forceRefresh=f
     check();
     const kind=error instanceof MicrosoftAccountMismatchError?'interaction':classifyMicrosoftAuthError(error);
     rememberFailure(error,'silent-token',kind);
-    reauthenticationRequired=kind==='interaction';authState=kind==='interaction'?'reauth':'temporary';updateUi();
+    reauthenticationRequired=kind==='interaction'||kind==='timeout';authState=reauthenticationRequired?'reauth':'temporary';updateUi();
     throw new Error(authErrorMessage(kind),{cause:error});
   }
   check();
@@ -261,9 +267,12 @@ async function silentToken(instance:MsalInstance,user:MsalAccount,forceRefresh=f
 /** Reuse the same pinned-account redirect as manual reconnection. */
 async function reconnectPinnedAccount(instance:MsalInstance,current:MsalAccount|null):Promise<void> {
   const pinned=priorAccountId(activeId);
+  if(navigator.onLine===false)throw new Error(authErrorMessage('network'));
   if(!pinned||current&&current.homeAccountId!==pinned)throw new Error('前回使用したMicrosoftアカウントを確認できません。');
+  // Explicit reconnects also consume the startup budget, including cancelled OAuth returns.
+  try{sessionStorage.setItem(STARTUP_RECONNECT_KEY,'1');}catch{/* Explicit user action is still available. */}
   invalidateMicrosoftTokens();
-  await instance.loginRedirect({scopes:SCOPES,state:'finance-reconnect',...(current?.username?{loginHint:current.username}:{})});
+  await instance.loginRedirect({scopes:SCOPES,state:'finance-reconnect',...(current?.username?{loginHint:current.username}:!current?{prompt:'select_account'}:{})});
 }
 /** One top-level recovery attempt per unsuccessful startup chain, including the
  * OAuth return page. Never redirect from data operations or abandon a draft. */
@@ -271,8 +280,8 @@ export async function tryStartupMicrosoftReconnect(canNavigate:()=>boolean):Prom
   const instance=msal,id=activeId,current=account(),pinned=priorAccountId(id),issue=lastAuthIssue;
   if(busy||!instance||!pinned||!issue||navigator.onLine===false||
     (authState!=='temporary'&&authState!=='reauth')||
-    issue.kind!=='interaction'||
-    (issue.stage!=='silent-token'&&issue.stage!=='silent-sso')||
+    (issue.kind!=='interaction'&&issue.kind!=='timeout')||
+    (issue.stage!=='silent-token'&&issue.stage!=='silent-sso'&&!(issue.stage==='graph'&&issue.httpStatus===401))||
     (issue.stage==='silent-token'&&current?.homeAccountId!==pinned)||
     (current&&current.homeAccountId!==pinned)||!canNavigate())return false;
   // A tab-local marker contains no identity or token. If storage is unavailable,
@@ -293,7 +302,10 @@ export async function tryStartupMicrosoftReconnect(canNavigate:()=>boolean):Prom
   }catch(error){
     // A rejected redirect is not a successful reconnection. Keep the existing
     // manual controls and the one-attempt marker, with a redacted diagnosis.
-    if(msal===instance&&activeId===id&&priorAccountId(id)===pinned)rememberFailure(error,'initialize');
+    if(msal===instance&&activeId===id&&priorAccountId(id)===pinned){
+      const kind=classifyMicrosoftAuthError(error);rememberFailure(error,'initialize',kind);
+      if(kind==='network'||kind==='server'){reauthenticationRequired=false;authState='temporary';}
+    }
     return false;
   }finally{
     busy=false;
@@ -310,7 +322,7 @@ export async function graphClientWithoutRedirect():Promise<OneDriveTestClient> {
   const instance=await ensureMsal();const selected=account();
   if(!selected){
     if(priorAccountId(activeId)===''){authState='not-connected';reauthenticationRequired=false;lastAuthIssue=null;}
-    else if(authState==='connected'||authState==='checking')authState='mismatch';
+    else if(authState==='connected'||authState==='checking'){authState='reauth';reauthenticationRequired=true;rememberFailure({errorCode:'no_account_error'},'silent-sso','interaction');}
     updateUi();throw new NoMicrosoftAccountError(cloudConnectionNotice().message);
   }
   const clientId=activeId;
@@ -387,7 +399,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     if(!current){if(recovering)throw new Error('保存結果未確認の保管庫と同じアカウントを確認してください。');return false;}
     // With no draft or uncertain save, an explicit top-level reconnect can
     // recover from a failing iframe/popup bridge just as in Payroll.
-    if(!recovering&&!handlers.hasUnsavedChanges()&&lastAuthIssue?.stage==='silent-token'&&lastAuthIssue.kind==='timeout')return false;
+    if(!recovering&&!handlers.hasUnsavedChanges()&&reauthenticationRequired)return false;
     if(!handlers.runRecoveryAuthentication)throw new Error('再認証を開始できません。');
     const auth=authContext(),valid=handlers.confirmationContext();
     await handlers.runRecoveryAuthentication(async()=>{
@@ -412,6 +424,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       }
       if(!auth()||!valid()||!result.accessToken||result.account?.homeAccountId!==current.homeAccountId)
         throw new Error('同じMicrosoftアカウントで再認証してください。編集中の内容は保持しています。');
+      reuseSessionToken(activeId,current,result);
       reauthenticationRequired=false;lastAuthIssue=null;authState='connected';updateUi();
       status(recovering?'再認証しました。保存結果を確認して再開してください。':'再認証しました。編集内容を保持しています。','ok');
     });
@@ -429,11 +442,12 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     catch(error){
       try{guard();}catch(changed){authState=priorAccountId(id)===''?'not-connected':'restore';reauthenticationRequired=false;updateUi();throw changed;}
       const kind=classifyMicrosoftAuthError(error);rememberFailure(error,'silent-sso',kind);
-      reauthenticationRequired=kind==='interaction';authState=reauthenticationRequired?'reauth':'temporary';updateUi();
+      reauthenticationRequired=kind==='interaction'||kind==='timeout';authState=error instanceof MicrosoftAccountMismatchError?'mismatch':reauthenticationRequired?'reauth':'temporary';updateUi();
+      if(error instanceof MicrosoftAccountMismatchError)return;
       if(kind==='network'||kind==='server'||kind==='unknown')throw new Error(authErrorMessage(kind),{cause:error});
       return;
     }
-    if(!restored?.account){authState='mismatch';reauthenticationRequired=true;updateUi();return;}
+    if(!restored?.account){authState='reauth';reauthenticationRequired=true;rememberFailure({errorCode:'no_account_error'},'silent-sso','interaction');updateUi();return;}
     guard();invalidateMicrosoftTokens();instance.setActiveAccount(restored.account);selectedAccount=restored.account;reuseSessionToken(id,restored.account,restored);
     authState='checking';reauthenticationRequired=false;lastAuthIssue=null;updateUi();
   }
@@ -481,7 +495,7 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     const alreadyInitialized=!!msal&&activeId===value;
     const instance=await ensureMsal();
     if(alreadyInitialized&&!account())await retryMissingAccount(instance);
-    if(!account()&&lastAuthIssue?.stage==='silent-sso'&&['network','server','unknown','timeout'].includes(lastAuthIssue.kind))throw new Error(authErrorMessage(lastAuthIssue.kind));
+    if(!account()&&lastAuthIssue?.stage==='silent-sso'&&['network','server','unknown'].includes(lastAuthIssue.kind)&&authState!=='mismatch')throw new Error(authErrorMessage(lastAuthIssue.kind));
     const current=account();
     // Re-use valid auth without navigating. A network failure never launches login.
     if(current){
@@ -498,14 +512,20 @@ export function initCloudSettings(handlers:CloudHandlers):void {
         }
       }
     }
+    await beginAuthentication(instance,current);
+  }
+  async function beginAuthentication(instance:MsalInstance,current:MsalAccount|null):Promise<void> {
+    if(navigator.onLine===false)throw new Error(authErrorMessage('network'));
     if(await recoverAuthentication(instance,current))return;
     const auth=authContext(),valid=handlers.confirmationContext();
     if(handlers.canNavigate){if(!await handlers.canNavigate())return;}
-    else if(handlers.hasUnsavedChanges()&&!await confirmAction({title:'認証画面へ移動しますか？',message:'未保存の変更があります。',acceptLabel:'認証へ進む',destructive:true}))return;
+    else if(handlers.hasUnsavedChanges()&&!await confirmAction({title:'Microsoft認証へ進みますか？',message:'未保存の変更があります。',acceptLabel:'認証へ進む',destructive:true}))return;
     if(!auth()||!valid()||instance!==msal||current?.homeAccountId!==account()?.homeAccountId)return;
-    await instance.loginRedirect({scopes:SCOPES,state:redirectState(),...(current?.username?{loginHint:current.username}:{}),...(!current&&authState==='mismatch'?{prompt:'select_account'}:{})});
+    if(priorAccountId(activeId))await reconnectPinnedAccount(instance,current);
+    else await instance.loginRedirect({scopes:SCOPES,state:redirectState(),...(current?.username?{loginHint:current.username}:{})});
   }
-  $('cloud-login').addEventListener('click',()=>{void action(login);});
+  retryConnectionAction=()=>action(login);
+  $('cloud-login').addEventListener('click',retryMicrosoftConnection);
   // The onboarding form shares the exact settings persistence and sign-in path.
   $('cloud-connect-form').addEventListener('submit',event=>{
     event.preventDefault();
@@ -528,24 +548,17 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       else if(!dialog.open)status(reason,'error');
     }).finally(()=>{input.disabled=dialog.dataset.mode!=='setup';button.disabled=false;if(dialog.open&&!input.disabled)input.focus();});
   });
-  $('cloud-reauth').addEventListener('click',()=>{void action(async()=>{
+  reauthenticateAction=()=>action(async()=>{
     const value=$<HTMLInputElement>('cloud-client-id').value.trim();
     if(!validId(value)||localStorage.getItem(CLIENT_KEY)!==value)
       throw new Error('先にMicrosoft EntraのClient IDを設定・保存してください。');
     const alreadyInitialized=!!msal&&activeId===value;
     const instance=await ensureMsal();
-    if(alreadyInitialized&&!account()&&!(lastAuthIssue?.stage==='silent-sso'&&lastAuthIssue.kind==='timeout'))await retryMissingAccount(instance);
-    if(!account()&&lastAuthIssue?.stage==='silent-sso'&&['network','server','unknown'].includes(lastAuthIssue.kind))throw new Error(authErrorMessage(lastAuthIssue.kind));
-    if(await recoverAuthentication(instance,account()))return;
-    const auth=authContext(),valid=handlers.confirmationContext();
-    if(handlers.canNavigate){if(!await handlers.canNavigate())return;}
-    else if(handlers.hasUnsavedChanges()&&!await confirmAction({title:'Microsoft認証をやり直しますか？',message:'未保存の変更があります。',acceptLabel:'再認証する',destructive:true}))return;
-    if(!auth()||!valid()||instance!==msal)return;
-    const current=account();
-    // The reconnect state pins the existing identity through the callback.
-    if(current)await reconnectPinnedAccount(instance,current);
-    else await instance.loginRedirect({scopes:SCOPES,prompt:'select_account',state:redirectState()});
-  });});
+    if(alreadyInitialized&&!account()&&!reauthenticationRequired&&authState!=='mismatch')await retryMissingAccount(instance);
+    if(!account()&&lastAuthIssue?.stage==='silent-sso'&&['network','server','unknown'].includes(lastAuthIssue.kind)&&authState!=='mismatch')throw new Error(authErrorMessage(lastAuthIssue.kind));
+    await beginAuthentication(instance,account());
+  });
+  $('cloud-reauth').addEventListener('click',reauthenticateMicrosoft);
   $('cloud-switch-account').addEventListener('click',()=>{void action(async()=>{
     const instance=await ensureMsal();
     const auth=authContext();

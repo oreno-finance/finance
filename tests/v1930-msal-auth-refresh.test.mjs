@@ -258,7 +258,7 @@ test('silent SSO verifies the pinned account, refuses missing identity and disca
   assert.equal(acquired,0);
   jobs.rejectToken('one');jobs.reuse('one',result);
   assert.equal((await jobs.acquire('one',false,acquire,()=>{})).accessToken,'fixture-new');assert.equal(acquired,1);
-  assert.equal(await restoreMicrosoftSession(two.homeAccountId,run,()=>{}),null);
+  await assert.rejects(restoreMicrosoftSession(two.homeAccountId,run,()=>{}),{name:'Error',message:'前回使用したMicrosoftアカウントと異なります。'});
   assert.equal(await restoreMicrosoftSession(one.homeAccountId,async()=>({account:one,accessToken:''}),()=>{}),null);
   let signedOut=false;
   await assert.rejects(restoreMicrosoftSession(one.homeAccountId,async()=>{signedOut=true;return success();},()=>{if(signedOut)throw new Error('signed out');}),/signed out/);

@@ -7,16 +7,16 @@ const main=readFileSync(new URL('src/main.ts',root),'utf8');
 const html=readFileSync(new URL('public/index.html',root),'utf8');
 const css=readFileSync(new URL('public/styles/desktop-workspace.css',root),'utf8');
 
-test('reconnect button remains available with a cached account and allows account selection',()=>{
+test('connection retry shares recovery and explicit account selection',()=>{
   assert.match(cloud,/cloud-login'\)\.toggleAttribute\('disabled',busy\)/);
   assert.match(cloud,/通信再試行/);
   assert.match(html,/id="cloud-reauth"[^>]*>再認証/);
   const handler=cloud.split('async function login():Promise<void>')[1]?.split("$('cloud-login').addEventListener('click'")[0]??'';
-  assert.match(cloud,/cloud-login'\)\.addEventListener\('click',\(\)=>\{void action\(login\)/);
+  assert.match(cloud,/cloud-login'\)\.addEventListener\('click',retryMicrosoftConnection\)/);
   assert.match(handler,/await graphClientWithoutRedirect\(\)/);
   assert.match(handler,/loginRedirect\(\{scopes:SCOPES,state:redirectState\(\),\.\.\./);
   assert.match(cloud,/await instance.acquireTokenPopup\(\{scopes:SCOPES,account:current\}\)/);
-  assert.match(cloud,/await instance.loginRedirect\(\{scopes:SCOPES,prompt:'select_account',state:redirectState\(\)\}\)/);
+  assert.match(cloud,/await instance.loginRedirect\(\{scopes:SCOPES,prompt:'select_account',state:redirectState\(true\)\}\)/);
   assert.doesNotMatch(handler,/if\(!reauthenticationRequired\)return/);
 });
 

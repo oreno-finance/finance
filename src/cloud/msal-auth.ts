@@ -1,5 +1,6 @@
 /** MSAL account selection, bounded acquisition and expiry-bound in-memory reuse. */
 export interface AccountIdentity { homeAccountId:string; username?:string }
+export class MicrosoftAccountMismatchError extends Error {}
 export type MicrosoftAuthFailure = 'interaction'|'network'|'timeout'|'server'|'unknown';
 
 /** A persisted explicit choice wins. Never take an arbitrary first account from a multi-account cache. */
@@ -120,5 +121,6 @@ export async function restoreMicrosoftSession<T extends {account:AccountIdentity
   if(!expected)return null;
   guard();
   const result=await retrySilentTimeout(run,guard,8000);guard();
+  if(result.account&&result.account.homeAccountId!==expected)throw new MicrosoftAccountMismatchError('前回使用したMicrosoftアカウントと異なります。');
   return result.account?.homeAccountId===expected&&result.accessToken?result:null;
 }

@@ -36,11 +36,9 @@ test('connect invitation follows account status, not a generic network error',()
   assert.match(cloud,/if\(!msal\|\|activeId!==id\)return null/);
   assert.match(cloud,/if\(reauthenticationRequired\|\|authState==='mismatch'\|\|authState==='restore'\)return 'reconnect'/);
   assert.match(cloud,/if\(!account\(\)\)return authState==='temporary'\?null:'connect'/);
-  assert.match(main,/showCloudConnectDialog\(cloudConnectPrompt\(\)\)/);
-  assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')>main.indexOf('async function startCloud()'));
-  assert.ok(main.indexOf('showCloudConnectDialog(cloudConnectPrompt())')<main.indexOf('async function refreshCloud('));
+  assert.match(main,/if\(!cacheOnly\(\)&&\(prompt==='setup'\|\|prompt==='connect'\)\)showCloudConnectDialog\(prompt\)/);
   assert.match(main,/if\(!mode\|\|mode!=='setup'&&cloudConnectDismissed&&!explicit\)return/);
-  assert.match(main,/\$<HTMLButtonElement>\('cloud-login'\)\.click\(\)/);
+  assert.match(main,/if\(reauthenticate\)reauthenticateMicrosoft\(\);\s*else retryMicrosoftConnection\(\)/);
 });
 
 test('manual sign-in does not ask a redundant confirmation unless there are unsaved edits',()=>{

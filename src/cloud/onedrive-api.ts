@@ -6,7 +6,7 @@ const GRAPH = 'https://graph.microsoft.com/v1.0';
 /** MSAL owns token caching and refreshing. Only Graph requests may ask for tokens. */
 export type GraphTokenSource = string | ((forceRefresh?:boolean,rejectedToken?:string)=>Promise<string>);
 
-interface DriveItem { id: string; name?: string; size?: number; eTag?: string; folder?: {childCount?:number}; createdDateTime?: string; '@microsoft.graph.downloadUrl'?: string }
+interface DriveItem { id: string; name?: string; size?: number; eTag?: string; folder?: {childCount?:number}; parentReference?:{id?:string}; createdDateTime?: string; '@microsoft.graph.downloadUrl'?: string }
 export interface ListedPayrollYear {year:string;id:string;etag:string;read:()=>Promise<{text:string;id:string;etag:string}|null>}
 export interface VerifiedEncryptedFile {slot:string;id:string;etag:string;text:string}
 export interface CleanupFile { id:string; name:string; etag:string }
@@ -786,10 +786,9 @@ export class OneDriveTestClient {
    * reserved /versions route by addressing its complete descendant path.
    * Do not cache a negative result or use a direct path for writes. */
   private relativeReadPath(parts:readonly string[],name?:string,canonical=false):Promise<string>|null {
-    // Payroll's root index can also use the complete path. Finance's root
-    // index retains the normal folder resolution for its mutation protocol.
-    const payrollIndex=parts.length===1&&parts[0]===PAYROLL_DIR&&name==='index.enc';
-    if(!this.appRoot||(!payrollIndex&&parts.length<2)||(!canonical&&this.directoryIds.has(`/${parts.join('/')}`)))return null;
+    // Both root indexes can be read without walking the parent hierarchy.
+    const rootIndex=parts.length===1&&(parts[0]===PAYROLL_DIR||parts[0]===FINANCE_DIR)&&name==='index.enc';
+    if(!this.appRoot||(!rootIndex&&parts.length<2)||(!canonical&&this.directoryIds.has(`/${parts.join('/')}`)))return null;
     if(parts.some(part=>!(/^[a-z0-9-]{1,64}$/i.test(part)))||
        (name!==undefined&&!/^(?:index|merchants|assets|(?:19|20|21)\d{2})\.enc$/.test(name)))throw new Error('不正なクラウド参照パスです。');
     const root=this.appRoot;
@@ -811,6 +810,11 @@ export class OneDriveTestClient {
         const response=await this.graph(await direct,fresh?{cache:'no-store'}:{});
         item=await response.json() as DriveItem;
         if(this.appRoot!==root||item?.name!==name||item.folder)throw new Error('OneDriveの参照先を確認できません。');
+        // The canonical Finance index observation already identifies its parent.
+        // Reuse it for later lock reads; a response without parent metadata
+        // simply keeps the existing lazy folder resolution.
+        if(parts.length===1&&parts[0]===FINANCE_DIR&&name==='index.enc'&&typeof item.id==='string'&&item.id&&typeof item.eTag==='string'&&item.eTag&&typeof item.parentReference?.id==='string'&&item.parentReference.id&&!this.directoryIds.has(`/${FINANCE_DIR}`))
+          this.directoryIds.set(`/${FINANCE_DIR}`,item.parentReference.id);
       }catch(error){
         if(!(error instanceof GraphError)||![400,404].includes(error.status))throw error;
         // A missing path may reflect a moved ancestor. Never trust a stale ID
@@ -935,14 +939,16 @@ export class OneDriveTestClient {
   /** Fresh metadata only; never download encrypted bodies for the closing fence. */
   async readFinanceMetadata(kind:'index'|'rules'|'assets'):Promise<{id:string;etag:string}|null>{
     const [parts,name]:[string[],string]=kind==='index'?[[FINANCE_DIR],'index.enc']:kind==='rules'?[this.financeDataPath('rules'),'merchants.enc']:[this.financeDataPath('settings'),'assets.enc'];
-    const file=await this.findNamedFile(parts,name,true,kind!=='index');
+    if(kind==='index'&&!this.appRoot)await this.appFolderId();
+    const file=await this.findNamedFile(parts,name,true,true);
     return file?{id:file.id,etag:file.eTag}:null;
   }
   /** finance/index.enc contains only encrypted shard discovery metadata. */
   async readFinanceIndex(fresh=false):Promise<{text:string;id:string;etag:string}|null> {
     // A fresh metadata lookup must not join an earlier in-flight read.
     // Identical ID/ETag still proves the cached encrypted index is current.
-    return this.readNamedFile([FINANCE_DIR],'index.enc',1_000_000,fresh,true);
+    if(!this.appRoot)await this.appFolderId();
+    return this.readNamedFile([FINANCE_DIR],'index.enc',1_000_000,fresh,true,true);
   }
   async writeFinanceIndex(text:string,existing:{id:string;etag:string}|null):Promise<{id:string;etag:string}|null> {
     return this.writeNamedFile([FINANCE_DIR],'index.enc',text,existing,1_000_000);
