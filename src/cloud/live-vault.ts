@@ -805,6 +805,7 @@ export class LiveVault {
   captureVerifiedEncryptedReads(snapshot:DisplayCacheSnapshot):VerifiedEncryptedFile[] {
     const refs=snapshot.files.map(f=>({slot:f.year,id:f.id,etag:f.etag,verified:snapshot.years.some(y=>y.year===f.year)||[this.shards.get(f.year),this.displayShards.get(f.year)].some(shard=>shard&&sameRef(f,shard.ref))}));
     if(snapshot.rulesRef)refs.push({slot:'rules',...snapshot.rulesRef,verified:true});
+    refs.push({slot:'index',...snapshot.indexRef,verified:true});
     return this.client.captureVerifiedEncryptedReads?.(refs)??[];
   }
   /** Expose only the verified non-extractable key, never raw bytes or a passphrase. */
@@ -813,13 +814,13 @@ export class LiveVault {
     return {key:this.key,salt:this.salt,dataSetId:this.dataSetId};
   }
   /** Read-only authentication against this account's current OneDrive index. */
-  async unlockBrowserKey(record:{key:CryptoKey;salt:string;dataSetId:string|null},discovered?:IndexFile):Promise<CloudRecord[]> {
-    await this.openBrowserKey(record,discovered);return this.records();
+  async unlockBrowserKey(record:{key:CryptoKey;salt:string;dataSetId:string|null},discovered?:IndexFile,prefetchPayroll?:()=>void):Promise<CloudRecord[]> {
+    await this.openBrowserKey(record,discovered,undefined,prefetchPayroll);return this.records();
   }
-  openHomeWithBrowserKey(record:{key:CryptoKey;salt:string;dataSetId:string|null},today:string,discovered?:IndexFile):Promise<void>{
-    return this.openBrowserKey(record,discovered,today);
+  openHomeWithBrowserKey(record:{key:CryptoKey;salt:string;dataSetId:string|null},today:string,discovered?:IndexFile,prefetchPayroll?:()=>void):Promise<void>{
+    return this.openBrowserKey(record,discovered,today,prefetchPayroll);
   }
-  private async openBrowserKey(record:{key:CryptoKey;salt:string;dataSetId:string|null},discovered?:IndexFile,homeDay?:string):Promise<void> {
+  private async openBrowserKey(record:{key:CryptoKey;salt:string;dataSetId:string|null},discovered?:IndexFile,homeDay?:string,prefetchPayroll?:()=>void):Promise<void> {
     return traceFinanceOperation('unlock',async()=>{
     if(this.rotating)throw new Error('保管庫の管理操作が終了してから解除してください。');
     if(record.key.extractable||record.key.type!=='secret'||record.key.algorithm.name!=='AES-GCM')
@@ -830,7 +831,7 @@ export class LiveVault {
     const env=parseIndexEnvelope(index.text);
     if(env.salt!==record.salt||(env.dataSetId??null)!==record.dataSetId)
       throw new BrowserKeyGenerationChangedError();
-    await measureFinancePhase('vault.auto-unlock',()=>this.setCurrent(record.key,record.salt,index,guard,homeDay));
+    await measureFinancePhase('vault.auto-unlock',()=>this.setCurrent(record.key,record.salt,index,guard,homeDay,prefetchPayroll));
 
       });
   }
@@ -1052,7 +1053,7 @@ export class LiveVault {
     if(!sameRef(rules,refs.rules)||!sameRef(assets,refs.assets))
       throw new CloudEditCancelledError('取得中にOneDrive保管庫が更新されました。最新データを取得してください。');
   }
-  private async setCurrent(key:CryptoKey,salt:string,prefetched?:{text:string;id:string;etag:string},guard=this.lockGuard(),homeDay?:string):Promise<void> {
+  private async setCurrent(key:CryptoKey,salt:string,prefetched?:{text:string;id:string;etag:string},guard=this.lockGuard(),homeDay?:string,prefetchPayroll?:()=>void):Promise<void> {
     const initial=prefetched??await this.client.readFinanceIndex();guard();
     if(!initial)throw new VaultIndexMissingError();
     const initialEnv=parseIndexEnvelope(initial.text);
@@ -1078,7 +1079,13 @@ export class LiveVault {
       if(env.salt!==salt||(env.dataSetId??null)!==(initialEnv.dataSetId??null))throw new BrowserKeyGenerationChangedError();
       this.client.setVaultDataSet?.(env.dataSetId??null);
       const rules=measureFinancePhase('vault.rules',()=>this.readMerchantRules(key,salt,true,this.settingsDraftRecovery?.domain==='rules'&&this.settingsDraftRecovery.beforeRef===null));
-      const assets=measureFinancePhase('vault.assets',()=>this.readAssets(key,salt,true));
+      const assets=measureFinancePhase('vault.assets',()=>this.readAssets(key,salt,true)).then(state=>{
+        guard();
+        // Start only an encrypted index read. No credential is released or
+        // result adopted before both vaults' closing fences.
+        if(attempt===0&&!recoveryOnly&&state.document.payrollAutoPassphrase)prefetchPayroll?.();
+        return state;
+      });
       const selectedRead=homeDay?measureFinancePhase('vault.years',()=>this.readYearSnapshot(key,salt,file,guard,Promise.all([assets,rules]).then(([a,r])=>homeYearSelection(a.document,homeDay,r.document.rules.some(rule=>!!rule.fixedCost))))):Promise.resolve(null);
       const fullRead=homeDay?Promise.resolve(null):measureFinancePhase('vault.years',()=>this.readCurrent(key,salt,file,guard));
       const [current,selected,ruleState,assetState]=await measureFinancePhase(homeDay?'vault.load-scoped':'vault.load-all',()=>Promise.all([fullRead,selectedRead,rules,assets]));

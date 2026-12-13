@@ -7,7 +7,7 @@
  */
 import {countFinanceCacheState} from './performance-diagnostics.js';
 import type {VerifiedEncryptedFile} from './onedrive-api.js';
-import { validDataSetId } from './cloud-crypto.js';
+import { validDataSetId, parseIndexEnvelope } from './cloud-crypto.js';
 import {displayRevision,mergeDisplayCache,openDisplayCache,sealDisplayCache,openPayrollCache,sealPayrollCache,type PayrollCacheSnapshot,type DisplayCacheSnapshot,type DisplayCacheCiphertext} from './display-cache.js';
 
 const DATABASE = 'finance-remembered-browser-key-v1';
@@ -227,14 +227,17 @@ export async function forgetDisplayCache(context:BrowserKeyContext,guard:()=>voi
 // No filenames, revisions, account identifiers or financial data in plaintext.
 const RAW_LIMIT=8*1024*1024;
 const rawAAD=(id:string,key:RememberedBrowserKey)=>encoder.encode(JSON.stringify(['Finance verified encrypted files v1',id,key.salt,key.dataSetId]));
-function validateRawFiles(raw:unknown,salt:string):VerifiedEncryptedFile[]{
+function validateRawFiles(raw:unknown,salt:string,dataSetId:string|null):VerifiedEncryptedFile[]{
   if(!Array.isArray(raw)||raw.length>12)throw Error('暗号ファイルキャッシュの形式が不正です。');
   const seen=new Set<string>();
   return raw.map((entry:VerifiedEncryptedFile)=>{
-    if(!entry||typeof entry.slot!=='string'||!(/^(?:19|20|21)\d{2}$|^undated$|^rules$/.test(entry.slot))||seen.has(entry.slot)||typeof entry.id!=='string'||!entry.id||entry.id.length>4096||typeof entry.etag!=='string'||!entry.etag||entry.etag.length>4096||typeof entry.text!=='string'||entry.text.length>RAW_LIMIT)throw Error('暗号ファイルキャッシュの参照が不正です。');
+    if(!entry||typeof entry.slot!=='string'||!(/^(?:19|20|21)\d{2}$|^undated$|^rules$|^index$/.test(entry.slot))||seen.has(entry.slot)||typeof entry.id!=='string'||!entry.id||entry.id.length>4096||typeof entry.etag!=='string'||!entry.etag||entry.etag.length>4096||typeof entry.text!=='string'||entry.text.length>RAW_LIMIT)throw Error('暗号ファイルキャッシュの参照が不正です。');
     seen.add(entry.slot);
     const env=JSON.parse(entry.text);
-    if(env?.format!==(entry.slot==='rules'?'finance-cloud-rules-envelope-v1':'finance-cloud-envelope-v1')||env.salt!==salt||typeof env.iv!=='string'||typeof env.data!=='string')throw Error('暗号ファイルキャッシュの内容が不正です。');
+    if(entry.slot==='index'){
+      const index=parseIndexEnvelope(entry.text);
+      if(index.salt!==salt||(index.dataSetId??null)!==dataSetId||typeof index.data!=='string')throw Error('暗号索引キャッシュの世代が不正です。');
+    }else if(env?.format!==(entry.slot==='rules'?'finance-cloud-rules-envelope-v1':'finance-cloud-envelope-v1')||env.salt!==salt||typeof env.iv!=='string'||typeof env.data!=='string')throw Error('暗号ファイルキャッシュの内容が不正です。');
     return {slot:entry.slot,id:entry.id,etag:entry.etag,text:entry.text};
   });
 }
@@ -244,7 +247,7 @@ export async function readRememberedEncryptedFiles(context:BrowserKeyContext,rec
     const pair=await withCachePair(id,'readonly',guard,p=>p,cacheId);
     if(!validCacheKey(pair.key,id)||pair.key.salt!==record.salt||pair.key.dataSetId!==record.dataSetId||!pair.display||pair.display.id!==cacheId||pair.display.keyOperationId!==(pair.key.operationId??null)||!(pair.display.iv instanceof Uint8Array)||pair.display.iv.length!==12||!(pair.display.data instanceof ArrayBuffer)||pair.display.data.byteLength>RAW_LIMIT+16)return [];
     const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:pair.display.iv,additionalData:rawAAD(id,record)},record.key,pair.display.data);guard();
-    const files=validateRawFiles(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),record.salt);
+    const files=validateRawFiles(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),record.salt,record.dataSetId);
     return await withCachePair(id,'readonly',guard,p=>sameKeyEntry(p.key,pair.key)&&p.display?.revision===pair.display?.revision,cacheId)?files:[];
   }catch{return [];}
 }
@@ -252,7 +255,7 @@ export async function writeRememberedEncryptedFiles(context:BrowserKeyContext,re
   const id=await keyId(context),cacheId=`raw:${id}`;guard();
   const previous=await withCachePair(id,'readonly',guard,p=>p,cacheId);
   if(!validCacheKey(previous.key,id)||previous.key.salt!==record.salt||previous.key.dataSetId!==record.dataSetId)return false;
-  const bytes=encoder.encode(JSON.stringify(validateRawFiles(files,record.salt)));
+  const bytes=encoder.encode(JSON.stringify(validateRawFiles(files,record.salt,record.dataSetId)));
   if(bytes.byteLength>RAW_LIMIT)return false;
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:rawAAD(id,record)},record.key,bytes);guard();

@@ -201,8 +201,9 @@ export class PayrollReadSession {
         this.generation = generation;
         this.indexId = indexId;
     }
-    static async open(client, passphrase) {
-        const file = await measureFinancePhase('payroll.index', () => client.readPayrollPublishedFile([], 'index.enc', 1_000_000));
+    static async open(client, passphrase, prefetched) {
+        const prepared = await prefetched;
+        const file = prepared === undefined ? await measureFinancePhase('payroll.index', () => client.readPayrollPublishedFile([], 'index.enc', 1_000_000)) : prepared;
         if (!file)
             throw Error('Payrollの暗号保管庫がOneDriveにありません。Payrollの保管庫を確認してください。');
         const head = envelope(file.text, 'index');
@@ -226,8 +227,8 @@ export class PayrollReadSession {
         return [...years].sort();
     }
     verifiedAnnualCache() { return [...this.verifiedYears].map(([year, { version, projected }]) => ({ year, id: version.id, etag: version.etag, projected })); }
-    static async connectAndRefresh(client, passphrase, guard, onIdentity, cached) {
-        const { session, file, ix } = await this.open(client, passphrase);
+    static async connectAndRefresh(client, passphrase, guard, onIdentity, cached, prefetched) {
+        const { session, file, ix } = await this.open(client, passphrase, prefetched);
         guard();
         await onIdentity?.(session.cacheIdentity());
         guard();

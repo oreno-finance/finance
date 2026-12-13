@@ -1032,6 +1032,7 @@ export class LiveVault {
         const refs = snapshot.files.map(f => ({ slot: f.year, id: f.id, etag: f.etag, verified: snapshot.years.some(y => y.year === f.year) || [this.shards.get(f.year), this.displayShards.get(f.year)].some(shard => shard && sameRef(f, shard.ref)) }));
         if (snapshot.rulesRef)
             refs.push({ slot: 'rules', ...snapshot.rulesRef, verified: true });
+        refs.push({ slot: 'index', ...snapshot.indexRef, verified: true });
         return this.client.captureVerifiedEncryptedReads?.(refs) ?? [];
     }
     /** Expose only the verified non-extractable key, never raw bytes or a passphrase. */
@@ -1041,14 +1042,14 @@ export class LiveVault {
         return { key: this.key, salt: this.salt, dataSetId: this.dataSetId };
     }
     /** Read-only authentication against this account's current OneDrive index. */
-    async unlockBrowserKey(record, discovered) {
-        await this.openBrowserKey(record, discovered);
+    async unlockBrowserKey(record, discovered, prefetchPayroll) {
+        await this.openBrowserKey(record, discovered, undefined, prefetchPayroll);
         return this.records();
     }
-    openHomeWithBrowserKey(record, today, discovered) {
-        return this.openBrowserKey(record, discovered, today);
+    openHomeWithBrowserKey(record, today, discovered, prefetchPayroll) {
+        return this.openBrowserKey(record, discovered, today, prefetchPayroll);
     }
-    async openBrowserKey(record, discovered, homeDay) {
+    async openBrowserKey(record, discovered, homeDay, prefetchPayroll) {
         return traceFinanceOperation('unlock', async () => {
             if (this.rotating)
                 throw new Error('保管庫の管理操作が終了してから解除してください。');
@@ -1062,7 +1063,7 @@ export class LiveVault {
             const env = parseIndexEnvelope(index.text);
             if (env.salt !== record.salt || (env.dataSetId ?? null) !== record.dataSetId)
                 throw new BrowserKeyGenerationChangedError();
-            await measureFinancePhase('vault.auto-unlock', () => this.setCurrent(record.key, record.salt, index, guard, homeDay));
+            await measureFinancePhase('vault.auto-unlock', () => this.setCurrent(record.key, record.salt, index, guard, homeDay, prefetchPayroll));
         });
     }
     async discover() { return (await this.discoverWithIndex()).exists; }
@@ -1365,7 +1366,7 @@ export class LiveVault {
         if (!sameRef(rules, refs.rules) || !sameRef(assets, refs.assets))
             throw new CloudEditCancelledError('取得中にOneDrive保管庫が更新されました。最新データを取得してください。');
     }
-    async setCurrent(key, salt, prefetched, guard = this.lockGuard(), homeDay) {
+    async setCurrent(key, salt, prefetched, guard = this.lockGuard(), homeDay, prefetchPayroll) {
         const initial = prefetched ?? await this.client.readFinanceIndex();
         guard();
         if (!initial)
@@ -1400,7 +1401,14 @@ export class LiveVault {
                 throw new BrowserKeyGenerationChangedError();
             this.client.setVaultDataSet?.(env.dataSetId ?? null);
             const rules = measureFinancePhase('vault.rules', () => this.readMerchantRules(key, salt, true, this.settingsDraftRecovery?.domain === 'rules' && this.settingsDraftRecovery.beforeRef === null));
-            const assets = measureFinancePhase('vault.assets', () => this.readAssets(key, salt, true));
+            const assets = measureFinancePhase('vault.assets', () => this.readAssets(key, salt, true)).then(state => {
+                guard();
+                // Start only an encrypted index read. No credential is released or
+                // result adopted before both vaults' closing fences.
+                if (attempt === 0 && !recoveryOnly && state.document.payrollAutoPassphrase)
+                    prefetchPayroll?.();
+                return state;
+            });
             const selectedRead = homeDay ? measureFinancePhase('vault.years', () => this.readYearSnapshot(key, salt, file, guard, Promise.all([assets, rules]).then(([a, r]) => homeYearSelection(a.document, homeDay, r.document.rules.some(rule => !!rule.fixedCost))))) : Promise.resolve(null);
             const fullRead = homeDay ? Promise.resolve(null) : measureFinancePhase('vault.years', () => this.readCurrent(key, salt, file, guard));
             const [current, selected, ruleState, assetState] = await measureFinancePhase(homeDay ? 'vault.load-scoped' : 'vault.load-all', () => Promise.all([fullRead, selectedRead, rules, assets]));

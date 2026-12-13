@@ -158,6 +158,7 @@ export class PayrollWriteBusyError extends Error {
 }
 /** A read raced a writer; the previous verified projection remains valid for this session. */
 export class PayrollReadChangedError extends Error {}
+export type PayrollIndexPrefetch=Promise<{text:string;id:string;etag:string}|null|undefined>;
 type VerifiedAnnual={projected:AnnualProjection[];version:{name:string;id:string;etag:string}};
 /** Key is non-extractable and lives in memory until Finance is locked/closed. */
 export class PayrollReadSession {
@@ -166,8 +167,9 @@ export class PayrollReadSession {
  private verifiedYears=new Map<string,VerifiedAnnual>();
  private refreshing:Promise<PayrollIncomeEntry[]>|null=null;
  private constructor(private readonly client:OneDriveTestClient,private readonly key:CryptoKey,private readonly salt:string,private readonly generation:string|undefined,private readonly indexId:string){}
- private static async open(client:OneDriveTestClient,passphrase:string){
-  const file=await measureFinancePhase('payroll.index',()=>client.readPayrollPublishedFile([],'index.enc',1_000_000));
+ private static async open(client:OneDriveTestClient,passphrase:string,prefetched?:PayrollIndexPrefetch){
+  const prepared=await prefetched;
+  const file=prepared===undefined?await measureFinancePhase('payroll.index',()=>client.readPayrollPublishedFile([],'index.enc',1_000_000)):prepared;
   if(!file)throw Error('Payrollの暗号保管庫がOneDriveにありません。Payrollの保管庫を確認してください。');
   const head=envelope(file.text,'index');if(!head.salt||head.iterations!==310000)throw Error('Payrollの暗号索引のソルトが不正です。');
   const key=await measureFinancePhase('payroll.key-derive',()=>keyFrom(passphrase,head.salt!));
@@ -187,8 +189,8 @@ export class PayrollReadSession {
   return [...years].sort();
  }
  verifiedAnnualCache():PayrollAnnualCache[]{return [...this.verifiedYears].map(([year,{version,projected}])=>({year,id:version.id,etag:version.etag,projected}));}
- static async connectAndRefresh(client:OneDriveTestClient,passphrase:string,guard:()=>void,onIdentity?:(identity:PayrollCacheIdentity)=>void|Promise<void>,cached?:PayrollCacheSnapshot|null):Promise<{session:PayrollReadSession;items:PayrollIncomeEntry[]}>{
-  const {session,file,ix}=await this.open(client,passphrase);guard();await onIdentity?.(session.cacheIdentity());guard();
+ static async connectAndRefresh(client:OneDriveTestClient,passphrase:string,guard:()=>void,onIdentity?:(identity:PayrollCacheIdentity)=>void|Promise<void>,cached?:PayrollCacheSnapshot|null,prefetched?:PayrollIndexPrefetch):Promise<{session:PayrollReadSession;items:PayrollIncomeEntry[]}>{
+  const {session,file,ix}=await this.open(client,passphrase,prefetched);guard();await onIdentity?.(session.cacheIdentity());guard();
   const identity=session.cacheIdentity();
   if(cached?.shards&&cached.identity.indexId===identity.indexId&&cached.identity.salt===identity.salt&&cached.identity.generation===identity.generation){
    session.verifiedYears=new Map(cached.shards.map(({year,id,etag,projected})=>[year,{version:{name:`${year}.enc`,id,etag},projected}]));

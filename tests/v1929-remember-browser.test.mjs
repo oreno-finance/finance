@@ -286,7 +286,7 @@ test('display storage remains optional, account-bound, and revoked with the key'
 
 test('verified original cache binds file revisions, scope and generation, and is erased on retention changes',async()=>{
   const {writeRememberedEncryptedFiles,readRememberedEncryptedFiles,forgetDisplayCache}=await import('../dist/src/cloud/remembered-browser.js');
-  const {encryptDocument}=await import('../dist/src/cloud/cloud-crypto.js');
+  const {encryptDocument,encryptIndex}=await import('../dist/src/cloud/cloud-crypto.js');
   const {emptyDocument}=await import('../dist/src/cloud/merge.js');
   const c={...alpha,homeAccountId:'synthetic-original-cache'},record={key:await secret(),salt,dataSetId:null},guard=()=>{};
   const file={slot:'2026',id:'synthetic-file',etag:'synthetic-revision',text:await encryptDocument(emptyDocument(),record.key,salt)};
@@ -294,6 +294,11 @@ test('verified original cache binds file revisions, scope and generation, and is
   await rememberBrowserKey(c,record);
   assert.equal(await writeRememberedEncryptedFiles(c,record,[file],guard),true);
   assert.deepEqual(await readRememberedEncryptedFiles(c,record,guard),[file]);
+  const index={slot:'index',id:'synthetic-index',etag:'index-rev',text:await encryptIndex({format:'finance-cloud-index-v1',years:['2026']},record.key,salt)};
+  assert.equal(await writeRememberedEncryptedFiles(c,record,[file,index],guard),true);
+  assert.deepEqual(await readRememberedEncryptedFiles(c,record,guard),[file,index]);
+  const otherGeneration={...index,text:await encryptIndex({format:'finance-cloud-index-v1',years:[]},record.key,salt,crypto.randomUUID())};
+  await assert.rejects(writeRememberedEncryptedFiles(c,record,[otherGeneration],guard),/世代/);
   assert.deepEqual(await readRememberedEncryptedFiles(beta,record,guard),[]);
   assert.deepEqual(await readRememberedEncryptedFiles(c,{...record,dataSetId:crypto.randomUUID()},guard),[]);
   assert.deepEqual(await readRememberedEncryptedFiles(c,record,()=>{throw Error('locked');}),[]);

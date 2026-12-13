@@ -345,9 +345,11 @@ export class OneDriveTestClient {
             this.restoredReadKeys.delete(oldest);
         }
     }
-    /** Only Finance year shards and merchant rules may persist. Assets can
+    /** Only Finance index, year shards and merchant rules may persist. Assets can
      * contain Payroll credentials; PDF, reports and other namespaces stay out. */
     verifiedReadKey(slot) {
+        if (slot === 'index')
+            return JSON.stringify([[FINANCE_DIR], 'index.enc', 1_000_000]);
         if (slot === 'rules')
             return JSON.stringify([this.financeDataPath('rules'), 'merchants.enc', 2_000_000]);
         if (/^(?:19|20|21)\d{2}$|^undated$/.test(slot))

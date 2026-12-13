@@ -207,6 +207,8 @@ window.financeImportTest={
   initReconnectNotice(){initCloudActionControls();initialCloudStartup=false;showCloudConnectDialog('reconnect');},
   async initFirstConnection(){initCloudActionControls();await startCloud();},
   showConnection(mode){showCloudConnectDialog(mode,true);},
+  openVault(mode){void askVault(mode);},
+  closeVault(){modalClose(false);},
   retryCloud(){return startCloud();},
   async startupFromCache(mode){
     const {makeDisplayCache}=await import('finance-fixture/cloud/display-cache.js'),{emptyAssets}=await import('finance-fixture/cloud/assets.js'),{emptyRules}=await import('finance-fixture/cloud/merchant-rules.js');
@@ -2306,6 +2308,18 @@ export function fixtureMicrosoft(instance, user, id){
                     page.wait_for_function('localStorage.getItem(setupTest.key)!==null')
                     self.assertEqual(page.evaluate('localStorage.getItem(setupTest.key)'),id)
                     self.assertEqual(len(page.evaluate('setupTest.calls')),3)
+                    for theme in ('light','dark'):
+                        page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
+                        for mode in ('unlock','create'):
+                            page.evaluate('mode=>financeImportTest.openVault(mode)',mode)
+                            expect(page.locator('#vault-dialog')).to_be_visible()
+                            expect(page.locator('#vault-retention-options')).to_be_visible()
+                            expect(page.locator('#vault-retention-every-time')).to_be_checked()
+                            expect(page.locator('#vault-browser-option')).to_be_visible()
+                            page.locator('#vault-browser-option').click()
+                            expect(page.locator('#vault-browser-keep')).to_be_checked()
+                            page.evaluate('financeImportTest.closeVault()')
+                            expect(page.locator('#vault-dialog')).not_to_be_visible()
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -6039,7 +6053,8 @@ export function fixtureMicrosoft(instance, user, id){
             self.assertIn('12,345',page.locator('#home-content').inner_text())
             expect(page.locator('#home-content')).to_contain_text('186,543',timeout=15000)
             expect(page.locator('#home-content')).to_contain_text('給与：前回取得分を使用中')
-            self.assertIn('最新確認中',page.locator('#home-view .display-cache-notice').inner_text())
+            self.assertEqual(page.locator('.display-cache-notice').count(),0)
+            expect(page.locator('#toast .activity-message')).to_have_text('最新データを同期中…')
             milestones=page.evaluate('()=>window.financePerformanceReport().startupMilestonesMs')
             self.assertIsInstance(milestones['homeCache'],(int,float))
             self.assertIsNone(milestones['homeOnline'])
@@ -6109,7 +6124,7 @@ export function fixtureMicrosoft(instance, user, id){
             expect(card_field).to_be_enabled();card_field.fill('CACHE CARD DRAFT')
             expect(page.locator('#assets-birth-month')).to_have_value('2001-01')
             page.locator('#nav-assets').evaluate('el=>el.click()')
-            expect(page.locator('#assets-page .display-cache-notice')).to_be_visible()
+            self.assertEqual(page.locator('.display-cache-notice').count(),0)
             expect(page.locator('#assets-account-main')).to_contain_text('987,654')
             expect(page.locator('#assets-once-list')).to_contain_text('SAMPLE CACHE MOVEMENT')
             expect(page.locator('#assets-once-add')).to_be_enabled()
@@ -6142,7 +6157,8 @@ export function fixtureMicrosoft(instance, user, id){
             page.locator('#nav-home').evaluate('el=>el.click()')
             page.evaluate("window.initialHomeMetrics=document.querySelector('#home-content .home-metrics')")
             page.evaluate('window.rejectFinanceAuth()')
-            expect(page.locator('#home-view .display-cache-notice')).to_contain_text('最新未確認',timeout=15000)
+            expect(page.locator('#cloud-live-refresh')).to_be_enabled(timeout=15000)
+            self.assertEqual(page.locator('.display-cache-notice').count(),0)
             self.assertIn('987,654',page.locator('#home-content').inner_text())
             self.assertTrue(page.evaluate("!!window.initialHomeMetrics && window.initialHomeMetrics===document.querySelector('#home-content .home-metrics')"))
             self.assertFalse(page.locator('#cloud-connect-dialog').evaluate('el=>el.open'))

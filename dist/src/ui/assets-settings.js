@@ -1318,7 +1318,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             [!deposit ? '給与の入金先が未設定です。' : '', unknown ? '勤務区分不明の給与があります。Payrollの勤務先設定を確認してください。' : '', mismatch ? '給与の定期入金と入金先設定が一致していません。重複計上にご注意ください。' : ''].filter(Boolean).join(' ') : '';
     }
     /** Manual registration is explicit; automatic reads use only the encrypted settings document. */
-    async function syncPayroll(automatic = false, hint) {
+    async function syncPayroll(automatic = false, hint, prefetched) {
         return traceFinanceOperation('payroll-sync', async () => {
             if (busy || payrollBusy)
                 return;
@@ -1403,12 +1403,12 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                 const secret = entered || saved;
                 status($('assets-payroll-status'), automatic ? 'Payrollの収入を自動同期しています…' : 'Payrollの給与明細から収入を取得・検証しています…');
                 const existing = !entered && payrollOwner === vault ? payrollSession : null;
-                const read = async () => existing ? { session: existing, items: await existing.refresh() } : PayrollReadSession.connectAndRefresh(vault.payrollReadClient(), secret, guard, async (identity) => { const old = getCachedPayroll(); if (old && !samePayrollIdentity(old.identity, identity)) {
+                const read = async (index) => existing ? { session: existing, items: await existing.refresh() } : PayrollReadSession.connectAndRefresh(vault.payrollReadClient(), secret, guard, async (identity) => { const old = getCachedPayroll(); if (old && !samePayrollIdentity(old.identity, identity)) {
                     const invalidation = onPayrollCacheChange(vault, null, guard);
                     projectionInvalidated = true;
                     onPayrollChange(true);
                     await invalidation;
-                } }, !entered && saved === vault.assetSettings().payrollAutoPassphrase ? getCachedPayroll() : null);
+                } }, !entered && saved === vault.assetSettings().payrollAutoPassphrase ? getCachedPayroll() : null, index);
                 const { session, items } = await (async () => {
                     // Only a confirmed Payroll writer is retryable here. Keep the last
                     // verified projection until this bounded read succeeds or finally fails.
@@ -1416,7 +1416,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
                     for (let attempt = 0;; attempt++) {
                         guard();
                         try {
-                            return await read();
+                            return await read(attempt === 0 ? prefetched : undefined);
                         }
                         catch (error) {
                             guard();
@@ -1538,7 +1538,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             }
         });
     }
-    async function refreshPayroll(hint) {
+    async function refreshPayroll(hint, prefetched) {
         const vault = getVault();
         if (!vault?.unlocked || vault.recoveryOnly)
             return;
@@ -1547,7 +1547,7 @@ export function initAssetsSettings(getVault, getCategories, onSaved, onPayrollCh
             return;
         if (Date.now() - lastPayrollAttemptAt < 60 * 1000)
             return;
-        await syncPayroll(true, hint);
+        await syncPayroll(true, hint, prefetched);
     }
     async function forgetPayroll() {
         if (busy || payrollBusy)

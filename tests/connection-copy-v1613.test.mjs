@@ -7,10 +7,11 @@ const fallback = readFileSync('public/scripts/startup-recovery.js','utf8');
 const html = readFileSync('public/index.html','utf8');
 
 test('OneDrive connecting status is concise and does not explain that navigation works',()=>{
-  assert.match(main, /showActivity\('OneDriveに接続中…','working'\)/);
+  assert.match(main, /showActivity\('最新データを同期中…','working'\)/);
   assert.match(main, /\$\('cloud-live-status'\)\.textContent='接続中';/);
   assert.doesNotMatch(main, /設定画面は操作できます|接続確認中…|設定で認証状態・保存先を確認できます/);
-  assert.match(main, /OneDriveの接続に時間がかかっています/);
+  assert.doesNotMatch(main, /OneDriveの接続に時間がかかっています|display-cache-notice/);
+  assert.match(main, /finishActivity\('最新データを同期中'\)/);
 });
 
 test('Settings shows only the state under the OneDrive heading',()=>{

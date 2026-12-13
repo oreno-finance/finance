@@ -6,7 +6,7 @@ const main=readFileSync('src/main.ts','utf8');
 const css=readFileSync('public/styles/style.css','utf8');
 
 test('unlock shows one understandable radio group with a safe default',()=>{
-  assert.match(html,/<fieldset id="vault-retention-options"[^>]*>/);
+  assert.match(html,/<fieldset id="vault-retention-options" class="vault-retention-options">/);
   for(const [id,value] of [['vault-retention-every-time','always'],['vault-browser-keep','browser']])
     assert.match(html,new RegExp(`id="${id}" type="radio" name="vault-retention" value="${value}"`));
   assert.match(html,/id="vault-retention-every-time"[^>]*checked/);

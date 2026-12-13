@@ -51,6 +51,12 @@ async function client(opts={}){
 }
 test('Payroll年度正本を直接読める: 手取り・額面を維持する',async()=>{
  const graph=await client(),session=await PayrollReadSession.connect(graph,passphrase),entries=await session.refresh();
+ const early=await client();const prefetched=early.readPayrollPublishedFile([],'index.enc',1_000_000);
+ const overlap=await PayrollReadSession.connectAndRefresh(early,passphrase,()=>{},undefined,null,prefetched);
+ assert.deepEqual(overlap.items,entries);assert.deepEqual(early.calls.map(x=>x[1]),['index.enc','2026.enc']);
+ assert.deepEqual(early.metadataCalls.map(x=>x[1]),['2026.enc','index.enc']);
+ const changed=await client({changed:'index.enc'});const stale=changed.readPayrollPublishedFile([],'index.enc',1_000_000);
+ await assert.rejects(PayrollReadSession.connectAndRefresh(changed,passphrase,()=>{},undefined,null,stale),/索引が取得中に更新/);
  assert.equal(entries.length,2);assert.deepEqual(entries.map(x=>x.netPay),[200000,120000]);
  assert.equal(entries[0].grossPay,200000);assert.equal(entries[1].grossPay,140000);
  assert.deepEqual(graph.calls.map(x=>x[1]),['index.enc','index.enc','2026.enc']);
