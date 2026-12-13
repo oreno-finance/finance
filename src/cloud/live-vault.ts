@@ -1716,6 +1716,8 @@ export class LiveVault {
     if(typeof this.client.writeMerchantRules!=='function')throw new Error('OneDriveの利用先ルール保存機能がありません。');
     // Capture the document and ETag synchronously with the caller's draft.
     this.checkEditBase(editor);
+    // A confirmed, unchanged draft is not an explicit remote refresh.
+    if(!replay&&!this.activeMutation&&this.rulesRef&&sameContract(local,this.rulesDocument)&&sameContract(local,editor?.document??this.rulesDocument))return;
     const guard=this.approvalGuard(),key=this.key,base=clone(replay?.base??editor?.document??this.rulesDocument);
     const baselineRef=replay?replay.baseRef:editor?editor.ref:this.rulesRef?{...this.rulesRef}:null;
     const fixedChanges=changedFixedRules(base,local),assetBase=replay?replay.assetBase??null:fixedChanges.size?clone(this.assetsDocument):null;
@@ -2354,6 +2356,8 @@ export class LiveVault {
     if(historyGuard&&!replay&&JSON.stringify(historyGuard.base)!==JSON.stringify(this.assetsDocument))
       throw new CloudEditCancelledError('資産設定が更新されました。最新情報から編集してください。');
     this.checkEditBase(editor);
+    // Explicit confirmations and recovery still need their remote checks.
+    if(!replay&&!historyGuard&&!noUse&&!rateGuard&&!fundingCheck&&!this.activeMutation&&this.assetsRef&&sameContract(local,this.assetsDocument)&&sameContract(local,editor?.document??this.assetsDocument))return;
     const guard=this.approvalGuard(),key=this.key,base=clone(replay?.base??editor?.document??this.assetsDocument);
     const baselineRef=replay?replay.baseRef:editor?editor.ref:this.assetsRef?{...this.assetsRef}:null;
     const fixedChanges=changedContracts(base,local);

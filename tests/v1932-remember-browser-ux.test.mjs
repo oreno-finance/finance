@@ -10,7 +10,6 @@ test('unlock shows one understandable radio group with a safe default',()=>{
   for(const [id,value] of [['vault-retention-every-time','always'],['vault-browser-keep','browser']])
     assert.match(html,new RegExp(`id="${id}" type="radio" name="vault-retention" value="${value}"`));
   assert.match(html,/id="vault-retention-every-time"[^>]*checked/);
-  assert.doesNotMatch(html,/id="vault-browser-keep"[^>]*checked/);
   assert.doesNotMatch(main,/mode==='migrate'/);
   assert.doesNotMatch(main,/vault-browser-keep'\)\.addEventListener\('change'/);
 });

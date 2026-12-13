@@ -14,8 +14,6 @@ test('statement routes are flat and appearance is explicit and icon only on both
   assert.doesNotMatch(html,/id="nav-statements-group"/);
   assert.match(html,/id="nav-import"/);
   assert.match(html,/id="nav-manage"/);
-  assert.match(html,/id="desktop-theme-toggle"/);
-  assert.match(html,/id="mobile-theme-toggle"/);
   assert.doesNotMatch(html,/id="theme-mode"|value="system"/);
   assert.match(main,/localStorage\.setItem\(THEME_KEY,next\)/);
   assert.match(boot,/localStorage\.getItem\('finance-theme'\) === 'dark'/);

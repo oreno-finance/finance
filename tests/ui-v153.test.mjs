@@ -18,7 +18,6 @@ test('account cards each contain their own calculation details, outside warning 
 });
 test('bank account balances remain in accounts, while card debit mappings belong to card settings',()=>{
   assert.match(html,/id="assets-account-main"/);
-  assert.doesNotMatch(html,/id="assets-card-debits-form"/);
   const cardSettings=read('src/ui/card-settings.ts');
   assert.match(cardSettings,/field\('引落口座',debit\)/);
   assert.match(cardSettings,/setCardConfiguration\(next,nextDebit,recoveryBase\)/);

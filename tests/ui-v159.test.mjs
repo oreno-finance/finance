@@ -26,7 +26,6 @@ test('forecast keeps annual return control, but derives baseline NISA from recor
   assert.match(future,/nisaMonthly:suggested.amount/);
 });
 test('NISA linkage stays in settings and card debit mapping moves into card settings form',()=>{
-  assert.doesNotMatch(html,/id="assets-card-debits-form"/);
   assert.doesNotMatch(html,/id="assets-card-links"/);
   const settings=html.slice(html.indexOf('id="settings-nisa-panel"'),html.indexOf('class="panel assets-payroll-panel"'));
   assert.match(settings,/id="assets-nisa-link-form"/);

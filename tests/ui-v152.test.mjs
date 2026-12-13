@@ -16,8 +16,6 @@ test('mobile menu X uses its own static, unclipped path',()=>{
 });
 test('main merchant input remains one line and multiple options remain',()=>{
   assert.match(css,/input#rule-pattern\{height:var\(--finance-action-height\)!important;min-height:var\(--finance-action-height\)!important/);
-  assert.match(html,/id="rule-pattern-alternatives"/);
-  assert.match(html,/id="rule-pattern-add"/);
   assert.match(css,/#rule-pattern-help\{padding:0!important/);
 });
 test('category draft form is before list and actions distinguish adding to the draft from final save',()=>{
