@@ -18,9 +18,10 @@ test('navigation is connected before complex setup and only initial guarded reco
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
   assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
   assert.doesNotMatch(startup,/await graphClient\(\)/);
-  assert.match(startup,/setTimeout\(/);
+  assert.match(startup,/prepareRemembered\(startupContext,startupScopeGuard\)/);
+  assert.match(startup,/sameDisplayContext\(accountContext,startupContext\)/);
   assert.match(startup,/vault\.lock\(\);vaultDiscoveryCompleted=false;throw error;/);
-  assert.match(startup,/readBrowserKey\(browserContext\)/);
+  assert.match(startup,/readBrowserKey\(context\)/);
   assert.match(auth,/export async function graphClientWithoutRedirect\(/);
   assert.match(auth,/if\(id&&validId\(id\)\)void ensureMsal\(\)\.then\(/);
   assert.doesNotMatch(auth,/if\(id&&validId\(id\)\)void action\(/);

@@ -40,7 +40,7 @@ export type YearCoverage=YearFileRef & {
   /** Cross-year record, billing and payment identities. No transaction rows or amounts. */
   keys:string[];
 };
-export type YearSelection={years?:readonly YearBucket[];periods?:readonly MonthRange[];latestCardEvidence?:boolean;timingCards?:readonly string[];configuredTimingCards?:readonly string[]};
+export type YearSelection={years?:readonly YearBucket[];keys?:readonly string[];periods?:readonly MonthRange[];latestCardEvidence?:boolean;timingCards?:readonly string[];configuredTimingCards?:readonly string[]};
 function shiftScopeMonth(month:string,delta:number):string {
   if(!monthValid(month))throw new Error('取得期間が不正です。');
   const value=Math.max(1900*12,Math.min(2199*12+11,Number(month.slice(0,4))*12+Number(month.slice(5,7))-1+delta));
@@ -225,7 +225,7 @@ export function unverifiedYearBuckets(index:FinanceIndex,files:readonly YearFile
   return files.filter(f=>{const c=hints.get(f.year);return !c||c.id!==f.id||c.etag!==f.etag;}).map(f=>f.year);
 }
 export function selectYearBuckets(index:FinanceIndex,files:readonly YearFileRef[],selection:YearSelection):YearBucket[]{
-  const requested=new Set(selection.years??[]),periods=selection.periods??[];
+  const requested=new Set(selection.years??[]),keys=new Set(selection.keys??[]),periods=selection.periods??[];
   for(const year of requested)checkBucket(year);
   for(const period of periods)if(!period||!rangeValid(period))throw new Error('取得期間が不正です。');
   const hints=new Map((index.coverage??[]).map(c=>[c.year,c]));
@@ -236,7 +236,7 @@ export function selectYearBuckets(index:FinanceIndex,files:readonly YearFileRef[
     const c=hints.get(file.year);
     if(!c||c.id!==file.id||c.etag!==file.etag){selected.add(file.year);unknown=true;continue;}
     current.set(file.year,c);
-    if(file.year==='undated'||requested.has(file.year)||c.uncertain||periods.some(p=>overlap(c.billing,p)||overlap(c.payment,p)||overlap(c.usage,p)))selected.add(file.year);
+    if(file.year==='undated'||requested.has(file.year)||c.keys.some(key=>keys.has(key))||c.uncertain||periods.some(p=>overlap(c.billing,p)||overlap(c.payment,p)||overlap(c.usage,p)))selected.add(file.year);
   }
   // Until unknown documents are read we cannot know their cross-year identities.
   // A first pass must build all missing hints, then reselect using their verified keys.

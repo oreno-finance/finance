@@ -497,6 +497,14 @@ test('restored encrypted year bodies require matching live ID and ETag; changes 
   reader.clearVerifiedEncryptedReads();calls.length=0;
   assert.equal((await reader.readListedYearVault(changed)).text,'encrypted-year-two');
   assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,1);
+  await client.writeFinanceIndex('index-one',null);
+  const index=await client.readFinanceIndex();
+  reader.restoreVerifiedEncryptedReads(null,[{slot:'index',...index}]);calls.length=0;
+  assert.equal((await reader.readFinanceIndex()).text,'index-one');
+  assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,0);
+  await client.writeFinanceIndex('index-two',index);calls.length=0;
+  assert.equal((await reader.readFinanceIndex()).text,'index-two');
+  assert.equal(calls.filter(c=>c.url.startsWith('https://download.test/')).length,1);
 });
 
 

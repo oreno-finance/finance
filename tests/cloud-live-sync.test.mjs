@@ -117,6 +117,29 @@ test('display cache mutation listener observes confirmed saves and deletions, no
   assert.equal(notifications,2);
 });
 
+test('passive focus checks only verified refs and detects independent year/settings changes',async()=>{
+ const [a,,mock,store]=drivers();await a.create(secret);
+ await a.saveBatch([{id:'old',statement:statement('2025-10')},{id:'current',statement:statement()}]);
+ await a.refresh();const before=a.displayCacheCandidate();assert.ok(before);
+ const metadata=[];const index=mock.readFinanceIndex.bind(mock);
+ mock.readFinanceMetadata=async kind=>{metadata.push(kind);return kind==='index'?index():mock.read(kind,'settings');};
+ mock.calls=[];assert.equal(await a.checkDisplayUnchanged(),true);
+ assert.deepEqual(metadata.sort(),['assets','index','rules']);assert.deepEqual(mock.calls,[]);
+ assert.equal(a.displayCacheCandidate(),before);
+ for(const kind of ['rules','assets']){
+   store.files.set(`${kind}:settings`,{revision:1,text:'changed fixture'});
+   assert.equal(await a.checkDisplayUnchanged(),false);store.files.delete(`${kind}:settings`);
+ }
+ const original=store.files.get('year:2025');store.files.set('year:2025',{...original,revision:original.revision+1});
+ assert.equal(await a.checkDisplayUnchanged(),false);assert.deepEqual(mock.calls,[]);
+ assert.equal(a.displayCacheCandidate(),before); // no read-only publication
+ store.files.set('year:2025',original);
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ mock.readFinanceMetadata=async kind=>{await gate;return kind==='index'?index():null;};
+ const pending=a.checkDisplayUnchanged();a.lock();release();
+ await assert.rejects(pending);assert.equal(a.unlocked,false);
+});
+
 test('cloud upload outage does not acknowledge an uncommitted record',async()=>{
   const [a,,mock]=drivers();await a.create(secret);
   mock.failYear='2026';
@@ -1125,7 +1148,13 @@ test('Home opening: legacy index migration, cold selective unlock, parity and fu
  assert.deepEqual(cold.cachedDisplayYears({...currentScope,latestCardEvidence:true}).loadedYears,['2026']);assert.deepEqual(mock.calls,[]);
  const historic=analysisYearSelection('year','2021-12',6,2021,'2026-12');
  assert.equal(cold.cachedDisplayYears(historic),null);
- const view=await cold.readDisplayYears(historic);
+ const readYear=mock.readYearVault.bind(mock);let releaseRead,startedRead;
+ const readGate=new Promise(resolve=>{releaseRead=resolve;}),started=new Promise(resolve=>{startedRead=resolve;});
+ mock.readYearVault=async year=>{if(year==='2020'){startedRead();await readGate;}return readYear(year);};
+ const pendingView=cold.readDisplayYears(historic);await started;
+ try{assert.deepEqual(cold.cachedDisplayYears(currentScope).loadedYears,['2026']);}
+ finally{releaseRead();}
+ const view=await pendingView;mock.readYearVault=readYear;
  assert.deepEqual(view.loadedYears,['2020','2021']);assert.deepEqual(mock.calls.filter(x=>x.startsWith('read:')).sort(),['read:2020','read:2021']);
  const displayCandidate=cold.displayCacheCandidate();assert.ok(displayCandidate);
  assert.deepEqual(displayCandidate.snapshot().years.map(y=>y.year).sort(),['2020','2021','2025','2026']);

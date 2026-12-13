@@ -212,7 +212,7 @@ test('GitHub Pages ships an isolated MSAL v5 bridge and guarded initial reconnec
   assert.match(startup,/graphClientWithoutRedirect\(\)/);
   assert.doesNotMatch(startup,/\b(?:loginRedirect|loginPopup|acquireTokenRedirect|acquireTokenPopup)\s*\(/);
   assert.match(startup,/allowStartupReconnect&&await tryStartupMicrosoftReconnect/);
-  assert.match(main,/readBrowserKey\(browserContext\)/);
+  assert.match(main,/readBrowserKey\(context\)/);
 });
 
 test('silent timeout is retried once before any Graph write, shared acquisition still coalesces',async()=>{

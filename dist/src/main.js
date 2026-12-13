@@ -1637,29 +1637,8 @@ let shownSettingsUnconfirmed = false;
 function syncCloudGate() {
     if (startupDisplay && !displayCache())
         discardStartupDisplay(true);
-    const cached = cacheOnly(), snapshot = displayCache();
+    const cached = cacheOnly();
     const notice = cloudConnectionNotice();
-    for (const id of cachedViews) {
-        let node = $(id).querySelector('.display-cache-notice');
-        if (cached && snapshot) {
-            if (!node) {
-                node = document.createElement('p');
-                node.className = 'display-cache-notice lead';
-                node.setAttribute('role', 'status');
-                const anchor = $(id).querySelector('.settings-unconfirmed-notice');
-                if (anchor)
-                    anchor.before(node);
-                else
-                    $(id).querySelector('.finance-page-heading')?.after(node);
-            }
-            const state = liveVault?.recoveryOnly ? '最新未確認・保存結果の確認が必要' : navigator.onLine === false ? '最新未確認・オフライン' : cloudStartupRunning ? '最新確認中' : notice.kind === 'reauth' ? '最新未確認・設定から再接続' : '最新未確認';
-            const text = `前回取得：${new Date(snapshot.confirmedAt).toLocaleString('ja-JP')} · ${state}${['import-view', 'manage-view', 'rules-view', 'settings-view', 'subscriptions-view', 'assets-page'].includes(id) ? '（保存は最新確認後）' : '（閲覧のみ）'}`;
-            if (node.textContent !== text)
-                node.textContent = text;
-        }
-        else
-            node?.remove();
-    }
     $('cloud-live-lock').classList.toggle('hidden', !liveVault?.unlocked && !cached);
     const unconfirmed = !!liveVault?.unlocked && !!liveVault.hasUnconfirmedSettings;
     for (const node of document.querySelectorAll('.settings-unconfirmed-notice'))
@@ -1799,7 +1778,7 @@ function appendCloudRecordsKeepingDrafts(records, redraw = true) {
 /** Reuse one local write per exact verified source. Ordinary reads remain
  * asynchronous; confirmed saves may await just the IndexedDB transaction. */
 const displayWrites = new WeakMap();
-function persistVerifiedDisplayCache(vault) {
+function persistVerifiedDisplayCache(vault, rawFallback) {
     try {
         const context = browserKeyContext(), storage = localStorageSafe();
         if (!context || !storage || isManuallyLocked(storage) || vault !== liveVault || !vault.unlocked) {
@@ -1833,8 +1812,12 @@ function persistVerifiedDisplayCache(vault) {
                         cachedPayroll();
                     // Original ciphertext reuse is optional and must not delay a save.
                     try {
-                        if (snapshot)
-                            void writeRememberedEncryptedFiles(context, record, vault.captureVerifiedEncryptedReads(snapshot), guard).catch(() => { });
+                        const rawSource = snapshot ?? (rawFallback && displayRevision(rawFallback) === vault.displayRevision() ? rawFallback : undefined);
+                        if (rawSource) {
+                            const files = vault.captureVerifiedEncryptedReads(rawSource);
+                            if (snapshot || files.some(f => f.slot === 'index'))
+                                void writeRememberedEncryptedFiles(context, record, files, guard).catch(() => { });
+                        }
                     }
                     catch { /* Optional raw cache. */ }
                 }
@@ -1910,7 +1893,7 @@ async function afterConfirmedDisplayMutation(vault) {
     }, 0);
 }
 /** Finance is usable as soon as its own vault is open; income is a background read. */
-async function completeVaultOpening(vault, payrollHint) {
+async function completeVaultOpening(vault, payrollHint, payrollIndex, upgradeRaw = false) {
     const epoch = lockSequence;
     if (liveVault !== vault || !vault.unlocked)
         return false;
@@ -1941,11 +1924,11 @@ async function completeVaultOpening(vault, payrollHint) {
     if (!$('reports-view').classList.contains('hidden'))
         reportsUi?.render();
     updateCloudStatus();
-    persistVerifiedDisplayCache(vault);
+    persistVerifiedDisplayCache(vault, upgradeRaw ? cached ?? undefined : undefined);
     if (!vault.recoveryOnly && !vault.hasUnconfirmedSettings && epoch === lockSequence && liveVault === vault && vault.unlocked)
         markFinanceStartup('oneDriveVerified');
     if (!vault.recoveryOnly) {
-        void assetsUi?.refreshPayroll(payrollHint).catch(() => {
+        void assetsUi?.refreshPayroll(payrollHint, payrollIndex).catch(() => {
             if (epoch === lockSequence && liveVault === vault && vault.unlocked)
                 operationResult('給与データを取得できませんでした。設定から再接続してください。', 'warn');
         });
@@ -2076,13 +2059,20 @@ async function startCloud() {
         const startupClient = clientIdForTab(), startupContext = localDisplayAccountContext(), startupScopeGuard = scopeReadGuard();
         const cacheRead = allowStartupReconnect ? restoreStartupDisplay() : Promise.resolve();
         vaultDiscoveryCompleted = false;
-        // Connecting is a background task. Only the initial, safe recovery may redirect.
-        showActivity('OneDriveに接続中…', 'working');
-        const slowNotice = setTimeout(() => {
-            if (!cloudStartupRunning)
-                return;
-            showActivity('OneDriveの接続に時間がかかっています', 'working');
-        }, 12000);
+        // Read authenticated local ciphertext in parallel with Microsoft/Graph.
+        // Only the authenticated matching account may consume the result, under
+        // the original shared-lock fence.
+        const prepareRemembered = async (context, guard) => {
+            const remembered = await readBrowserKey(context);
+            guard();
+            const originals = remembered ? await measureFinancePhase('startup.encrypted-cache', () => readRememberedEncryptedFiles(context, remembered, guard)) : [];
+            guard();
+            return { remembered, originals };
+        };
+        const startupLocal = localStorageSafe();
+        const prepared = startupContext && startupLocal && !isManuallyLocked(startupLocal) ?
+            prepareRemembered(startupContext, startupScopeGuard).then(value => ({ value }), error => ({ error })) : null;
+        showActivity('最新データを同期中…', 'working');
         try {
             const client = await measureFinancePhase('startup.auth', () => graphClientWithoutRedirect());
             if (lockSequence !== startedWithLockSequence || clientIdForTab() !== startupClient)
@@ -2106,17 +2096,27 @@ async function startCloud() {
                 field: item.path.split('.').at(-1) ?? item.path, local: collisionValue(item.local), remote: collisionValue(item.remote) }))));
             liveVault.setRuleConflictResolver(collisions => resolverVault === liveVault && confirmCloudConflicts('利用先ルール・カテゴリーに同時編集があります', collisions.map(item => ({ label: item.label ?? '利用先・カテゴリー設定',
                 field: item.field, local: item.localLabel ?? (item.field === 'cardId' && typeof item.local === 'string' ? cardDisplayName(item.local) ?? 'カード' : collisionValue(item.local, item.field)), remote: item.remoteLabel ?? (item.field === 'cardId' && typeof item.remote === 'string' ? cardDisplayName(item.remote) ?? 'カード' : collisionValue(item.remote, item.field)) }))));
+            const accountContext = browserKeyContext();
+            const preparedForAccount = prepared && startupContext && sameDisplayContext(accountContext, startupContext) ? await prepared : null;
+            if (liveVault !== vault || lockSequence !== startedWithLockSequence || !accountContext || !sameDisplayContext(browserKeyContext(), accountContext))
+                return;
+            if (preparedForAccount && 'value' in preparedForAccount && preparedForAccount.value.remembered) {
+                try {
+                    startupScopeGuard();
+                    vault.restoreVerifiedEncryptedReads(preparedForAccount.value.remembered, preparedForAccount.value.originals);
+                }
+                catch { /* The ordinary guarded unlock handles revocation. */ }
+            }
             const { exists, index: discoveredIndex } = await measureFinancePhase('startup.discover', () => vault.discoverWithIndex());
             if (liveVault !== vault || lockSequence !== startedWithLockSequence || !browserKeyContext())
                 return;
             vaultDiscoveryCompleted = true;
-            clearTimeout(slowNotice);
-            finishActivity('OneDrive');
             updateCloudStatus();
             if (exists) {
                 if (!discoveredIndex && startupContext) {
                     await revokeFinanceScope(startupContext, startupScopeGuard);
                     vaultDiscoveryCompleted = true;
+                    finishActivity('最新データを同期中');
                     await askVault('unlock', true);
                     return;
                 }
@@ -2127,27 +2127,39 @@ async function startCloud() {
                 let restored = false;
                 if (allowAutomatic && browserContext) {
                     try {
-                        const checkSharedLock = browserLockEpoch(local);
-                        const remembered = await readBrowserKey(browserContext);
+                        const usePrepared = !!preparedForAccount && !!startupContext && sameDisplayContext(browserContext, startupContext);
+                        const checkSharedLock = usePrepared ? startupScopeGuard : browserLockEpoch(local);
                         checkSharedLock();
-                        if (liveVault !== vault || lockSequence !== startedWithLockSequence)
+                        const result = usePrepared ? preparedForAccount : { value: await prepareRemembered(browserContext, checkSharedLock) };
+                        checkSharedLock();
+                        if (liveVault !== vault || lockSequence !== startedWithLockSequence || !sameDisplayContext(browserKeyContext(), browserContext) || isManuallyLocked(local))
                             return;
+                        if ('error' in result)
+                            throw result.error;
+                        const { remembered, originals } = result.value;
                         if (remembered) {
-                            // Remote metadata remains authoritative. Restore only authenticated
-                            // file bodies; the vault still checks the index, generation and closing fences.
-                            const originals = await measureFinancePhase('startup.encrypted-cache', () => readRememberedEncryptedFiles(browserContext, remembered, checkSharedLock));
-                            checkSharedLock();
-                            if (liveVault !== vault || lockSequence !== startedWithLockSequence || !sameDisplayContext(browserKeyContext(), browserContext))
-                                return;
-                            if (originals.length)
+                            // Remote metadata remains authoritative; restored bodies must
+                            // match the authenticated generation and fresh ID/ETag observations.
+                            if (!usePrepared && originals.length)
                                 vault.restoreVerifiedEncryptedReads(remembered, originals);
                             $('cloud-live-status').textContent = '自動復号中';
                             syncCloudGate();
-                            showActivity('OneDriveの保管庫を自動復号中…', 'working');
+                            let payrollIndex;
+                            const prefetchPayroll = () => {
+                                try {
+                                    checkSharedLock();
+                                }
+                                catch {
+                                    return;
+                                }
+                                if (liveVault !== vault || lockSequence !== startedWithLockSequence || !sameDisplayContext(browserKeyContext(), browserContext))
+                                    return;
+                                payrollIndex ??= measureFinancePhase('payroll.index', () => client.readPayrollPublishedFile([], 'index.enc', 1_000_000)).catch(() => undefined);
+                            };
                             if (scopedViewVisible() && !pending().length)
-                                await vault.openHomeWithBrowserKey(remembered, openingDay(), discoveredIndex ?? undefined);
+                                await vault.openHomeWithBrowserKey(remembered, openingDay(), discoveredIndex ?? undefined, prefetchPayroll);
                             else
-                                await vault.unlockBrowserKey(remembered, discoveredIndex ?? undefined);
+                                await vault.unlockBrowserKey(remembered, discoveredIndex ?? undefined, prefetchPayroll);
                             try {
                                 checkSharedLock();
                             }
@@ -2159,7 +2171,7 @@ async function startCloud() {
                                 vault.lock();
                                 return;
                             }
-                            if (!await completeVaultOpening(vault, vault.payrollCredentialHint()))
+                            if (!await completeVaultOpening(vault, vault.payrollCredentialHint(), payrollIndex, !originals.some(f => f.slot === 'index')))
                                 return;
                             if (liveVault.recoveryOnly)
                                 operationResult('保存ロックの復旧と最新データ取得が必要です。', 'warn');
@@ -2178,8 +2190,10 @@ async function startCloud() {
                             await revokeFinanceScope(browserContext, startupScopeGuard);
                             vaultDiscoveryCompleted = !(error instanceof VaultIndexMissingError);
                             operationResult('ブラウザの保存鍵を利用できません。保管庫を確認してください。', 'warn');
-                            if (vaultDiscoveryCompleted)
+                            if (vaultDiscoveryCompleted) {
+                                finishActivity('最新データを同期中');
                                 await askVault('unlock', true);
+                            }
                             return;
                         }
                         const kind = classifyMicrosoftAuthError(error instanceof Error && error.cause ? error.cause : error);
@@ -2199,8 +2213,10 @@ async function startCloud() {
                     if (lockSequence !== startedWithLockSequence)
                         return;
                     updateCloudStatus();
-                    if (!cacheOnly())
+                    if (!cacheOnly()) {
+                        finishActivity('最新データを同期中');
                         await askVault('unlock', true);
+                    }
                 }
             }
             else {
@@ -2212,7 +2228,7 @@ async function startCloud() {
             completeStartupMicrosoftReconnect();
         }
         catch (error) {
-            finishActivity('OneDrive');
+            finishActivity('最新データを同期中');
             recordCloudConnectionFailure(error);
             if (lockSequence === startedWithLockSequence && confirmedScopeLoss(error)) {
                 await revokeFinanceScope(startupDisplay?.context ?? startupContext ?? browserKeyContext(), startupScopeGuard);
@@ -2238,8 +2254,7 @@ async function startCloud() {
                 showCloudConnectDialog(cloudConnectPrompt());
         }
         finally {
-            clearTimeout(slowNotice);
-            finishActivity('OneDriveの保管庫を自動復号中');
+            finishActivity('最新データを同期中');
             cloudStartupRunning = false;
             if ($('cloud-live-status').textContent === '自動復号中')
                 updateCloudStatus();
@@ -6701,8 +6716,9 @@ function init() {
     render();
     document.documentElement.dataset.financeReady = 'true';
     void startCloud();
+    let focusChecking = false;
     const resumeSync = (networkRestored = false) => {
-        if (cloudStartupRunning || cloudRefreshing || currentModal !== null || managerRowDialog || navigator.onLine === false)
+        if (focusChecking || cloudStartupRunning || cloudRefreshing || currentModal !== null || managerRowDialog || navigator.onLine === false)
             return;
         if (!shouldRefreshOnFocus(Date.now(), lastCloudCheckAt, !!liveVault?.unlocked || cacheOnly(), document.hidden, refreshInterruptionState(), networkRestored))
             return;
@@ -6710,8 +6726,48 @@ function init() {
             void startCloud();
             return;
         }
-        // refreshCloud records the attempt before network I/O.
-        void refreshCloud(false).catch(error => updateCloudStatus(`更新確認失敗：${error instanceof Error ? error.message : '通信エラー'}`));
+        const vault = liveVault, epoch = lockSequence, previousCheck = lastCloudCheckAt, priorRevision = vault.displayRevision();
+        const onScopeFailure = beginFinanceScopeCheck(vault);
+        const current = () => vault === liveVault && epoch === lockSequence && vault.unlocked;
+        focusChecking = true;
+        void (async () => {
+            try {
+                // Recovery and date rollover retain the ordinary update path.
+                if (!networkRestored && !startupDisplay && !vault.recoveryOnly && !vault.hasUnconfirmedSettings && !vault.hasPendingYearBatch &&
+                    new Date(previousCheck).toLocaleDateString('sv-SE') === openingDay() &&
+                    ![...pageReads.values()].some(read => read.pending || !!read.error) && await vault.checkDisplayUnchanged()) {
+                    if (current() && previousCheck === lastCloudCheckAt && !cloudRefreshing) {
+                        lastCloudCheckAt = Date.now();
+                        if (!hasInterruptionRisk(refreshInterruptionState())) {
+                            if ($('cloud-live-status').textContent !== '解除済み')
+                                updateCloudStatus();
+                            void assetsUi?.refreshPayroll(vault.payrollCredentialHint());
+                        }
+                    }
+                    return;
+                }
+                // Local editing/saving may have started during the read-only check.
+                // Never advance the editable baseline or replace drafts in that case.
+                if (!current() || previousCheck !== lastCloudCheckAt || cloudRefreshing || currentModal !== null || managerRowDialog || document.hidden || hasInterruptionRisk(refreshInterruptionState()))
+                    return;
+                await refreshCloud(false);
+            }
+            catch (error) {
+                if (!current() || previousCheck !== lastCloudCheckAt || cloudRefreshing)
+                    return;
+                if (confirmedScopeLoss(error)) {
+                    await onScopeFailure(error);
+                    return;
+                }
+                if (priorRevision !== vault.displayRevision() || hasInterruptionRisk(refreshInterruptionState()))
+                    return;
+                lastCloudCheckAt = Date.now();
+                updateCloudStatus(`更新確認失敗：${error instanceof Error ? error.message : '通信エラー'}`);
+            }
+            finally {
+                focusChecking = false;
+            }
+        })();
     };
     window.addEventListener('online', () => resumeSync(true));
     window.addEventListener('focus', () => resumeSync());

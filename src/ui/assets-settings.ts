@@ -18,7 +18,7 @@ import { estimateMizuhoTransferAmount, manualMizuhoFundingEntries, mizuhoFunding
 import { DEFAULT_MIZUHO_PLAN, BALANCE_WARNING_ACCOUNTS, validateBalanceWarningLimits } from '../cloud/assets.js'; /* finance-v148 */
 import { GraphError, GraphReadTimeoutError } from '../cloud/onedrive-api.js';
 import { classifyMicrosoftAuthError } from '../cloud/msal-auth.js';
-import { PayrollReadSession, PayrollWriteBusyError, PayrollReadChangedError } from '../cloud/payroll-bridge.js';
+import { PayrollReadSession, PayrollWriteBusyError, PayrollReadChangedError, type PayrollIndexPrefetch } from '../cloud/payroll-bridge.js';
 import { recurringSalaryRole, payrollRole, type PayrollIncomeEntry } from '../cloud/payroll-income.js';
 import { simpleActivity } from './activity-feedback.js';
 import {offerSettingsDraftRecovery} from '../cloud/cloud-settings.js';
@@ -87,7 +87,7 @@ export interface AssetsUi {
   isBusy():boolean;
   isDirty():boolean;
   preserveRecoveryDrafts():void;
-  refreshPayroll(hint?:PayrollCredentialHint):Promise<void>;
+  refreshPayroll(hint?:PayrollCredentialHint,prefetched?:PayrollIndexPrefetch):Promise<void>;
   payrollSnapshot():{ready:boolean;loading?:boolean;stale?:boolean;syncedAt:number|null;entries:readonly PayrollIncomeEntry[];years?:readonly string[]}; /* finance-monthly-v140 */
 }
 /** Credential updates persist for automatic refresh; empty input preserves saved credentials. */
@@ -955,7 +955,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       [!deposit?'給与の入金先が未設定です。':'',unknown?'勤務区分不明の給与があります。Payrollの勤務先設定を確認してください。':'',mismatch?'給与の定期入金と入金先設定が一致していません。重複計上にご注意ください。':''].filter(Boolean).join(' '):'';
   }
   /** Manual registration is explicit; automatic reads use only the encrypted settings document. */
-  async function syncPayroll(automatic=false,hint?:PayrollCredentialHint):Promise<void> {
+  async function syncPayroll(automatic=false,hint?:PayrollCredentialHint,prefetched?:PayrollIndexPrefetch):Promise<void> {
     return traceFinanceOperation('payroll-sync',async()=>{
     if(busy||payrollBusy)return;
     const vault=getVault();
@@ -999,14 +999,14 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
       const secret=entered||saved!;
       status($('assets-payroll-status'),automatic?'Payrollの収入を自動同期しています…':'Payrollの給与明細から収入を取得・検証しています…');
       const existing=!entered&&payrollOwner===vault?payrollSession:null;
-      const read=async()=>existing?{session:existing,items:await existing.refresh()}:PayrollReadSession.connectAndRefresh(vault.payrollReadClient(),secret,guard,async identity=>{const old=getCachedPayroll();if(old&&!samePayrollIdentity(old.identity,identity)){const invalidation=onPayrollCacheChange(vault,null,guard);projectionInvalidated=true;onPayrollChange(true);await invalidation;}},!entered&&saved===vault.assetSettings().payrollAutoPassphrase?getCachedPayroll():null);
+      const read=async(index?:PayrollIndexPrefetch)=>existing?{session:existing,items:await existing.refresh()}:PayrollReadSession.connectAndRefresh(vault.payrollReadClient(),secret,guard,async identity=>{const old=getCachedPayroll();if(old&&!samePayrollIdentity(old.identity,identity)){const invalidation=onPayrollCacheChange(vault,null,guard);projectionInvalidated=true;onPayrollChange(true);await invalidation;}},!entered&&saved===vault.assetSettings().payrollAutoPassphrase?getCachedPayroll():null,index);
       const {session,items}=await (async()=>{
         // Only a confirmed Payroll writer is retryable here. Keep the last
         // verified projection until this bounded read succeeds or finally fails.
         const delays=[5000,10000];
         for(let attempt=0;;attempt++){
           guard();
-          try{return await read();}
+          try{return await read(attempt===0?prefetched:undefined);}
           catch(error){
             guard();
             const delay=delays[attempt];
@@ -1067,13 +1067,19 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     }
       });
   }
-  async function refreshPayroll(hint?:PayrollCredentialHint):Promise<void> {
+  async function refreshPayroll(hint?:PayrollCredentialHint,prefetched?:PayrollIndexPrefetch):Promise<void> {
     const vault=getVault();
     if(!vault?.unlocked||vault.recoveryOnly)return;
     observeLocalPayroll(vault);
     if(payrollBusy||busy)return;
     if(Date.now()-lastPayrollAttemptAt<60*1000)return;
-    await syncPayroll(true,hint);
+    // A freshly verified Finance credential is sufficient to skip a redundant
+    // automatic sync. Timer-only calls still observe remote revocation.
+    if(hint?.vault===vault&&((payrollCredential===null&&observedLocalCredential===null)||
+      (payrollOwner===vault&&payrollSession&&payrollSynced&&Date.now()-payrollSyncedAt<10*60*1000))){
+      try{const verified=hint.consume();if(verified?.value===payrollCredential)return;}catch{/* Use the ordinary guarded credential read. */}
+    }
+    await syncPayroll(true,hint,prefetched);
   }
   async function forgetPayroll():Promise<void> {
     if(busy||payrollBusy)return;
