@@ -129,7 +129,7 @@ function status(text:string,kind:'ok'|'error'|'neutral'='neutral') {
 }
 function updateUi():void {
   const id=$<HTMLInputElement>('cloud-client-id').value.trim();const connected=!!account()&&activeId===id;
-  $('cloud-save-id').toggleAttribute('disabled',busy||!validId(id));
+  $('cloud-save-id').toggleAttribute('disabled',busy); // Autofill may set the value without an input event; validate on submit.
   // A cached MSAL account is not proof of a working token or the intended OneDrive account.
   // Keep explicit reconnect available even if the cached account looks connected.
   $('cloud-login').toggleAttribute('disabled',busy);
@@ -360,8 +360,6 @@ export function initCloudSettings(handlers:CloudHandlers):void {
   onConnectionStateChange=handlers.onConnectionStateChange;
   let id='';try{id=localStorage.getItem(CLIENT_KEY)??'';}catch{ /* private browsing */ }
   $<HTMLInputElement>('cloud-client-id').value=id;
-  // New installations show the only setup fields automatically; connected users see a tidy overview.
-  if(!validId(id)) $<HTMLDetailsElement>('cloud-advanced').open=true;
   $<HTMLInputElement>('cloud-redirect-uri').value=redirectUri();
   $<HTMLInputElement>('cloud-client-id').addEventListener('input',()=>{invalidateMicrosoftTokens();updateUi();});
   window.addEventListener('storage',event=>{if(event.key===null||event.key===CLIENT_KEY||event.key?.startsWith(ACCOUNT_KEY)){invalidateMicrosoftTokens();onConnectionStateChange?.();}});
@@ -435,15 +433,14 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     const auth=authContext(),valid=handlers.confirmationContext();
     return await requestConfirmation({...options,owner:confirmationOwner})&&auth()&&valid();
   }
-  async function action(fn:()=>Promise<void>):Promise<void> {
+  async function action(fn:()=>Promise<void>,onError?:(reason:string)=>void):Promise<void> {
     return traceFinanceOperation('connection',async()=>{
     if(busy||confirmationPending())return;busy=true;updateUi();
-    try{await fn();}catch(error){const reason=error instanceof Error?error.message:'不明なエラー';status(reason,'error');}
+    try{await fn();}catch(error){const reason=error instanceof Error?error.message:'不明なエラー';if(onError)onError(reason);else status(reason,'error');}
     finally{busy=false;updateUi();}
       });
   }
-  $('cloud-save-id').addEventListener('click',()=>{void action(async()=>{
-    const value=$<HTMLInputElement>('cloud-client-id').value.trim();
+  async function saveClientId(value:string):Promise<void> {
     if(!validId(value))throw new Error('Client IDの形式が不正です。');
     if(account()&&activeId!==value)throw new Error('先に現在のMicrosoftアカウントからサインアウトしてください。');
     const previousId=localStorage.getItem(CLIENT_KEY);
@@ -456,9 +453,12 @@ export function initCloudSettings(handlers:CloudHandlers):void {
       }
     }
     localStorage.setItem(CLIENT_KEY,value);
+  }
+  $('cloud-client-id-form').addEventListener('submit',event=>{event.preventDefault();void action(async()=>{
+    await saveClientId($<HTMLInputElement>('cloud-client-id').value.trim());
     status('Client IDを保存しました。パスフレーズは保存していません。','ok');
   });});
-  $('cloud-login').addEventListener('click',()=>{void action(async()=>{
+  async function login():Promise<void> {
     const value=$<HTMLInputElement>('cloud-client-id').value.trim();
     if(!validId(value)){
       $<HTMLDetailsElement>('cloud-advanced').open=true;
@@ -492,7 +492,30 @@ export function initCloudSettings(handlers:CloudHandlers):void {
     else if(handlers.hasUnsavedChanges()&&!await confirmAction({title:'認証画面へ移動しますか？',message:'未保存の変更があります。',acceptLabel:'認証へ進む',destructive:true}))return;
     if(!auth()||!valid()||instance!==msal||current?.homeAccountId!==account()?.homeAccountId)return;
     await instance.loginRedirect({scopes:SCOPES,state:redirectState(),...(current?.username?{loginHint:current.username}:{}),...(!current&&authState==='mismatch'?{prompt:'select_account'}:{})});
-  });});
+  }
+  $('cloud-login').addEventListener('click',()=>{void action(login);});
+  // The onboarding form shares the exact settings persistence and sign-in path.
+  $('cloud-connect-form').addEventListener('submit',event=>{
+    event.preventDefault();
+    const dialog=$<HTMLDialogElement>('cloud-connect-dialog');
+    if(dialog.dataset.mode!=='setup'||!dialog.open||busy||confirmationPending())return;
+    const input=$<HTMLInputElement>('cloud-connect-client-id'),button=$<HTMLButtonElement>('cloud-connect-continue'),error=$('cloud-connect-error');
+    const value=input.value.trim();
+    error.hidden=true;error.textContent='';
+    if(!validId(value)){error.textContent='Client IDの形式が不正です。';error.hidden=false;input.focus();return;}
+    input.disabled=true;button.disabled=true;
+    void action(async()=>{
+      // Reject changing a connected client before mutating the canonical input.
+      await saveClientId(value);
+      $<HTMLInputElement>('cloud-client-id').value=value;
+      dialog.close();
+      await login();
+    },reason=>{
+      error.textContent=reason;error.hidden=false;
+      if(!dialog.open&&!document.querySelector('dialog[open]'))dialog.showModal();
+      else if(!dialog.open)status(reason,'error');
+    }).finally(()=>{input.disabled=dialog.dataset.mode!=='setup';button.disabled=false;if(dialog.open&&!input.disabled)input.focus();});
+  });
   $('cloud-reauth').addEventListener('click',()=>{void action(async()=>{
     const value=$<HTMLInputElement>('cloud-client-id').value.trim();
     if(!validId(value)||localStorage.getItem(CLIENT_KEY)!==value)

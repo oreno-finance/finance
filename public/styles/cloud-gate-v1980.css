@@ -6,13 +6,12 @@
 #import-view.finance-cloud-gated:not(.hidden){display:block!important;min-height:0!important;height:auto!important}
 .finance-cloud-gate{box-sizing:border-box;width:100%;max-width:none!important;margin:0;padding:0;min-width:0;display:block;color:var(--ink,#18283e)}
 .finance-cloud-gate > .finance-cloud-gate-heading{display:block!important;width:100%;margin:0 0 20px!important;min-height:0!important;padding:0!important;box-sizing:border-box}
-.finance-cloud-gate-heading .eyebrow{display:block;min-height:14px;font-size:10px;line-height:14px;letter-spacing:1.8px;font-weight:800;color:var(--accent)}
-.finance-cloud-gate-heading h1{display:block;margin:5px 0 9px;font-size:30px;line-height:1.25;font-weight:800;letter-spacing:-1px;color:var(--ink)}
+.finance-cloud-gate-heading h1{display:block;margin:5px 0 9px;font-size:30px;line-height:1.25;font-weight:600;letter-spacing:0;color:var(--ink)}
 .finance-cloud-gate-heading .lead{display:block;margin:0;font-size:13px;line-height:1.6;font-weight:400;color:var(--muted)}
 .finance-cloud-gate-panel{box-sizing:border-box;width:100%;max-width:none;min-width:0;margin:0;padding:24px;
   border:1px solid var(--line,#d8e1e8);border-radius:14px;background:var(--panel,#fff);
   color:var(--ink,#18283e);display:grid;gap:12px}
-.finance-cloud-gate-panel h2{font-size:18px;line-height:1.45;font-weight:750;margin:0;color:inherit}
+.finance-cloud-gate-panel h2{font-size:18px;line-height:1.45;font-weight:600;margin:0;color:inherit}
 .finance-cloud-gate-panel h2[role="status"]{font-size:14px;font-weight:600;color:var(--muted)}
 .finance-cloud-gate-panel p{font-size:13px;line-height:1.7;margin:0;color:var(--muted,#65758a)}
 .finance-cloud-gate-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -61,7 +60,7 @@
    danger-action: destructive; primary-action is the legacy full-width parser CTA. */
 :root{--action-danger-ink:#a52d37;--action-danger-border:#e6b5ba;--action-danger-bg:#fff7f7;--action-danger-hover:#fce6e8}
 [data-theme="dark"]{--action-danger-ink:#ffb7bd;--action-danger-border:#81515b;--action-danger-bg:#35272f;--action-danger-hover:#4a303a}
-button.danger-action{color:var(--action-danger-ink);border:1px solid var(--action-danger-border);background:var(--action-danger-bg);border-radius:9px;font-weight:700}
+button.danger-action{color:var(--action-danger-ink);border:1px solid var(--action-danger-border);background:var(--action-danger-bg);border-radius:9px;font-weight:500}
 button.danger-action:not(.manage-row-delete,.rules-remove,.category-delete,.assets-item-button){min-height:39px;padding:9px 14px}
 button.danger-action:not(:disabled):hover{background:var(--action-danger-hover);border-color:var(--action-danger-ink);color:var(--action-danger-ink)}
 button:is(.save-action,.secondary-action,.danger-action,.text-button,.primary-action):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -93,14 +92,49 @@ body dialog.finance-modal:has(>.fixed-cost-create-mode){--modal-width:840px}
 
 /* Final UI: action dimensions are shared across workspaces. Compact row controls
    and navigation retain their own sizes; only the action roles are normalized. */
-:root{--finance-action-height:40px;--finance-action-font:13px;--finance-modal-close-size:40px}
-@media(max-width:800px){:root{--finance-action-height:44px;--finance-modal-close-size:44px}}
+:root{--finance-action-height:40px;--finance-button-height:var(--finance-action-height);--finance-action-font:13px;--finance-modal-close-size:40px}
+@media(max-width:800px){:root{--finance-action-height:44px;--finance-button-height:36px;--finance-modal-close-size:44px}}
 body button:is(.save-action,.secondary-action,.danger-action,.primary-action):not(:is(.manage-row-delete,.rules-remove,.category-delete,.assets-item-button,.finance-modal-x)){
-  font-size:var(--finance-action-font)!important;min-height:var(--finance-action-height)!important;height:auto!important;
-  border-radius:var(--radius-control);font-weight:700;white-space:normal;overflow-wrap:anywhere;
+  font-size:var(--finance-action-font)!important;min-height:var(--finance-button-height)!important;height:auto!important;
+  border-radius:var(--radius-control);font-weight:600;white-space:normal;overflow-wrap:anywhere;
+}
+/* Keep a readable hierarchy without making every label or action bold.
+   Numeric KPIs and explicitly emphasized values keep their existing weights. */
+body button:is(.secondary-action,.danger-action):not(:is(.manage-row-delete,.rules-remove,.category-delete,.assets-item-button,.finance-modal-x)){font-weight:500}
+body :is(.workspace,dialog.finance-modal) :is(h2,h3,h4){font-weight:600}
+body .workspace :is(.field-label,.rules-field){font-weight:500}
+/* Mobile content-sized actions are compact; broad CTAs and period/close controls
+   retain their original touch geometry. Only paired fields follow the compact size. */
+@media(max-width:800px){
+  body button:is(.save-action,.secondary-action,.danger-action,.primary-action):not(:is(.manage-row-delete,.rules-remove,.category-delete,.assets-item-button,.finance-modal-x)){
+    padding-block:6px!important;line-height:1.4;
+    align-items:center;
+  }
+  /* Explicit display must never override the native hidden attribute. */
+  body button:is(.save-action,.secondary-action,.danger-action):not(:is(.manage-row-delete,.rules-remove,.category-delete,.assets-item-button,.finance-modal-x,[hidden],.hidden)){
+    display:inline-flex;justify-content:center;
+  }
+  body :is(.cloud-primary-actions,.cloud-connect-dialog,.cloud-buttons,.finance-period-nav){--finance-button-height:var(--finance-action-height)}
+  body :is(.cloud-primary-actions,.cloud-connect-dialog,.cloud-buttons) button:is(.save-action,.secondary-action,.danger-action,.primary-action){padding-block:9px!important}
+  body button.primary-action:not(.parse-action){--finance-button-height:var(--finance-action-height);padding-block:13px!important}
+  body .finance-period-nav button:is(.save-action,.secondary-action,.danger-action,.primary-action){padding-block:7px!important}
+  body :is(.assets-account-layout .assets-balance-form,.settings-nisa-birth-form,#assets-payroll-deposit-form,#assets-payroll-connect,#assets-nisa-link-form,.cloud-client-id-inline){--finance-action-height:36px}
+}
+@media(max-width:630px){
+  body :is(.rules-form-actions,.rules-category-create){--finance-button-height:var(--finance-action-height)}
+  body :is(.rules-form-actions,.rules-category-create) button:is(.save-action,.secondary-action,.danger-action,.primary-action){padding-block:9px!important}
+}
+@media(max-width:800px){
+  body .cloud-advanced button.cloud-button:not(#cloud-save-id){--finance-button-height:var(--finance-action-height);padding-block:9px!important}
 }
 /* The dedicated connection grid deliberately keeps its >=44px touch targets. */
 body #cloud-view .cloud-primary-actions button{min-height:44px!important}
+/* Narrow connection panels retain equal, 44px touch targets and give labels
+   enough inline space in system fonts with wider Latin/Japanese glyphs. */
+@container cloud-connection (max-width:320px){
+  body .cloud-primary-actions{--finance-action-font:12px}
+  body .cloud-primary-actions>button{padding-inline:6px!important}
+}
 
 body dialog .finance-modal-x{
   width:var(--finance-modal-close-size)!important;height:var(--finance-modal-close-size)!important;
@@ -273,9 +307,6 @@ body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height
  .settings-view .cloud-client-id-inline{grid-template-columns:minmax(0,1fr) auto!important;align-items:center}
 }
 @media(max-width:800px){
- #manage-view .manage-editor #manage-rows tr:has(td[data-label="利用日"]){grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);column-gap:6px!important}
- #manage-view .manage-editor #manage-rows td[data-label="利用日"] input{width:100%;max-width:none;min-width:0;padding-inline:5px!important;font-size:13px;box-sizing:border-box}
- #manage-view .manage-editor #manage-rows td[data-label="金額"] input{width:100%;max-width:none;min-width:0;padding-inline:6px!important;box-sizing:border-box}
  /* Infrequent row and toolbar actions stay visually secondary on mobile. */
  #manage-view .manage-toolbar-actions{gap:4px;margin-left:auto}
  #manage-view .manage-toolbar-actions>button,
@@ -294,3 +325,58 @@ body .cloud-client-id-inline #cloud-client-id{height:var(--finance-action-height
 .rules-form-panel .rules-advanced .rule-mode-fieldset{min-width:0;margin:0 0 8px}
 .rules-form-panel .rule-fixed-settings #rule-history-evidence{margin:8px 0 0}
 #rules-form>.rules-form-pair>.rules-field:only-child,#rule-fixed-fields>.rules-form-pair>.rules-field:only-child{grid-column:1/-1}
+
+/* Mobile manager: read transactions as text; edit a single row in a native dialog. */
+#manage-view .manage-row-read,#manage-view .manage-row-edit{display:none}
+@media(max-width:800px){
+ #manage-view #manage-add-row,#manage-view .manage-transaction-row .manage-inline-input,#manage-view .manage-transaction-row .manage-row-delete{display:none!important}
+ #manage-view .manage-editor #manage-rows tr.manage-transaction-row{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:4px 10px!important;padding:12px 0!important;margin:0!important;align-items:start!important;grid-template-rows:auto auto auto!important;border-bottom:1px solid var(--line)}
+ #manage-view .manage-editor #manage-rows tr.manage-transaction-row td{display:block!important;min-width:0;width:auto!important;max-width:none!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}
+ #manage-view .manage-editor #manage-rows tr.manage-transaction-row td::before{display:none!important;content:none!important}
+ #manage-view .manage-transaction-row td[data-label="利用日"]{grid-column:1;grid-row:1;color:var(--muted)}
+ #manage-view .manage-transaction-row td[data-label="利用先"]{grid-column:1;grid-row:2}
+ #manage-view .manage-transaction-row td[data-label="金額"]{grid-column:2;grid-row:2;text-align:right;align-self:start!important;font-variant-numeric:tabular-nums;font-weight:600}
+ #manage-view .manage-transaction-row td[data-label="補足"]{grid-column:1/-1;grid-row:3;color:var(--muted)}
+ #manage-view .manage-transaction-row td[data-label="補足"]:has(.manage-row-read:empty){display:none!important}
+ #manage-view .manage-transaction-row td[data-label="操作"]{grid-column:2;grid-row:1;justify-self:end;align-self:center!important}
+ #manage-view .manage-transaction-row .manage-row-read{display:block;font-size:13px;line-height:1.55;white-space:normal;overflow-wrap:anywhere;text-align:inherit}
+ #manage-view .manage-transaction-row td[data-label="利用日"] .manage-row-read,#manage-view .manage-transaction-row td[data-label="補足"] .manage-row-read{font-size:12px;font-weight:400}
+ #manage-view .manage-transaction-row td[data-label="金額"] .manage-row-read{white-space:nowrap}
+ #manage-view .manage-row-edit{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:2px 8px;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:12px;font-weight:500;line-height:1.3}
+ #manage-view .manage-row-edit:hover:not(:disabled){background:var(--bg);color:var(--ink)}
+ #manage-view .manage-row-edit:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+}
+.manage-row-form{display:grid;gap:12px;margin:0}
+.manage-row-form label{display:grid;gap:4px;min-width:0;color:var(--muted);font-size:12px;font-weight:500}
+.manage-row-form input{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--panel);color:var(--ink);font-size:16px;font-weight:400;line-height:1.4;box-sizing:border-box}
+.manage-row-form input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.manage-row-error{color:var(--action-danger-ink);font-size:12px;line-height:1.5}
+
+/* Quiet actions are still buttons: keep focus, disabled state and touch size. */
+body .workspace button.quiet-action,body dialog button.quiet-action{
+  appearance:none;border:0!important;background:transparent!important;box-shadow:none!important;
+  color:var(--ink)!important;opacity:.72;font-size:12px!important;font-weight:500!important;
+  min-height:32px!important;height:auto!important;min-width:0!important;width:auto!important;
+  padding:5px 6px!important;line-height:1.4;text-decoration:underline;text-underline-offset:3px;
+  white-space:normal;align-self:center;cursor:pointer;
+}
+body .workspace button.quiet-action:not(:disabled):hover,body dialog button.quiet-action:not(:disabled):hover{opacity:1}
+body button.quiet-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body button.quiet-action:disabled{opacity:.4;cursor:default}
+body button.quiet-action[hidden],body button.quiet-action.hidden{display:none!important}
+body .workspace .rules-item-actions button[aria-label="編集"]{text-decoration:none;font-size:18px!important}
+@media(max-width:800px){body .workspace button.quiet-action,body dialog button.quiet-action{min-height:36px!important}}
+.assets-history[hidden],.assets-account-calculation:empty{display:none!important}
+.assets-history-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--muted)}
+.assets-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;padding:3px 0;align-items:center;font-size:11px}
+.assets-history-amount{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.assets-history-dialog{--modal-width:560px}
+.assets-history-full{margin-top:8px}
+.assets-account-calculation{display:grid;gap:5px;margin:0 0 8px;color:var(--muted);font-size:11px;line-height:1.5}
+.assets-account-calculation p{margin:0;overflow-wrap:anywhere}
+.assets-calculation-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:6px}
+.assets-calculation-line>span:last-child{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink)}
+.settings-view>.mizuho-plan-panel{margin:0 0 12px;min-width:0}
+.settings-view.cloud-connection-pending>:is(#mizuho-plan-panel,#balance-warning-panel){display:none!important}
+.settings-view .cloud-account-actions button.quiet-action{min-height:36px!important}
+.settings-view .cloud-remember-actions button.quiet-action{min-height:36px!important}

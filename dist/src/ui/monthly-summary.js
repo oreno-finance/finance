@@ -1,10 +1,8 @@
-import { monthlyCopyText } from '../summary/monthly-copy.js';
-import { showActivity } from './activity-feedback.js';
 import { incomeMetricBreakdown } from './income-breakdown.js';
 import { CardNoUseRefreshRequired } from '../cloud/live-vault.js';
 import { observeChartWidth } from './chart-layout.js';
 import { requestConfirmation, confirmationPending, cancelConfirmation } from './modal.js';
-import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatSignedYen, formatMonth, formatDate, formatShortDate, formatDateTime } from './formatters.js';
+import { DATA_STATUS, financialStatusClass, formatYen as sharedYen, formatSignedYen, formatMonth, formatDate, formatShortDate } from './formatters.js';
 import { bindMonthNavigator, localMonth, monthInRange } from './period-navigator.js';
 /** Monthly summary view. DOM updates only; all financial figures are computed from vault snapshots. */
 import { PAYROLL_STALE_NOTICE, monthlyReport, monthlyCashflow, expenseComparable, prepareMonthlyReports, changePeriod } from '../summary/monthly-summary.js';
@@ -254,27 +252,6 @@ export function initMonthlySummary(deps) {
     const go = (next) => { if (!monthInRange(next, options()))
         throw new Error('年月が不正です。'); period = next; syncPeriod(); render(); };
     const syncPeriod = bindMonthNavigator($('monthly-period-controls'), { picker, previous: $('monthly-prev'), next: $('monthly-next'), current: $('monthly-today') }, () => period, go, options);
-    const copyButton = document.getElementById('monthly-copy') ?? document.createElement('button');
-    copyButton.type = 'button';
-    copyButton.id = 'monthly-copy';
-    copyButton.className = 'text-button';
-    copyButton.textContent = '支出明細をコピー';
-    copyButton.disabled = true;
-    $('monthly-period-controls').append(copyButton);
-    copyButton.onclick = async () => {
-        try {
-            const source = currentSource();
-            if (!source)
-                return;
-            // Capture the selected month and the current saved snapshot synchronously,
-            // while the clipboard still has the user's explicit gesture.
-            await navigator.clipboard.writeText(monthlyCopyText(period, source));
-            showActivity('支出明細をコピーしました。', 'good');
-        }
-        catch {
-            showActivity('支出明細をコピーできませんでした。もう一度お試しください。', 'bad');
-        }
-    };
     function metric(grid, title, value, detail, tone = '') {
         const box = element('section', `monthly-metric ${tone}`);
         box.append(element('span', 'monthly-metric-label', title), element('strong', `monthly-metric-value ${financialStatusClass(value)}`, value));
@@ -297,7 +274,6 @@ export function initMonthlySummary(deps) {
         syncPeriod();
         label.textContent = periodDisplay(period);
         main.replaceChildren();
-        copyButton.disabled = true;
         const scoped = deps.scopedSource?.(period);
         const source = scoped ? scoped.source : deps.source();
         if (scoped?.status) {
@@ -328,7 +304,6 @@ export function initMonthlySummary(deps) {
             return;
         }
         const openRecord = (id) => deps.openRecord(id, source.records.find(record => record.id === id)?.statement.billingMonth);
-        copyButton.disabled = false;
         const grid = element('div', 'monthly-metrics');
         main.append(grid);
         const cashflow = monthlyCashflow(report);
@@ -593,11 +568,6 @@ export function initMonthlySummary(deps) {
             line(incomes, `${item.name} · ${formatDate(item.date)} · ${item.status === 'planned' ? '予定' : '実行済み'}`, yen(item.amount));
         for (const item of report.recurringLines.filter(e => e.kind === 'income'))
             line(incomes, `${item.name} · ${accountName(item.toAccountId)}入金予定 · ${formatDate(item.date)}`, yen(item.amount));
-        if (report.payrollReady && report.payrollSyncedAt) {
-            const freshness = element('p', 'monthly-muted', `Payroll最終同期：${formatDateTime(report.payrollSyncedAt, true)}`);
-            freshness.dataset.payrollFreshness = '';
-            incomes.append(freshness);
-        }
         const cards = addPair('カード別引落額');
         if (report.cardNoUseConfirmed)
             empty(cards, '利用なし確認済み');
@@ -662,11 +632,6 @@ export function initMonthlySummary(deps) {
         if (qualityBox && !report.issues.length && !report.provisional.length && !report.unknownConfirmationCount && !report.recurringCardOverlap)
             main.append(qualityBox);
     }
-    const refreshPayrollStatus = () => {
-        const node = main.querySelector('[data-payroll-freshness]'), source = currentSource();
-        if (node && source?.payroll.ready && source.payroll.syncedAt)
-            node.textContent = `Payroll最終同期：${formatDateTime(source.payroll.syncedAt, true)}`;
-    };
-    return { render, refreshPayrollStatus, isBusy: () => cardCheckBusy || confirmationPending(confirmationOwner), setPeriod: (next) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))
-            throw new Error("年月が不正です。"); go(next); }, reset: () => { copyButton.disabled = true; stopBankChartResize(); stopBankChartResize = () => { }; epoch++; cancelConfirmation(confirmationOwner); cardCheckError = null; cardCheckErrorPeriod = null; cardCheckRefresh = false; period = localPeriod(); syncPeriod(); main.replaceChildren(); label.textContent = periodDisplay(period); } };
+    return { render, isBusy: () => cardCheckBusy || confirmationPending(confirmationOwner), setPeriod: (next) => { if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next))
+            throw new Error("年月が不正です。"); go(next); }, reset: () => { stopBankChartResize(); stopBankChartResize = () => { }; epoch++; cancelConfirmation(confirmationOwner); cardCheckError = null; cardCheckErrorPeriod = null; cardCheckRefresh = false; period = localPeriod(); syncPeriod(); main.replaceChildren(); label.textContent = periodDisplay(period); } };
 }

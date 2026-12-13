@@ -11,7 +11,7 @@ const css=read('public/styles/ui-v153.css');
 const main=read('src/main.ts');
 test('account cards each contain their own calculation details, outside warning settings',()=>{
   assert.doesNotMatch(html,/id="assets-account-info"/);
-  assert.match(assets,/article\.append\([^)]*historyDetails,calculation\)/);
+  assert.match(assets,/article\.append\(header,balance,detail,reconciliation,fields,history\)/);
   assert.match(assets,/accountDetails\.set\(account\.id,detail\)/);
   assert.match(css,/assets-account-grid\{align-items:stretch!important\}/);
   assert.doesNotMatch(assets,/label\.append\(make\('small','assets-balance-hint'/);

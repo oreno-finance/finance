@@ -824,7 +824,7 @@ export function initSubscriptions(deps) {
                 const right = el('div', 'fixed-cost-item-price');
                 right.append(el('strong', '', yen(candidate.amount)));
                 const actions = el('div', 'fixed-cost-item-actions');
-                actions.append(btn('登録', () => { void markCandidate(candidate, false); }, 'save-action'), btn('候補から除外', () => { void markCandidate(candidate, true); }));
+                actions.append(btn('登録', () => { void markCandidate(candidate, false); }, 'save-action'), btn('除外', () => { void markCandidate(candidate, true); }, 'quiet-action'));
                 actions.querySelector('button').dataset.localEdit = 'true';
                 card.append(left, right, actions);
                 list.append(card);
@@ -838,7 +838,7 @@ export function initSubscriptions(deps) {
                 const info = el('div', 'fixed-cost-item-info');
                 info.append(el('strong', '', decision.label), el('small', '', `${source.assets.cardPreferences?.[decision.cardId]?.name ?? CARDS.find(c => c.id === decision.cardId)?.name ?? 'カード'} · ${freqName(decision.frequency)}`));
                 const actions = el('div', 'fixed-cost-item-actions');
-                actions.append(btn('候補に戻す', () => { void changeCandidateDecision(key, null); }));
+                actions.append(btn('候補に戻す', () => { void changeCandidateDecision(key, null); }, 'quiet-action'));
                 card.append(info, actions);
                 list.append(card);
             }
@@ -915,10 +915,6 @@ export function initSubscriptions(deps) {
                 actions.append(edit);
                 if (item.lastDifference !== undefined && item.lastDifference !== 0)
                     info.append(el('small', '', `${item.priceKind === 'variable' ? '請求時の予算' : '請求時の契約額'}との差額 ${item.lastDifference > 0 ? '+' : ''}${yen(item.lastDifference)}`));
-                if (item.decision && !item.contract)
-                    info.append(el('small', '', '旧形式の簡易登録です。詳細・編集から正式な契約情報を保存してください。'));
-                if (item.bank && !item.bank.enabled)
-                    info.append(el('small', '', `旧形式で停止中の予定です。再開は契約状態の変更から行えます。`));
                 card.append(info, price, actions);
                 return card;
             };

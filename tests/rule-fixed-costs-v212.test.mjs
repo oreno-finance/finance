@@ -286,8 +286,6 @@ test('fixed-cost prefix and substring use the saved predicate across changing is
   assert.equal(displayMerchant('SERVICE 11月11日','smbc-nl',s.rules),'サービス');
   assert.equal(displayMerchant('SERVICE 11月11日','amazon',s.rules),'SERVICE 11月11日');
   assert.equal(displayMerchant('SERVICE 11月11日','smbc-nl',[{...r,displayName:''}]),'SERVICE 11月11日');
-  const {monthlyCopyText}=await import('../dist/src/summary/monthly-copy.js');
-  assert.match(monthlyCopyText('2026-11',s),/サービス（固定費） \| 1500/);
   assert.equal(monthlyReport('2026-11',s).cardOutflow,9500);
   assert.equal(fixedCostRuleViews(source([record('2026-11',1000,'smbc-nl','confirmed','別 SERVICE 11月11日')],[r]),today)[0].charge?.amount??null,mode==='contains'?1000:null);
  }

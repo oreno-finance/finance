@@ -47,8 +47,8 @@ test('cloud connects and syncs in primary grid, account switching in its own gro
   const primary=html.match(/<div class="cloud-primary-actions"[^>]*>([\s\S]*?)<\/div>/)?.[1];
   const account=html.match(/<div class="cloud-account-actions"[^>]*>([\s\S]*?)<\/div>/)?.[1];
   assert.ok(primary&&account);
-  for(const id of ['cloud-login','cloud-live-refresh','cloud-live-lock'])assert.match(primary,new RegExp(`id="${id}"`));
-  for(const id of ['cloud-switch-account','cloud-logout']){
+  for(const id of ['cloud-login','cloud-live-refresh'])assert.match(primary,new RegExp(`id="${id}"`));
+  for(const id of ['cloud-switch-account','cloud-logout','cloud-live-lock']){
     assert.doesNotMatch(primary,new RegExp(`id="${id}"`));
     assert.match(account,new RegExp(`id="${id}"`));
   }

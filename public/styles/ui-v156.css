@@ -15,7 +15,6 @@
 .assets-account-layout .assets-balance-form .rules-field{margin:0!important;display:flex;flex-direction:column;gap:6px}
 .assets-account-layout .assets-balance-form input{width:100%;min-width:0;max-width:100%;box-sizing:border-box;height:39px}
 .assets-account-layout .assets-history{margin-top:8px!important;padding-top:8px}
-.assets-account-layout .assets-history>summary{font-size:11px}
 /* Card withdrawal destination: a small, clear exclusive selection per issuer. */
 .assets-card-debits-list{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
 .assets-card-debits-item{display:block!important;min-width:0;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}

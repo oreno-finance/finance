@@ -13,7 +13,7 @@ test('one canonical heading and subtitle exists for all ten data routes',()=>{
   for(const page of FINANCE_CLOUD_GATE_PAGES){
     assert.ok(page.title.trim(),page.id);
     assert.ok(page.subtitle.trim(),page.id);
-    assert.ok(page.eyebrow.trim(),page.id);
+    assert.equal('eyebrow' in page,false,page.id);
     assert.ok(read('public/index.html').includes(`id="${page.id}"`),page.id);
   }
   assert.ok(!FINANCE_CLOUD_GATE_PAGES.some(page=>page.id==='settings-view'));
@@ -78,6 +78,10 @@ test('checking takes precedence over locked on every page, then manual unlock re
     syncFinanceCloudGates({...base,checking:false});
     for(const root of roots.values())assert.ok(root.querySelector());
     assert.equal(unlocks,pages.length);
+    let setups=0;
+    syncFinanceCloudGates({...base,checking:false,locked:false,notice:{kind:'not-connected',message:''},onSetup(){setups++;}});
+    for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.textContent),['OneDriveに接続']);buttons[0].click();}
+    assert.equal(setups,pages.length);
     syncFinanceCloudGates({...base,checking:false,locked:false,notice:{kind:'network',message:'通信失敗'}});
     for(const root of roots.values()){const buttons=flatten(root).filter(n=>n.tag==='button');assert.deepEqual(buttons.map(n=>n.className),['save-action','secondary-action','secondary-action']);buttons[0].click();buttons[2].click();}
     assert.equal(retries,pages.length);assert.equal(settings,pages.length);

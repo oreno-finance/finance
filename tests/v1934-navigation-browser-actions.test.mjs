@@ -111,8 +111,9 @@ test('browser memory settings register and forget actions have complete scoped b
   assert.match(html,/id="cloud-remember-register"/);
   assert.match(html,/id="cloud-remember-forget"/);
   assert.match(style,/\.cloud-remember-actions button\{[\s\S]*?appearance:none/);
-  assert.match(style,/\.cloud-remember-actions #cloud-remember-register\{/);
-  assert.match(style,/\.cloud-remember-actions #cloud-remember-forget:hover\{/);
+  assert.match(html,/id="cloud-remember-register" class="quiet-action hidden"/);
+  assert.match(html,/id="cloud-remember-forget" class="quiet-action hidden"/);
+  assert.match(bundled,/button\.quiet-action\{[\s\S]*?text-decoration:underline/);
   assert.match(style,/\.cloud-remember-actions button:focus-visible\{/);
   assert.equal(shippedSheet('style.css'),style);
   assert.equal(read('dist/styles/app.css'),bundled);

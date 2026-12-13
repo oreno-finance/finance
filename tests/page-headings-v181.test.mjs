@@ -23,7 +23,7 @@ test('forecast heading avoids a repeated eyebrow', () => {
   const start = html.indexOf('id="future-view"');
   const end = html.indexOf('id="settings-view"', start);
   const segment = html.slice(start,end);
-  assert.equal((segment.match(/SAVINGS FORECAST/g) || []).length, 1);
+  assert.equal((segment.match(/SAVINGS FORECAST/g) || []).length, 0);
 });
 
 test('distribution includes the same page layout and new stylesheet', () => {

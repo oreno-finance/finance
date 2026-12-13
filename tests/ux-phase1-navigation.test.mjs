@@ -12,8 +12,8 @@ test('四つの用途別グループに既存画面を一度ずつ並べ、Payro
  assert.match(nav,/data-nav-label="利用先ルール"/);
  assert.match(nav,/data-nav-label="固定費管理"/);
 });
-test('インポートだけにSTEPを残し、両方の明細テーブルで見出しとソート操作を共有する',()=>{
- assert.equal((html.match(/class="step">STEP /g)??[]).length,3);
+test('STEPを廃止し、両方の明細テーブルで見出しとソート操作を共有する',()=>{
+ assert.equal((html.match(/class="step">STEP /g)??[]).length,0);
  for(const prefix of ['', 'manage-']){
    assert.match(html,new RegExp(`id="${prefix}sort-date"[^>]*><span>利用日</span><span class="sort-arrow"`));
    assert.match(html,new RegExp(`id="${prefix}sort-amount"[^>]*><span>当月請求額</span><span class="sort-arrow"`));
