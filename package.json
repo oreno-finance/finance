@@ -9,10 +9,11 @@
     "build:releases": "node scripts/build-release-notes.mjs",
     "build:styles": "node scripts/build-styles.mjs",
     "build": "npm run build:releases && npm run build:meta && npm run build:styles && node scripts/clean-dist.mjs && tsc && node scripts/copy-static.mjs && node scripts/build-msal.mjs",
-    "test": "npm run build && node --test tests/*.test.mjs",
+    "test": "npm run build && npm run test:unit",
     "verify:cloud": "node scripts/check-cloud-asset.mjs",
     "audit:staged": "node scripts/audit-publication.mjs --staged",
-    "audit:tree": "node scripts/audit-publication.mjs --tree"
+    "audit:tree": "node scripts/audit-publication.mjs --tree",
+    "test:unit": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "typescript": "5.9.3",

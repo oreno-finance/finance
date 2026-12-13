@@ -15,7 +15,7 @@
 
 ## 開発・公開
 
-- 最新main、ローカル差分、既存PRを確認。`npm ci`、`npm run build`、`npm run check`、`npm test`（ビルド含む）、`npm run verify:cloud`。E2Eは `tests/e2e/run.py`、公開監査は `scripts/audit-publication.mjs` と `.github/workflows/pages.yml` を参照。
+- 最新main、ローカル差分、既存PRを確認。依存が未導入または変更された場合のみ `npm ci`。通常の適用は `npm run build` 一回（文書や開発工程だけの変更は不要）。ビルド済みの成果物に対する任意の回帰検証は `npm run test:unit`、未ビルドなら `npm test`。ビルド後の `npm run check` は重複させない。E2Eは `tests/e2e/run.py`、公開監査は `scripts/audit-publication.mjs` と `.github/workflows/pages.yml` を参照。
 - ソース変更では影響範囲に応じた検証を行い、公開時の既存CI・Gitフック・必須監査を維持する。README/AGENTS等のみの変更ではローカルのアプリビルド・回帰・E2Eは不要。リンク、記載の正確性、公開差分を確認する。CIの必須チェックは迂回しない。
 - 利用者向け公開単位でSemVerを更新し、`package.json` とlockfileを同期。`public/release-notes.json` の先頭に利用者向けの履歴を追加。過去履歴は事実訂正以外変更しない。公開日は実績（JST）、統計・PR番号は確認済みの場合のみ記載。`CHANGELOG.md` と `dist/` はビルドで生成し、手編集しない。文書のみの変更ではバージョンを上げない。
-- 実金融データ、PDF、認証情報、鍵、非公開情報はGitに含めない。変更対象を明示してステージし、`git diff --cached --check` と差分・既存の公開監査を確認。許可なくコミット・公開・利用者のブラウザ操作を行わない。PR・必須チェック・マージ・公開後はmain同期と今回のブランチ整理まで行う。
+- 実金融データ、PDF、認証情報、鍵、非公開情報はGitに含めない。変更対象を明示してステージし、`git diff --cached --check` と差分を確認。ステージ検査はpre-commit、送出履歴とGitleaksはpre-push、正式ビルド・全回帰・E2E・公開成果物監査は必須CIで行い、同じ検査を手動で繰り返さない。許可なくコミット・公開・利用者のブラウザ操作を行わない。PR・必須チェック・マージ・公開後はmain同期と今回のブランチ整理まで行う。

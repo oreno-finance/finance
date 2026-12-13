@@ -3,10 +3,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync, lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { validateFinanceCsp, validateFinanceAuthCsp } from './finance-csp.mjs';
 
 const mode=process.argv[2];
+const contentFindings=new Map();
 // Only the history actually sent to this remote belongs to the push gate.
 // Remote-tracking refs may be stale or belong to another remote, so never use --remotes as an exclusion.
 if(mode==='--push'){
@@ -39,8 +39,7 @@ if(mode==='--push'){
     const commits=git('rev-list','--reverse',...range).split('\n').filter(Boolean);
     console.log(`[FINANCE] push対象: ${commits.length}コミット`);
     for(const id of commits){
-      const r=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--commit',id],{stdio:'inherit'});
-      if(r.error||r.status!==0)process.exit(r.status||1);
+      if(!audit('--commit',id))process.exit(1);
     }
     if(commits.length){
       // Scan the same range, including merge-parent differences; no unrelated local history.
@@ -69,10 +68,7 @@ if(mode==='--range'){
       .trim().split(/\r?\n/).filter(Boolean);
     console.log(`[FINANCE] 受信コミット履歴監査: ${commits.length}コミット`);
     for(const shaValue of commits){
-      const result=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--commit',shaValue],{
-        cwd:process.cwd(),env:process.env,stdio:'inherit',
-      });
-      if(result.error||result.status!==0)process.exit(result.status||1);
+      if(!audit('--commit',shaValue))process.exit(1);
     }
   }catch{
     console.error('[FINANCE] 履歴監査のコミット範囲を取得できません。');
@@ -80,7 +76,7 @@ if(mode==='--range'){
   }
   process.exit(0);
 }
-const commitSha=process.argv[3];
+function audit(mode,commitSha){
 if(!['--staged','--tree','--commit','--source','--dist'].includes(mode) || (mode==='--commit'&&!/^[0-9a-f]{40,64}$/i.test(commitSha??''))){
   console.error('Usage: node scripts/audit-publication.mjs --staged|--tree|--commit SHA|--source [--history]|--dist');
   process.exit(2);
@@ -118,29 +114,13 @@ try {
   // --tree is the explicit worktree / history diagnostic and remains compatible with CI.
   const history=mode==='--staged'||mode==='--dist'||(mode==='--source'&&process.argv[3]!=='--history')?[]:str('log',...(mode==='--commit'?['-1',commitSha]:['--all']),'--format=%H%x09%an%x09%ae%x09%cn%x09%ce%x09%P%x09%s').split('\n').filter(Boolean);
   for(const line of history){
-    const [sha,name,email,committer,committerEmail,parentField,subject]=line.split('\t');
+    const [sha,name,email,committer,committerEmail,parentField]=line.split('\t');
     const parents=parentField.split(' ').filter(Boolean);
     if(syntheticPrMerge(sha,parents))continue;
     checkIdentity(name,email,'コミット履歴のAuthor');
-    // GitHub's official "Create a merge commit" flow uses its own exact
-    // committer identity. Restrict the exception to two-parent PR merges,
-    // an already-allowed human author, and the standard merge subject.
-    // PR 12 used a custom Japanese subject. Its exact signed commit was
-    // independently verified on GitHub; permit only this immutable object.
-    const reviewedPr12=sha==='1dd14e5998b4328e081202749a5968a72ab26be3' &&
-      parents[0]==='128f210a1b1ec51fc4f815c68669169630ed204f' &&
-      parents[1]==='72acd5a9b66c2eea0932b77d24a1da1a6ac015f4';
-    // PR 16: independently verified GitHub-signed merge with custom subject.
-    const reviewedPr16=sha==='8f82d025b61f3744a9eb9aa2e404c989129bb970' &&
-      parents[0]==='0edaa5b0a9a8abd27b1993f903702744e2225794' &&
-      parents[1]==='22d4f7fe7bea4156b982105666a35776f9b22565';
-    // PR 24: independently verified GitHub-signed merge with custom subject.
-    const reviewedPr24=sha==='c243f0120b5c9124b602bb6c07c0c48ce2ed6e81' &&
-      parents[0]==='5d9b70f573e51fc142075f4f9c1138d4f94a4808' &&
-      parents[1]==='53111417a06fa2d7d793e4ad83cf519624b0e709';
+    // This is a public-identity policy, not proof of GitHub authorship.
     const githubMergeCommitter=allowedIdentity(name,email) &&
-      committer==='GitHub' && committerEmail==='noreply'+'@github.com' &&
-      parents.length===2 && (reviewedPr12 || reviewedPr16 || reviewedPr24 || /^Merge pull request #\d+ from /i.test(subject));
+      committer==='GitHub' && committerEmail==='noreply'+'@github.com' && parents.length===2;
     if(!githubMergeCommitter)checkIdentity(committer,committerEmail,'コミット履歴のCommitter');
   }
 }catch(error){errors.push('Git作成者・履歴を取得できません');}
@@ -153,12 +133,44 @@ function artifactFiles(path){
   }
   return stat.isFile()?[path]:readdirSync(path).flatMap(name=>artifactFiles(`${path}/${name}`));
 }
-const names=mode==='--dist'?artifactFiles('dist')
+const names=[...new Set(mode==='--dist'?artifactFiles('dist')
   :mode==='--source'?splitNul(git('ls-files','--cached','-z')).filter(path=>!path.startsWith('dist/'))
   :mode==='--staged'
   ?splitNul(git('diff','--cached','--name-only','--diff-filter=ACMR','-z'))
   :mode==='--commit'?splitNul(git('diff-tree','--root','--no-commit-id','-m','-r','--diff-filter=ACMR','--name-only','-z',commitSha))
-  :[...new Set(splitNul(git('ls-files','--cached','--others','--exclude-standard','-z')))].filter(existsSync);
+  :[...new Set(splitNul(git('ls-files','--cached','--others','--exclude-standard','-z')))].filter(existsSync))];
+// Inspect the actual index/commit blobs, not mutable working-tree files.
+const blobs=new Map();
+if(mode==='--staged'||mode==='--commit'){
+  const unique=names;
+  const prefix=mode==='--staged'?':':`${commitSha}:`;
+  // Bounded batches avoid one process per file without collecting the whole repository in memory.
+  for(let i=0;i<unique.length;i+=32){
+    const paths=unique.slice(i,i+32);
+    const raw=execFileSync('git',['cat-file','--batch','-z'],{
+      input:Buffer.from(paths.map(path=>prefix+path+'\0').join('')),maxBuffer:64*1024*1024,
+    });
+    let offset=0;
+    for(const path of paths){
+      const end=raw.indexOf(10,offset);
+      const header=end<0?null:/^([0-9a-f]{40,64}) blob (\d+)$/.exec(raw.subarray(offset,end).toString('ascii'));
+      if(!header)throw new Error('Git blob acquisition failed');
+      const length=Number(header[2]),start=end+1,stop=start+length;
+      if(stop>=raw.length||raw[stop]!==10)throw new Error('Invalid Git blob response');
+      blobs.set(path,{id:header[1],bytes:raw.subarray(start,stop)});
+      offset=stop+1;
+    }
+    if(offset!==raw.length)throw new Error('Unexpected Git blob response');
+  }
+}
+const fileBytes=path=>{
+  if(mode==='--staged'||mode==='--commit'){
+    const entry=blobs.get(path);
+    if(!entry)throw new Error('Git blob missing');
+    return entry.bytes;
+  }
+  return readFileSync(path);
+};
 // This commit's MSAL vendor finding is only allowed while its exact bundle bytes match.
 // PWA icons are reviewed, deterministic public branding assets, not arbitrary images.
 const pinnedPwaIcons = new Map([
@@ -171,8 +183,7 @@ const pinnedFaviconSha256 = '5f268bb00addbbacd950641577d2814c0c5fdd6b02979c9c318
 const pinnedMsalBundleSha256 = '148f7091b42d0ff43a50262325d48322596c582f859b2eed1f291ac62584b484';
 const pinnedMsalPath = 'dist/vendor/msal/msal-browser.bundle.js';
 if (((mode==='--staged'||mode==='--commit') && names.includes(pinnedMsalPath)) || (['--tree','--dist'].includes(mode) && existsSync(pinnedMsalPath))) {
-  const data = mode==='--staged' ? git('show', `:${pinnedMsalPath}`)
-    : mode==='--commit'?git('show',`${commitSha}:${pinnedMsalPath}`):readFileSync(pinnedMsalPath);
+  const data = fileBytes(pinnedMsalPath);
   if (createHash('sha256').update(data).digest('hex') !== pinnedMsalBundleSha256) {
     errors.push(`${pinnedMsalPath}: 例外登録済みMSALバンドルのSHA-256が変更されています`);
   }
@@ -284,15 +295,13 @@ for(const path of names){
     continue;
   }
   if(path==='public/favicon.ico'||path==='dist/favicon.ico'){
-    const data=mode==='--staged'?git('show',`:${path}`)
-      :mode==='--commit'?git('show',`${commitSha}:${path}`):readFileSync(path);
+    const data=fileBytes(path);
     if(createHash('sha256').update(data).digest('hex')!==pinnedFaviconSha256){
       errors.push(`${path}: favicon.icoのSHA-256が承認済みファイルと一致しません`);
     }
     continue;
   }
-  const bytes=mode==='--staged'?git('show',`:${path}`)
-    :mode==='--commit'?git('show',`${commitSha}:${path}`):readFileSync(path);
+  const bytes=fileBytes(path);
   const iconHash=pwaIconHash(path);
   if(iconHash){
     if(createHash('sha256').update(bytes).digest('hex')!==iconHash)errors.push(`${path}: PWAアイコンのSHA-256が承認済みファイルと一致しません`);
@@ -330,15 +339,27 @@ for(const path of names){
     }
   }
   const officialPdfWorker=path==='dist/vendor/pdfjs/pdf.worker.mjs'&&trustedPdfAsset(path,bytes);
-  for(const [label,pattern] of secrets){
-    if(label==='個人メールアドレス' && officialPdfWorker)continue;
-    if(pattern.test(content))errors.push(`${path}: ${label}の疑い`);
+  const blobId=blobs.get(path)?.id;
+  const cacheKey=blobId?`${blobId}:${officialPdfWorker}`:null;
+  let findings=cacheKey?contentFindings.get(cacheKey):undefined;
+  if(!findings){
+    findings=[];
+    for(const [label,pattern] of secrets){
+      if(label==='個人メールアドレス' && officialPdfWorker)continue;
+      if(pattern.test(content))findings.push(`${label}の疑い`);
+    }
+    if(isPotentialPaymentCard(content))findings.push('クレジットカード番号の疑い');
+    if(cacheKey)contentFindings.set(cacheKey,findings);
   }
-  if(isPotentialPaymentCard(content))errors.push(`${path}: クレジットカード番号の疑い`);
+  for(const finding of findings)errors.push(`${path}: ${finding}`);
 }
 if(errors.length){
   for(const issue of [...new Set(errors)])console.error('BLOCKED:',issue);
   console.error(`[FINANCE] 公開監査に失敗 (${errors.length}件)。コミット・デプロイを中止してください。`);
-  process.exit(1);
+  return false;
 }
 console.log(`[FINANCE] 公開監査OK (${names.length}ファイル、${mode}、作成者・個人情報・秘密情報)`);
+
+return true;
+}
+try{if(!audit(mode,process.argv[3]))process.exitCode=1;}catch{console.error('[FINANCE] 公開監査に必要なデータを取得できません。');process.exitCode=1;}

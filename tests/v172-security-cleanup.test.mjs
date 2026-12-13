@@ -28,7 +28,7 @@ test('GitHub Pages deploy depends on incoming history Gitleaks and artifact scan
   assert.match(yml,/ghcr.io\/gitleaks\/gitleaks@sha256:/);
   const hook=readFileSync('.githooks/pre-commit','utf8');
   assert.match(hook,/audit-publication.mjs --staged/);
-  assert.match(hook,/gitleaks git --pre-commit --staged/);
+  assert.match(readFileSync('.githooks/pre-push','utf8'),/audit-publication.mjs --push/);
 });
 test('publication audit blocks forbidden staged documents and personal email',()=>{
   const cwd=mkdtempSync(join(tmpdir(),'finance-v172-security-'));

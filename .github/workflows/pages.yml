@@ -41,6 +41,7 @@ jobs:
           node-version: '22'
           cache: npm
       - name: Install dependencies from locked versions
+        if: github.event_name != 'schedule'
         run: npm ci
       - name: Inspect tracked source before building
         if: github.event_name != 'schedule'
@@ -79,7 +80,14 @@ jobs:
             ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb \
             git --redact --no-banner --log-opts="$range" .
       - name: Audit dependencies for high and critical vulnerabilities
-        run: npm audit --audit-level=high
+        env:
+          FINANCE_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && git diff --quiet "$FINANCE_PR_BASE_SHA" "$GITHUB_SHA" -- package.json package-lock.json; then
+            echo "Dependency manifests unchanged; dependency audit runs on main and weekly."
+          else
+            npm audit --audit-level=high
+          fi
       - name: Check exact previously verified PR merge tree
         id: previous
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

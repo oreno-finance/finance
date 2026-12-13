@@ -131,7 +131,7 @@ test('real GitHub merge committer is narrowly permitted; arbitrary GitHub commit
   assert.notEqual(f.audit().status,0,'nonmerge GH committer is never accepted');
 });
 
-test('an unreviewed custom-subject GitHub merge is still rejected',()=>{
+test('custom-subject GitHub merge with public author and committer is accepted',()=>{
   const f=setup();
   f.git('switch','-qc','feature');
   writeFileSync(join(f.cwd,'feature.md'),'feature');f.git('add','feature.md');f.git('commit','-qm','feature');
@@ -140,8 +140,7 @@ test('an unreviewed custom-subject GitHub merge is still rejected',()=>{
   const merge=spawnSync('git',['merge','--no-ff','-m','Finance v2.2.2：操作性の改善とOneDrive通信の最適化','feature'],{cwd:f.cwd,env,encoding:'utf8'});
   assert.equal(merge.status,0,merge.stderr);
   const result=f.audit(['--commit',f.git('rev-parse','HEAD')]);
-  assert.notEqual(result.status,0,'custom subject alone does not permit a GitHub committer');
-  assert.match(result.stderr,/コミット履歴のCommitter/);
+  assert.equal(result.status,0,result.stderr);
 });
 
 test('an actual pre-commit Git hook rejects staged PII without revealing the value',()=>{
@@ -179,23 +178,6 @@ test('an actual Git push triggers pre-push: hidden committed PII is blocked desp
   const remoteSha=execFileSync('git',['--git-dir',remote,'rev-parse','refs/heads/main'],{encoding:'utf8'}).trim();
   assert.notEqual(remoteSha,f.git('rev-parse','HEAD'),'remote must remain at safe baseline');
 });
-
-test('Round4C historical merge exception rejects an imitation with identical custom subject',()=>{
-  const f=setup();
-  f.git('switch','-qc','feature');
-  writeFileSync(join(f.cwd,'feature.md'),'clean feature');
-  f.git('add','feature.md');f.git('commit','-qm','feature');
-  f.git('switch','main');
-  writeFileSync(join(f.cwd,'base.md'),'clean base');
-  f.git('add','base.md');f.git('commit','-qm','base');
-  const env={...f.env,GIT_COMMITTER_NAME:'GitHub',GIT_COMMITTER_EMAIL:['noreply','github.com'].join('@')};
-  const merge=spawnSync('git',['merge','--no-ff','-m','Payrollの勤務先IDをFinanceの給与連携へ反映（#12）','feature'],{cwd:f.cwd,env,encoding:'utf8'});
-  assert.equal(merge.status,0,merge.stderr);
-  const r=f.audit();
-  assert.notEqual(r.status,0);
-  assert.match(r.stderr,/コミット履歴のCommitter/);
-});
-
 
 test('push audits new branch commits once, not unrelated local notes or local-only history',()=>{
   const f=setup();f.git('config','core.hooksPath','.githooks');

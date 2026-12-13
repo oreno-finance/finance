@@ -79,10 +79,10 @@ test('audit:tree detects untracked private email without printing it',()=>{
  const result=run('--tree');assert.notEqual(result.status,0);assert.match(result.stderr,/個人メールアドレス/);
  assert.equal(result.stderr.includes(secret),false);
 });
-test('pre-commit denies commit if Gitleaks unavailable',()=>{
+test('pre-commit permits clean local commit without Gitleaks',()=>{
  const {cwd}=auditFixture();mkdirSync(join(cwd,'.githooks'));cpSync('.githooks/pre-commit',join(cwd,'.githooks/pre-commit'));
  const bindir=join(cwd,'fake-bin');mkdirSync(bindir);symlinkSync(process.execPath,join(bindir,'node'));
  symlinkSync(execFileSync('which',['git'],{encoding:'utf8'}).trim(),join(bindir,'git'));
  const result=spawnSync('/bin/sh',['.githooks/pre-commit'],{cwd,env:{...process.env,PATH:bindir},encoding:'utf8'});
- assert.notEqual(result.status,0);assert.match(result.stderr,/Gitleaksが未インストール/);
+ assert.equal(result.status,0,result.stderr);
 });
