@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/icon-192.png" alt="Finance icon" width="112" />
+  <img src="public/icon-192-v2.png" alt="Finance icon" width="112" />
   <h1>Finance</h1>
   <p>日々のお金から、未来の資産まで。</p>
   <p>
