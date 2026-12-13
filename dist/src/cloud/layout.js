@@ -263,7 +263,7 @@ export function unverifiedYearBuckets(index, files) {
     return files.filter(f => { const c = hints.get(f.year); return !c || c.id !== f.id || c.etag !== f.etag; }).map(f => f.year);
 }
 export function selectYearBuckets(index, files, selection) {
-    const requested = new Set(selection.years ?? []), periods = selection.periods ?? [];
+    const requested = new Set(selection.years ?? []), keys = new Set(selection.keys ?? []), periods = selection.periods ?? [];
     for (const year of requested)
         checkBucket(year);
     for (const period of periods)
@@ -282,7 +282,7 @@ export function selectYearBuckets(index, files, selection) {
             continue;
         }
         current.set(file.year, c);
-        if (file.year === 'undated' || requested.has(file.year) || c.uncertain || periods.some(p => overlap(c.billing, p) || overlap(c.payment, p) || overlap(c.usage, p)))
+        if (file.year === 'undated' || requested.has(file.year) || c.keys.some(key => keys.has(key)) || c.uncertain || periods.some(p => overlap(c.billing, p) || overlap(c.payment, p) || overlap(c.usage, p)))
             selected.add(file.year);
     }
     // Until unknown documents are read we cannot know their cross-year identities.

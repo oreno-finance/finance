@@ -1073,6 +1073,12 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     observeLocalPayroll(vault);
     if(payrollBusy||busy)return;
     if(Date.now()-lastPayrollAttemptAt<60*1000)return;
+    // A freshly verified Finance credential is sufficient to skip a redundant
+    // automatic sync. Timer-only calls still observe remote revocation.
+    if(hint?.vault===vault&&((payrollCredential===null&&observedLocalCredential===null)||
+      (payrollOwner===vault&&payrollSession&&payrollSynced&&Date.now()-payrollSyncedAt<10*60*1000))){
+      try{const verified=hint.consume();if(verified?.value===payrollCredential)return;}catch{/* Use the ordinary guarded credential read. */}
+    }
     await syncPayroll(true,hint,prefetched);
   }
   async function forgetPayroll():Promise<void> {

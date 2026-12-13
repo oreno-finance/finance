@@ -628,7 +628,7 @@ export class LiveVault {
     /** Check affected IDs across all registered/listed years under the existing
      * operation lock. Unchanged shards use the ETag cache; do not adopt a new
      * edit baseline or discard unrelated concurrent changes. */
-    async verifyYearEditScope(ids, guard, strictMoves = new Set(), targetYears = new Map(), index, forceRead = false) {
+    async verifyYearEditScope(ids, guard, strictMoves = new Set(), targetYears = new Map(), index, forceRead = false, selection, reusable) {
         if (!ids.size && !forceRead)
             return;
         if (!this.key || !this.activeMutation)
@@ -636,7 +636,24 @@ export class LiveVault {
         const key = this.key, salt = this.salt;
         let fresh;
         try {
-            fresh = await this.readCurrent(key, salt, index, guard);
+            if (selection) {
+                const result = await this.readYearSnapshot(key, salt, index, guard, selection, reusable);
+                guard();
+                // The post-save fence still needs a complete reference map. Reuse only
+                // matching previously decrypted shards; a changed/missing shard forces
+                // the ordinary full read instead of publishing a partial edit baseline.
+                const shards = new Map();
+                for (const [year, ref] of result.files) {
+                    const shard = result.documents.get(year) ?? [this.shards.get(year), this.displayShards.get(year)].find(s => s && sameRef(ref, s.ref));
+                    if (shard)
+                        shards.set(year, shard);
+                }
+                fresh = shards.size === result.files.size
+                    ? { index: result.index, shards, indexRef: result.indexRef, indexFile: result.indexFile, editShards: result.documents }
+                    : await this.readCurrent(key, salt, result.indexFile, guard);
+            }
+            else
+                fresh = await this.readCurrent(key, salt, index, guard);
             guard();
         }
         catch (error) {
@@ -645,7 +662,7 @@ export class LiveVault {
             throw new CloudEditCancelledError('最新の年度明細を確認できません。保存を中止しました。');
         }
         for (const id of ids) {
-            const before = this.yearCopies(id), now = this.yearCopies(id, fresh.shards);
+            const before = this.yearCopies(id), now = this.yearCopies(id, fresh.editShards ?? fresh.shards);
             if (now.length > 1 || now.some(x => statementBucket(x.record.statement.billingMonth) !== x.year) ||
                 (before.length && now.length && before[0].year !== now[0].year) ||
                 (!before.length && now.length && targetYears.has(id) && targetYears.get(id) !== now[0].year))
@@ -1022,6 +1039,25 @@ export class LiveVault {
             return null;
         }
     }
+    /** Passive focus check. It never publishes a new edit baseline or decrypts
+     * bodies; a changed catalog must go through the ordinary refresh path. */
+    async checkDisplayUnchanged() {
+        const source = this.currentDisplaySource();
+        if (!source || this.openingRead || this.displayReads.size || this.assetsSaving || this.rulesSaving || this.reportsSaving || typeof this.client.readFinanceMetadata !== 'function')
+            return false;
+        const { input, candidate } = source;
+        try {
+            const refs = await this.readClosingYearMetadata(input.indexRef, new Map(input.files.map(({ year, id, etag }) => [year, { id, etag }])), candidate.guard);
+            candidate.guard();
+            return sameRef(refs.rules, input.rulesRef) && sameRef(refs.assets, input.assetsRef);
+        }
+        catch (error) {
+            candidate.guard();
+            if (error instanceof CloudEditCancelledError)
+                return false;
+            throw error;
+        }
+    }
     displayCacheCandidate() { return this.currentDisplaySource()?.candidate ?? null; }
     /** A lightweight comparison of verified refs; no re-encryption or copying. */
     displayRevision() { const source = this.currentDisplaySource(); return source ? displayRevision(source.input) : null; }
@@ -1092,7 +1128,7 @@ export class LiveVault {
     /** Selection reader. No publication to the vault's editable baseline.
      * Callers must fence the entire listing before using this result.
      * Only the Home opening route uses selection until other consumers are scope-aware. */
-    async readYearSnapshot(key, salt, prefetched, guard = this.lockGuard(), selection) {
+    async readYearSnapshot(key, salt, prefetched, guard = this.lockGuard(), selection, reusable) {
         const indexFile = prefetched ?? await this.client.readFinanceIndex(true);
         guard();
         if (!indexFile)
@@ -1140,7 +1176,7 @@ export class LiveVault {
                 const group = needed.slice(start, start + 4);
                 const results = await Promise.all(group.map(async (year) => {
                     const file = known.get(year);
-                    const cached = [this.shards.get(year), this.displayShards.get(year)].find(shard => shard && sameRef(file, shard.ref));
+                    const cached = [reusable?.get(year), this.shards.get(year), this.displayShards.get(year)].find(shard => shard && sameRef(file, shard.ref));
                     if (cached)
                         return { year, shard: cached };
                     const remote = typeof this.client.readListedYearVault === 'function'
@@ -1194,7 +1230,7 @@ export class LiveVault {
         if (!this.key || !this.unlocked || this.recoveryReadOnly || this.rotating || this.openingRead)
             return Promise.reject(new CloudEditCancelledError('保管庫を解除してから年度を取得してください。'));
         const key = this.key, salt = this.salt, guard = this.approvalGuard();
-        const normalized = { years: [...new Set(selection.years ?? [])].sort(), periods: [...(selection.periods ?? [])].map(p => ({ ...p })).sort((a, b) => a.first.localeCompare(b.first) || a.last.localeCompare(b.last)), latestCardEvidence: !!selection.latestCardEvidence, timingCards: [...new Set(selection.timingCards ?? [])].sort(), configuredTimingCards: [...new Set(selection.configuredTimingCards ?? [])].sort() };
+        const normalized = { years: [...new Set(selection.years ?? [])].sort(), keys: [...new Set(selection.keys ?? [])].sort(), periods: [...(selection.periods ?? [])].map(p => ({ ...p })).sort((a, b) => a.first.localeCompare(b.first) || a.last.localeCompare(b.last)), latestCardEvidence: !!selection.latestCardEvidence, timingCards: [...new Set(selection.timingCards ?? [])].sort(), configuredTimingCards: [...new Set(selection.configuredTimingCards ?? [])].sort() };
         const identity = JSON.stringify(normalized), pending = this.displayReads.get(identity);
         if (pending)
             return pending;
@@ -1257,7 +1293,7 @@ export class LiveVault {
      * Explicit refresh replaces the catalog; no persistent cache or editable baseline. */
     cachedDisplayYears(selection) {
         const catalog = this.displayCatalog;
-        if (!catalog || !this.openingView || !this.unlocked || this.openingRead || this.displayReads.size || this.activeMutation || this.rotating)
+        if (!catalog || !this.openingView || !this.unlocked || this.openingRead || this.activeMutation || this.rotating)
             return null;
         const files = catalog.index.years.flatMap(year => { const ref = catalog.files.get(year); return ref ? [{ year, ...ref }] : []; });
         if (files.length !== catalog.files.size)
@@ -4166,11 +4202,21 @@ export class LiveVault {
                 guard();
                 try {
                     return await this.withMutation(guard, async (activeLease, index) => {
-                        const scope = !lease ? await this.verifyYearEditScope(changedIds, guard, new Set(), new Map([...changedIds].map(id => [id, year])), index) : undefined;
+                        // The current lease protects the catalog; load unknown or changed coverage,
+                        // and every relevant ID/billing/payment peer, not unrelated verified years.
+                        const keys = [...changedIds].map(id => 'id:' + id);
+                        for (const { statement: s } of merged.records.filter(r => protectedIds.has(r.id))) {
+                            const bill = statementMonthKey(s), payment = statementPeriod(s) ?? s.billingMonth;
+                            if (bill)
+                                keys.push('bill:' + bill);
+                            if (s.cardId && payment)
+                                keys.push('pay:' + JSON.stringify([s.cardId, payment]));
+                        }
+                        const scope = !lease ? await this.verifyYearEditScope(changedIds, guard, new Set(), new Map([...changedIds].map(id => [id, year])), index, false, { years: [year], keys }, remote ? new Map([[year, { document: latest, ref: remote }]]) : undefined) : undefined;
                         if (scope && !sameRef(scope.shards.get(year)?.ref ?? null, remote))
                             throw new GraphError(412, 'preconditionFailed');
                         if (scope)
-                            this.assertManualPaymentConflicts(merged.records.filter(r => protectedIds.has(r.id)).map(r => ({ id: r.id, statement: r.statement })), [...scope.shards.values()].flatMap(s => s.document.records));
+                            this.assertManualPaymentConflicts(merged.records.filter(r => protectedIds.has(r.id)).map(r => ({ id: r.id, statement: r.statement })), [...(scope.editShards ?? scope.shards).values()].flatMap(s => s.document.records));
                         const writerV4Before = this.activeWriterV4;
                         const noUseMonths = this.affectedNoUseMonths(latest, merged);
                         const checksNoUse = noUseMonths.size > 0;

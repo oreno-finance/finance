@@ -259,7 +259,7 @@ export async function tryStartupMicrosoftReconnect(canNavigate:()=>boolean):Prom
   const instance=msal,id=activeId,current=account(),pinned=priorAccountId(id),issue=lastAuthIssue;
   if(busy||!instance||!pinned||!issue||navigator.onLine===false||
     (authState!=='temporary'&&authState!=='reauth')||
-    (issue.kind!=='timeout'&&issue.kind!=='interaction')||
+    issue.kind!=='interaction'||
     (issue.stage!=='silent-token'&&issue.stage!=='silent-sso')||
     (issue.stage==='silent-token'&&current?.homeAccountId!==pinned)||
     (current&&current.homeAccountId!==pinned)||!canNavigate())return false;

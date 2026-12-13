@@ -6716,8 +6716,9 @@ function init() {
     render();
     document.documentElement.dataset.financeReady = 'true';
     void startCloud();
+    let focusChecking = false;
     const resumeSync = (networkRestored = false) => {
-        if (cloudStartupRunning || cloudRefreshing || currentModal !== null || managerRowDialog || navigator.onLine === false)
+        if (focusChecking || cloudStartupRunning || cloudRefreshing || currentModal !== null || managerRowDialog || navigator.onLine === false)
             return;
         if (!shouldRefreshOnFocus(Date.now(), lastCloudCheckAt, !!liveVault?.unlocked || cacheOnly(), document.hidden, refreshInterruptionState(), networkRestored))
             return;
@@ -6725,8 +6726,48 @@ function init() {
             void startCloud();
             return;
         }
-        // refreshCloud records the attempt before network I/O.
-        void refreshCloud(false).catch(error => updateCloudStatus(`更新確認失敗：${error instanceof Error ? error.message : '通信エラー'}`));
+        const vault = liveVault, epoch = lockSequence, previousCheck = lastCloudCheckAt, priorRevision = vault.displayRevision();
+        const onScopeFailure = beginFinanceScopeCheck(vault);
+        const current = () => vault === liveVault && epoch === lockSequence && vault.unlocked;
+        focusChecking = true;
+        void (async () => {
+            try {
+                // Recovery and date rollover retain the ordinary update path.
+                if (!networkRestored && !startupDisplay && !vault.recoveryOnly && !vault.hasUnconfirmedSettings && !vault.hasPendingYearBatch &&
+                    new Date(previousCheck).toLocaleDateString('sv-SE') === openingDay() &&
+                    ![...pageReads.values()].some(read => read.pending || !!read.error) && await vault.checkDisplayUnchanged()) {
+                    if (current() && previousCheck === lastCloudCheckAt && !cloudRefreshing) {
+                        lastCloudCheckAt = Date.now();
+                        if (!hasInterruptionRisk(refreshInterruptionState())) {
+                            if ($('cloud-live-status').textContent !== '解除済み')
+                                updateCloudStatus();
+                            void assetsUi?.refreshPayroll(vault.payrollCredentialHint());
+                        }
+                    }
+                    return;
+                }
+                // Local editing/saving may have started during the read-only check.
+                // Never advance the editable baseline or replace drafts in that case.
+                if (!current() || previousCheck !== lastCloudCheckAt || cloudRefreshing || currentModal !== null || managerRowDialog || document.hidden || hasInterruptionRisk(refreshInterruptionState()))
+                    return;
+                await refreshCloud(false);
+            }
+            catch (error) {
+                if (!current() || previousCheck !== lastCloudCheckAt || cloudRefreshing)
+                    return;
+                if (confirmedScopeLoss(error)) {
+                    await onScopeFailure(error);
+                    return;
+                }
+                if (priorRevision !== vault.displayRevision() || hasInterruptionRisk(refreshInterruptionState()))
+                    return;
+                lastCloudCheckAt = Date.now();
+                updateCloudStatus(`更新確認失敗：${error instanceof Error ? error.message : '通信エラー'}`);
+            }
+            finally {
+                focusChecking = false;
+            }
+        })();
     };
     window.addEventListener('online', () => resumeSync(true));
     window.addEventListener('focus', () => resumeSync());
