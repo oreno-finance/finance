@@ -38,7 +38,7 @@ import { initFutureProjection, type FutureProjectionUi } from './ui/future-proje
 import { canonicalStatementFilename } from './ui/statement-filename.js';
 import { initMonthlySummary, type MonthlySummaryUi } from './ui/monthly-summary.js'; /* finance-monthly-v140 */
 import { initPasswordFields, hidePasswordField, clearPasswordField } from './ui/password-fields.js';
-import { saveLastView, type FinanceView } from './ui/view-preference.js';
+import { FINANCE_VIEWS, type FinanceView } from './ui/view-preference.js';
 import { initHome, type HomeUi } from './ui/home.js';
 import { initAnalysis, type AnalysisUi } from './ui/analysis.js';
 import {analysisDrilldownMatches,drilldownPeriodLabel,type AnalysisDrilldown,type AnalysisReportContext} from './ui/analysis-drilldown.js';
@@ -226,7 +226,6 @@ let lastCloudCheckAt = 0;
 let openingCompletion:Promise<void>|null=null;
 let navigationRequest=0;
 const homeVisible=()=>!$('home-view').classList.contains('hidden');
-const scopedPage=(view:FinanceView)=>view==='home'||view==='summary'||view==='analysis'||view==='rules'||view==='settings'||view==='manage'||view==='import'||view==='assets'||view==='future'||view==='subscriptions'||view==='reports';
 const scopedViewVisible=()=>homeVisible()||['summary-view','analysis-view','rules-view','settings-view','manage-view','import-view','assets-page','future-view','subscriptions-view','reports-view'].some(id=>!$(id).classList.contains('hidden'));
 const pageReads=new Map<string,{vault:LiveVault;opening:LiveVault['scopedOpening'];key:string;pending:boolean;error?:string}>();
 /** A view never receives a partial or stale result for a different period.
@@ -1877,8 +1876,7 @@ function showView(view: FinanceView): void {
   // The two working editors still share a collection. Other pages neither
   // consume nor replace that collection, so leaving the editor is harmless.
   if(view==='import'&&scopedManagerDraftBlocks())return;
-  if(scopedPage(view))navigationRequest++;
-  if(!scopedPage(view)&&liveVault?.unlocked&&!liveVault.hasCompleteRecords){afterCompleteOpening(()=>showView(view));return;}
+  navigationRequest++;
   // Acquire the guard before any rerender or retract, even for routes that
   // bypass the sidebar click listener. This is navigation, not a manual pin.
   const sidebar=document.getElementById('finance-sidebar');
@@ -1915,7 +1913,7 @@ function showView(view: FinanceView): void {
   $('subscriptions-view').classList.toggle('hidden', view !== 'subscriptions');
   // The overview already shows the cloud state; avoid repeating the global banner.
   $('cloud-live-bar').classList.add('hidden');
-  for (const mode of ['home', 'import', 'manage', 'summary', 'analysis', 'subscriptions', 'reports', 'rules', 'assets', 'future', 'settings'] as const) {
+  for (const mode of FINANCE_VIEWS) {
     const nav = $<HTMLButtonElement>(`nav-${mode}`);
     nav.classList.toggle('active', view === mode);
     if (view === mode) nav.setAttribute('aria-current', 'page');
@@ -1942,7 +1940,6 @@ function showView(view: FinanceView): void {
   const content = document.querySelector<HTMLElement>('.workspace > .content');
   if (content) content.scrollTop = 0;
   window.scrollTo(0, 0);
-  saveLastView(sessionStorageSafe(), view);
 }
 
 function managerIndices(context?:AnalysisReportContext|null): number[] {
@@ -4184,7 +4181,7 @@ function init(): void {
     openPayrollSettings:()=>{homeNavigationPending=true;showView('settings');const panel=document.getElementById('settings-payroll-disclosure') as HTMLDetailsElement|null;if(panel){panel.open=true;panel.scrollIntoView({block:'start'});}},
     openBalanceAccount:id=>{homeNavigationPending=true;showView('assets');document.querySelector(`[data-balance-account="${id}"]`)?.scrollIntoView({block:'start'});},
     openOneTimeMovements:()=>{homeNavigationPending=true;showView('assets');document.getElementById('assets-once-title')?.scrollIntoView({block:'start'});},
-    openFundingMovement:snapshot=>{if(homeVisible())homeNavigationPending=true;showView('assets');assetsUi?.openFundingMovement(snapshot);},navigate:(destination,recordId,period)=>{const navigate=()=>{
+    openFundingMovement:snapshot=>{if(homeVisible())homeNavigationPending=true;showView('assets');assetsUi?.openFundingMovement(snapshot);},navigate:(destination,recordId,period)=>{
     activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();
     if(destination==='manage'&&recordId){
       const record=(cacheOnly()?cachedHomeSource():scopedReportSource('home',homeSource(),vault=>homeYearSelection(vault.assetSettings(),openingDay(),vault.merchantRules().some(rule=>!!rule.fixedCost)))).source?.records.find(item=>item.id===recordId);
@@ -4193,7 +4190,7 @@ function init(): void {
     }
     if(destination==='summary'&&period)summaryUi?.setPeriod(period);
     homeNavigationPending=true;showView(destination);
-  };if(scopedPage(destination))navigate();else afterCompleteOpening(navigate);},saveMizuhoFunding:async(month,done,snapshot)=>{
+  },saveMizuhoFunding:async(month,done,snapshot)=>{
     if(!liveVault?.unlocked||!canWriteOnline())throw new Error('OneDrive保管庫を解除してください。');
     const vault=liveVault,epoch=lockSequence;
     await vault.setMizuhoFundingChecked(month,done,snapshot);

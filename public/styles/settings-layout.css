@@ -4,7 +4,7 @@
 .settings-view .assets-payroll-panel{margin-bottom:18px;padding:21px 23px}
 .settings-view .assets-payroll-panel>.panel-heading{margin-bottom:15px}
 .settings-view .assets-payroll-panel .panel-heading h2{font-size:16px}
-.settings-view .assets-payroll-layout{gap:12px}
+
 .settings-view .assets-payroll-layout form{padding:15px;gap:12px}
 .settings-view .assets-payroll-layout .assets-help:empty,
 .settings-view .assets-operation-status:empty{display:none}
@@ -19,22 +19,22 @@
 .settings-view .cloud-overview-info{margin-bottom:13px}
 .settings-view .cloud-status-cell{border:0;background:var(--bg);padding:12px 15px}
 .settings-view #cloud-live-status{font-size:14px;font-weight:720}
-.settings-view #cloud-account{font-size:11px;color:var(--muted);font-weight:500;margin-top:2px;}
+.settings-view #cloud-account{color:var(--muted);margin-top:2px;}
 .settings-view #cloud-account:empty{display:none}
 .settings-view #cloud-status.hidden{display:none!important}
 .settings-view .cloud-overview .cloud-status:empty{display:none}
 .settings-view .cloud-rotate-panel{padding:20px 24px}
 .settings-view .cloud-rotate-panel>.panel-heading{margin-bottom:10px}
-.settings-view .cloud-advanced-content .cloud-grid{grid-template-columns:1fr;gap:12px;margin:12px 0}
+.settings-view .cloud-advanced-content .cloud-grid{grid-template-columns:1fr;margin:12px 0}
 .settings-view .cloud-advanced-content .cloud-panel{padding:17px 20px}
 .settings-view .cloud-advanced-content .cloud-panel .panel-heading{margin-bottom:12px}
 .settings-view .cloud-advanced-content .cloud-panel .panel-heading h2{font-size:14px}
 .settings-view .cloud-advanced .cloud-button{min-width:0}
-.settings-view .cloud-troubleshooting{padding:0!important}
+
 .settings-view .cloud-maintenance-tools>summary{cursor:pointer;list-style:none;font-weight:680;font-size:12px;padding:17px 20px;color:var(--ink)}
 .settings-view .cloud-maintenance-tools>summary::-webkit-details-marker{display:none}
 .settings-view .cloud-maintenance-tools>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.settings-view .cloud-maintenance-body{gap:12px;padding:2px 20px 20px;border-top:1px solid var(--line)}
+.settings-view .cloud-maintenance-body{border-top:1px solid var(--line)}
 .settings-view .cloud-maintenance-body>.field-label{margin-top:7px}
 .settings-view .cloud-maintenance-body pre:empty{display:none}
 @media(max-width:720px){
@@ -76,7 +76,6 @@
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
   gap:14px;
-  align-items:stretch;
 }
 .settings-view .assets-payroll-layout>form,
 .settings-view .assets-payroll-history-card{
@@ -89,7 +88,6 @@
 .settings-view .assets-payroll-history-card{
   position:relative;
   overflow:hidden;
-  min-height:212px;
 }
 .settings-view .assets-payroll-history-title{
   font-size:13px;
@@ -99,17 +97,14 @@
   padding:15px 14px 12px;
 }
 .settings-view .assets-payroll-history-card .assets-payroll-summary-body{
-  position:absolute;
   inset:46px 0 7px;
   overflow-y:auto;
   overscroll-behavior:contain;
-  padding:0 13px 9px;
   scrollbar-gutter:stable;
 }
 .settings-view .assets-payroll-history-card .assets-payroll-metrics{
   grid-template-columns:repeat(2,minmax(0,1fr));
   gap:6px;
-  margin-bottom:9px;
 }
 .settings-view .assets-payroll-history-card .assets-payroll-metrics>div{padding:8px;min-width:0}
 .settings-view .assets-payroll-history-card .assets-payroll-metrics strong{font-size:11px}
@@ -145,15 +140,10 @@
 }
 
 /* Detailed settings keeps its outer grouping, but no nested disclosure cards. */
-.settings-view .cloud-advanced-content .cloud-grid{
 
-
-
-  align-items:stretch;
-}
-.settings-view .cloud-advanced-content .cloud-grid>.cloud-panel{min-width:0;height:100%}
+.settings-view .cloud-advanced-content .cloud-grid>.cloud-panel{min-width:0;}
 .settings-view .cloud-troubleshooting{padding:17px 20px!important}
-.settings-view .cloud-troubleshooting .cloud-maintenance-tools{display:block}
+
 .settings-view .cloud-troubleshooting .cloud-maintenance-tools>.panel-heading{margin-bottom:12px}
 .settings-view .cloud-maintenance-body{
   display:flex;
@@ -197,7 +187,7 @@
 }
 @media(max-width:720px){
   .settings-view .assets-payroll-layout{grid-template-columns:minmax(0,1fr)}
-  .settings-view .assets-payroll-history-card{grid-column:auto;height:220px}
+  .settings-view .assets-payroll-history-card{grid-column:auto;}
   .settings-view .cloud-troubleshooting{padding:15px!important}
 }
 
@@ -214,7 +204,6 @@
 .settings-view .cloud-client-id-inline{
   display:grid;
   grid-template-columns:minmax(0,1fr) auto;
-  gap:10px;
   align-items:center;
   margin:9px 0 16px;
 }

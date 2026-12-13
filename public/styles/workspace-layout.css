@@ -41,16 +41,14 @@
 @media(max-width:800px){
   /* Legacy desktop layout fixes the viewport height and hides overflow.
      Restore document scrolling and make the navigation genuinely usable. */
-  html,body{height:auto!important;min-height:100%;overflow-x:hidden!important;overflow-y:auto!important}
+  html,body{height:auto!important;min-height:100%;overflow-x:hidden!important;}
   body{width:100%;min-width:0}
   .app-shell{display:block!important;height:auto!important;min-height:100dvh;overflow:visible!important}
   .sidebar{
     position:relative!important;top:auto!important;width:100%!important;min-width:0!important;
     height:auto!important;min-height:0!important;overflow:visible!important;
-    display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:5px 7px;
     padding:13px 14px!important
   }
-  .sidebar .brand{width:100%;padding:0 0 9px!important;margin:0 0 5px}
   .sidebar .side-label{display:none}
   .sidebar .nav-entry:not(.disabled){
     display:inline-flex!important;align-items:center;justify-content:center;
@@ -89,8 +87,8 @@
   }
   .manage-editor .transaction-table colgroup,.manage-editor .transaction-table thead{display:none}
   .manage-editor .transaction-table tbody tr{
-    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;
-    width:100%;max-width:100%;margin:10px 0;padding:13px;
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    width:100%;max-width:100%;margin:10px 0;
     border:1px solid var(--line);border-radius:12px;background:var(--panel)
   }
   .manage-editor .transaction-table tbody td{
@@ -105,14 +103,13 @@
   .manage-editor .transaction-table tbody td:nth-child(2){grid-column:1/-1;grid-row:2}
   .manage-editor .transaction-table tbody td:nth-child(4){grid-column:1/-1;grid-row:3}
   .manage-editor .transaction-table tbody td:nth-child(5){grid-column:1/-1;grid-row:4;}
-  .manage-editor .transaction-table tbody td input{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:9px;font-size:13px}
+  .manage-editor .transaction-table tbody td input{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px}
   .manage-editor .manage-merchant-input-row{flex-direction:row;align-items:center}
   .manage-editor .manage-merchant-input-row>input{width:0;min-width:0;flex:1 1 0}
   .manage-editor .manage-merchant-source{overflow-wrap:anywhere;white-space:normal}
   .manage-editor .manage-foot{display:flex;flex-wrap:wrap;gap:10px}
   .manage-editor .manage-foot button{min-height:40px}
   .manage-editor .manage-sort-button{white-space:normal}
-  .assets-recurring-grid .recurring-schedule-row{grid-template-columns:repeat(2,minmax(0,1fr))}
   .assets-recurring-grid .recurring-top-row{grid-template-columns:minmax(0,1fr)}
 }
 
@@ -159,25 +156,24 @@
   border-radius:8px;font:inherit;font-weight:650;font-size:10.5px;cursor:pointer;height:39px;padding:0 11px;flex:0 0 auto}
 .rule-pattern-row .rule-pattern-remove:hover{color:#b84b54;border-color:#d4b0b4}
 .rules-form-panel #rule-pattern-add{align-self:flex-start;min-height:34px;padding:7px 11px}
-.rules-form-panel #rule-pattern-help{margin:1px 0 2px;font-size:10.5px;color:var(--muted)}
+.rules-form-panel #rule-pattern-help{color:var(--muted)}
 
 /* Desktop ledger: a compact 1-line editor, one quiet metadata line. */
 .manage-editor .manage-merchant-control.manage-merchant-quiet{display:flex;flex-direction:column;gap:6px;min-width:0}
-.manage-editor .manage-merchant-main{display:flex;gap:7px;}
-.manage-editor .manage-merchant-main>input{flex:1 1 0;width:0}
-.manage-editor .manage-merchant-main>.category-chip{flex:0 0 auto;font-size:9px;padding:3px 7px}
-.manage-editor .manage-merchant-main>.manage-rule-action{flex:0 0 auto;white-space:nowrap;padding:5px 8px}
-.manage-editor .manage-merchant-secondary{gap:6px 11px;
-  }
+
+.manage-editor .manage-merchant-main>input{flex:1 1 0;}
+.manage-editor .manage-merchant-main>.category-chip{flex:0 0 auto;}
+.manage-editor .manage-merchant-main>.manage-rule-action{flex:0 0 auto;white-space:nowrap;}
+
 .manage-editor .manage-source-text{max-width:55%;}
 .manage-editor .manage-rule-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--accent)}
 .manage-editor .manage-category-text{color:var(--muted)}
-.manage-editor #manage-rows td{padding:10px 8px}
-.manage-editor .transaction-table{min-width:690px}
-.manage-editor .transaction-table .col-merchant{width:42%}
-.manage-editor .transaction-table .col-amount{width:15%}
-.manage-editor .transaction-table .col-note{width:18%}
-.manage-editor .transaction-table .col-operation{width:9%}
+
+
+
+
+
+
 .manage-editor .manage-merchant-main input{padding:8px 9px}
 .manage-editor .manage-merchant-secondary .manage-category-text{white-space:nowrap}
 
@@ -201,11 +197,10 @@
   .sidebar .sidebar-bottom-actions>.nav-entry{display:inline-flex!important;width:auto!important;min-height:36px;
     font-size:11px;padding:8px 12px!important;flex:0 1 auto}
   .sidebar .sidebar-footer{order:10;margin-top:0!important}
-  .manage-editor .manage-merchant-main{display:flex;flex-wrap:wrap}
-  .manage-editor .manage-merchant-main>input{flex:1 1 160px;width:auto}
-  .manage-editor .manage-merchant-secondary{display:flex;gap:4px 10px}
+  .manage-editor .manage-merchant-main{flex-wrap:wrap}
+  .manage-editor .manage-merchant-main>input{flex:1 1 160px;}
   .manage-editor .manage-source-text{max-width:100%;white-space:normal;overflow-wrap:anywhere}
-  .manage-editor #manage-rows td{padding:0!important;vertical-align:top}
+  .manage-editor #manage-rows td{vertical-align:top}
 
 
 }

@@ -35,7 +35,7 @@
     transition:max-height .34s cubic-bezier(.2,.8,.2,1),opacity .24s ease,
       transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .34s}
   #finance-sidebar.mobile-open .mobile-nav-panel{max-height:min(78dvh,680px);padding:0 15px 15px;
-    visibility:visible;opacity:1;overflow-x:hidden;overflow-y:auto;transform:translateY(0);
+    visibility:visible;opacity:1;transform:translateY(0);
     pointer-events:auto;box-shadow:0 16px 26px #0b17275a;
     transition:max-height .34s cubic-bezier(.2,.8,.2,1),opacity .24s ease,transform .28s cubic-bezier(.2,.8,.2,1)}
   #finance-sidebar .mobile-nav-panel>.side-label{display:none!important}

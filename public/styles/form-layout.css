@@ -58,7 +58,7 @@ select:not([multiple]):disabled{
   line-height:1.6;
   font-size:12px;
 }
-.rules-form-panel #rule-pattern-help{margin:6px 0 13px;line-height:1.6}
+.rules-form-panel #rule-pattern-help{line-height:1.6}
 
 /* Prioritize the editor: 70% for entry, 30% for review. */
 .assets-recurring-grid{
@@ -77,8 +77,6 @@ select:not([multiple]):disabled{
   grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);
 }
 .assets-recurring-grid .recurring-account-row{
-  display:flex;
-  align-items:flex-start;
   flex-wrap:wrap;
 }
 .assets-recurring-grid .recurring-account-row>.rules-field{
@@ -108,14 +106,13 @@ select:not([multiple]):disabled{
 .assets-recurring-grid .recurring-schedule-row select,
 .assets-recurring-grid .recurring-frequency-extra select{width:100%;min-width:0}
 .assets-recurring-grid .assets-list-panel{padding:18px 16px}
-.assets-recurring-grid .assets-recurring-item{padding:13px 12px}
+
 .assets-recurring-grid .assets-recurring-meta{font-size:10.5px;line-height:1.5}
 
 /* Three editable fields; the issuer's original total is kept as a verification value. */
 .manage-editor .manage-fields{
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:12px;
 }
 .manage-editor .manage-fields input,
 .manage-editor .manage-fields select{width:100%;min-width:0}

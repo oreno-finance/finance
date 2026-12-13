@@ -15,7 +15,7 @@
 #manage-view .manage-editor .transaction-table .col-merchant{width:auto}
 #manage-view .manage-editor .transaction-table .col-amount{width:122px}
 #manage-view .manage-editor .transaction-table .col-note{width:145px}
-#manage-view .manage-editor .transaction-table .col-operation{width:64px}
+
 #manage-view .manage-editor .transaction-table td[data-label="利用日"] input{width:116px;max-width:100%;box-sizing:border-box}
 #manage-view .manage-editor .transaction-table input[type="date"]{min-width:0;max-width:100%;box-sizing:border-box}
 /* Drafts remain in the review workspace. The uploader is a separate native

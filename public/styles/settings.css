@@ -16,7 +16,7 @@
 .settings-view .settings-nisa-body .settings-nisa-birth-form{margin-top:22px}
 .settings-view .settings-nisa-warning{margin:12px 0 0;font-size:11px;color:var(--muted)}
 .settings-view #assets-nisa-match-count{display:none!important}
-.settings-view .settings-payroll-body{padding:17px 20px 20px;border-top:1px solid var(--line)}
+.settings-view .settings-payroll-body{border-top:1px solid var(--line)}
 .settings-view .settings-card-body{padding:17px 20px 20px;border-top:1px solid var(--line);display:grid;gap:16px}
 .settings-view .settings-card-list{display:grid;gap:16px;min-width:0}
 .settings-card-picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;min-width:0}

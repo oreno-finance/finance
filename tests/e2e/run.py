@@ -2617,13 +2617,15 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.locator('#nav-payroll').count(),0)
                     for theme in ('light','dark'):
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
-                        for icon in page.locator('#mobile-nav-panel button.nav-entry[id^="nav-"] .nav-symbol svg').all():
-                            icon.scroll_into_view_if_needed()
-                            result=icon.evaluate("""e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);const b=e.getBBox();return {w:r.width,h:r.height,stroke:s.stroke,color:s.color,fill:s.fill,bounds:[b.x,b.y,b.x+b.width,b.y+b.height]}}""")
-                            self.assertAlmostEqual(result['w'],20,delta=1)
-                            self.assertAlmostEqual(result['h'],20,delta=1)
-                            self.assertEqual(result['stroke'],result['color'])
-                            self.assertEqual(result['fill'],'none')
+                        # Style and SVG geometry do not depend on scroll position.
+                        # Batch the read; menu reachability is still exercised below.
+                        icons=page.locator('#mobile-nav-panel button.nav-entry[id^="nav-"] .nav-symbol svg').evaluate_all("""nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);const b=e.getBBox();return {id:e.closest('button').id,w:r.width,h:r.height,stroke:s.stroke,color:s.color,fill:s.fill,bounds:[b.x,b.y,b.x+b.width,b.y+b.height]}})""")
+                        self.assertEqual(len(icons),11)
+                        for result in icons:
+                            self.assertAlmostEqual(result['w'],20,delta=1,msg=result['id'])
+                            self.assertAlmostEqual(result['h'],20,delta=1,msg=result['id'])
+                            self.assertEqual(result['stroke'],result['color'],result['id'])
+                            self.assertEqual(result['fill'],'none',result['id'])
                             self.assertTrue(all(0<=v<=24 for v in result['bounds']),result)
                     # The actual visual order must match the DOM, even in the mobile flex layout.
                     rules=page.locator('#nav-rules');settings=page.locator('#nav-settings')
@@ -5335,14 +5337,19 @@ export function fixtureMicrosoft(instance, user, id){
     def test_cloud_gate_all_ten_views_full_width_with_consistent_headings(self):
         # Real production CSS + compiled gate component in headless Chromium.
         # No account, token, Microsoft network or app startup is involved.
+        html=self.offline_document()
         for mobile, width in ((False, 1100), (True, 390)):
             with self.subTest(mobile=mobile):
-                page, context, errors = self.create_page(mobile=mobile, width=width)
+                context=self.browser.new_context(viewport={'width':width,'height':850},is_mobile=mobile,has_touch=mobile)
                 try:
+                    page=context.new_page();errors=[]
+                    page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.route('**/*',lambda route:route.abort())
+                    page.set_content(html)
                     result = page.evaluate('''async()=>{
-                      const {FINANCE_CLOUD_GATE_PAGES,syncFinanceCloudGates}=await import('/dist/src/ui/cloud-gate.js');
+                      const {FINANCE_CLOUD_GATE_PAGES,syncFinanceCloudGates}=await import('finance-fixture/ui/cloud-gate.js');
                       const host=document.createElement('div');host.style.cssText='width:100%;max-width:100%;min-width:0';
-                      host.id='cloud-e2e-canvas';document.querySelector('.e2e-panel').prepend(host);
+                      host.id='cloud-e2e-canvas';document.body.replaceChildren(host);
                       for(const meta of FINANCE_CLOUD_GATE_PAGES){
                         const view=document.createElement('section');view.id=meta.id;
                         // The assets heading is nested in production. Others differ in lead structure.
@@ -5355,8 +5362,10 @@ export function fixtureMicrosoft(instance, user, id){
                         notice:{kind:'network',message:'Microsoftに接続できません。通信状態を確認してください'},
                         onRetry:()=>calls.push('retry'),onReauthenticate:()=>calls.push('reauth'),
                         onUnlock:()=>calls.push('unlock'),onSettings:()=>calls.push('settings')};
-                      syncFinanceCloudGates(gated);
                       const metrics=FINANCE_CLOUD_GATE_PAGES.map(meta=>{
+                        for(const other of FINANCE_CLOUD_GATE_PAGES)document.getElementById(other.id).classList.toggle('hidden',other.id!==meta.id);
+                        syncFinanceCloudGates(gated);
+                        if(host.querySelectorAll('.finance-cloud-gate').length!==1)throw new Error('Only the active page may have a gate');
                         const view=document.getElementById(meta.id);
                         const gate=view.querySelector(':scope > .finance-cloud-gate');
                         const panel=gate?.querySelector('.finance-cloud-gate-panel');
@@ -5371,8 +5380,11 @@ export function fixtureMicrosoft(instance, user, id){
                           visible:getComputedStyle(gate).display!=='none'};
                       });
                       const first=document.getElementById(FINANCE_CLOUD_GATE_PAGES[0].id);
+                      for(const meta of FINANCE_CLOUD_GATE_PAGES)document.getElementById(meta.id).classList.toggle('hidden',meta.id!==first.id);
+                      syncFinanceCloudGates(gated);
                       for(const button of first.querySelectorAll('.finance-cloud-gate-panel button'))button.click();
                       syncFinanceCloudGates({...gated,blocked:false});
+                      for(const meta of FINANCE_CLOUD_GATE_PAGES)document.getElementById(meta.id).classList.remove('hidden');
                       return {metrics,calls,restored:FINANCE_CLOUD_GATE_PAGES.every(meta=>{
                         const view=document.getElementById(meta.id);
                         return !view.classList.contains('finance-cloud-gated')&&

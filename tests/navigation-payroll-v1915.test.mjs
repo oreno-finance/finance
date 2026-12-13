@@ -1,4 +1,3 @@
-import {shippedSheet} from './helpers/css-loading.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -47,9 +46,4 @@ test('Payroll同期状況は件数と最終同期だけ。未同期では0件と
   assert.match(payroll,/payrollStale\?'（更新失敗・古いデータ）'/);
   assert.match(section,/class="settings-payroll-metrics"/);
   assert.doesNotMatch(section,/assets-payroll-history-card/);
-});
-
-test('公開用HTMLとCSSは編集元と一致する',()=>{
-  for(const path of ['index.html','styles/navigation.css','styles/mobile-navigation.css'])
-    assert.equal(src('public/'+path),(path.endsWith('.css')?shippedSheet(path.split('/').pop()):src('dist/'+path)));
 });

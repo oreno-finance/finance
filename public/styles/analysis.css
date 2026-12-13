@@ -38,7 +38,7 @@
 .analysis-link{border:none;background:transparent;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline;text-underline-offset:3px;padding:4px 0;white-space:nowrap}
 .analysis-link:hover{opacity:.8}.analysis-detail-table th:first-child{position:sticky;left:0;background:var(--panel);z-index:1;max-width:190px;min-width:120px;overflow:hidden;text-overflow:ellipsis}
 .analysis-detail-table th:not(:first-child),.analysis-detail-table td:not(:first-child){text-align:right}
-.analysis-detail-table{min-width:620px}.analysis-insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.analysis-insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .analysis-insight-line{margin:3px 0;font-size:13px;font-weight:700}
 .analysis-change-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .analysis-change-columns h3{font-size:13px;margin:4px 0 12px}

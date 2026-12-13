@@ -5,7 +5,6 @@
 .settings-view .assets-payroll-layout>form{
   min-height:184px;
   height:auto!important;
-  justify-content:flex-start;
   align-content:start;
 
   padding:13px 14px!important;
@@ -58,7 +57,7 @@
 .future-legend-scenario:before{background:var(--future-after)}
 .future-scenario-choices{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;padding:0;border:0;min-width:0}
 .future-scenario-choices legend{font-size:12px;color:var(--ink);font-weight:700;padding:0;margin:0 0 9px}
-.future-step .future-scenario-choices label{display:inline-flex;flex-direction:row;align-items:center;gap:7px;cursor:pointer;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);font-size:12px;font-weight:650}
+.future-step .future-scenario-choices label{display:inline-flex;flex-direction:row;align-items:center;gap:7px;cursor:pointer;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);font-size:12px;font-weight:650}
 .future-scenario-choices label:has(input:checked){border-color:var(--accent);background:var(--accent-bg);color:var(--ink)}
 .future-scenario-choices input{width:16px;height:16px;min-width:16px;margin:0;accent-color:var(--accent)}
 .future-scenario-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
