@@ -42,7 +42,7 @@ import { FINANCE_VIEWS, type FinanceView } from './ui/view-preference.js';
 import { initHome, type HomeUi } from './ui/home.js';
 import { initAnalysis, type AnalysisUi } from './ui/analysis.js';
 import {analysisDrilldownMatches,drilldownPeriodLabel,type AnalysisDrilldown,type AnalysisReportContext} from './ui/analysis-drilldown.js';
-import {monthlyReport,prepareMonthlyReports,type MonthlySource} from './summary/monthly-summary.js';
+import {monthlyReport,prepareMonthlyReports,isNisaCardRow,type MonthlySource} from './summary/monthly-summary.js';
 import { initMonthlyReports, type MonthlyReportsUi } from './ui/monthly-reports.js';
 import { initSubscriptions, type SubscriptionsUi } from './ui/subscriptions.js';
 import { initCardSettings, type CardSettingsUi } from './ui/card-settings.js';
@@ -182,6 +182,16 @@ const initialCalendar = calendarBillingPeriod();
 let manageYear = initialCalendar.year;
 let manageMonth = initialCalendar.month;
 let manageProvisionalOnly=false;
+let manageUnclassified=false;
+let restoreManagerScroll:(()=>void)|null=null;
+function startManagerDrilldown(request:AnalysisDrilldown|null):void{
+  activeAnalysisDrilldown=request;
+  manageUnclassified=request?.dimension==='category'&&request.value==='__unclassified';
+}
+function managerDrilldownTitle(request:AnalysisDrilldown):string{
+  const all=request.dimension==='category'&&request.value==='__unclassified'&&!manageUnclassified;
+  return `${all?'全カテゴリー':request.label} · ${drilldownPeriodLabel(request.periods)}`;
+}
 let managerRequestedId:string|null=null;
 let cachedManagerSelection:string|null=null;
 let managerRowDialog:{close:()=>void;valid:()=>boolean;dirty:()=>boolean}|null=null;
@@ -552,7 +562,7 @@ function clearUnlockedFinanceViews():void {
   $<HTMLInputElement>('rules-search').value='';
   summaryUi?.reset();futureUi?.reset();homeUi?.reset();analysisUi?.reset();reportsUi?.reset();subscriptionsUi?.reset();
   statements.splice(0);failedImports.splice(0);activeIndex=-1;
-  manageProvisionalOnly=false;managerRequestedId=null;
+  manageProvisionalOnly=false;manageUnclassified=false;restoreManagerScroll=null;managerRequestedId=null;
   $('cloud-lock-check-result').textContent='';
   // Hidden views and the import render deferral must not retain financial DOM.
   for(const id of ['statement-list','transaction-rows','notice-list','manage-list','manage-rows','manage-drilldown-title','manage-drilldown-description','manage-validation'])$(id).replaceChildren();
@@ -1886,8 +1896,9 @@ function showView(view: FinanceView): void {
   returnToHome=fromHome&&(view==='manage'||view==='import'||view==='assets')?view:null;
   setMobileMenuOpen(false);
   sidebar?.classList.remove('mobile-header-hidden');
+  if(view!=='rules'&&(ruleReturnToManager||ruleReturnToFixedCosts)){setRuleReturnToFixedCosts(false);syncRuleReset();}
   if (view !== 'manage') manageReturnToSummary = false;
-  if(view!=='manage'){closeManagerRowDialog();managerRequestedId=null;activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();}
+  if(view!=='manage'){restoreManagerScroll=null;manageUnclassified=false;closeManagerRowDialog();managerRequestedId=null;activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();}
   // The inline uploader is a draft too; navigating must not clear it.
   if(view!=='import'&&$<HTMLDialogElement>('import-add-dialog').open)closeImportAddDialog();
   if(view!=='import'&&view!=='manage')closeManualZeroDialog();
@@ -1938,10 +1949,31 @@ function showView(view: FinanceView): void {
   window.scrollTo(0, 0);
 }
 
+function ordinaryManagerMatches(indices:number[],statementAt:(index:number)=>ParsedStatement,idAt:(index:number)=>string,source?:MonthlySource){
+  const matches=new Map<string,Set<string>>();
+  if(!manageUnclassified)return matches;
+  const present=source?merchantPresentation(sortedRules(source.rules),[...source.categories]):merchantPresentation();
+  const assets=source?.assets??liveVault?.assetSettings();
+  for(const i of indices){
+    const statement=statementAt(i);
+    const ids=new Set(statement.rows.filter(row=>!present(row,statement).category&&!(assets&&isNisaCardRow(row,statement,assets))).map(row=>row.id));
+    if(ids.size)matches.set(idAt(i),ids);
+  }
+  return matches;
+}
+function showManagerCount(count:number,matches:Map<string,Set<string>>|null):void{
+  const rows=matches?[...matches.values()].reduce((total,ids)=>total+ids.size,0):0;
+  $('manage-list-count').textContent=manageUnclassified?`${count}件 · ${rows}行`:`${count}件`;
+}
 function managerIndices(context?:AnalysisReportContext|null): number[] {
-  if(!activeAnalysisDrilldown){drilldownRows.clear();return filteredStatementIndices(statements, manageYear, manageMonth,manageProvisionalOnly).filter(index=>savedIds.has(statements[index]!)&&!importStaged.has(statements[index]!));}
+  if(!activeAnalysisDrilldown){
+    const indices=filteredStatementIndices(statements, manageYear, manageMonth,manageProvisionalOnly).filter(index=>savedIds.has(statements[index]!)&&!importStaged.has(statements[index]!));
+    const id=(i:number)=>savedIds.get(statements[i]!)!;
+    drilldownRows=ordinaryManagerMatches(indices,i=>statements[i]!,id);
+    return manageUnclassified?indices.filter(i=>drilldownRows.has(id(i))):indices;
+  }
   const source=context?.source??analysisSourceProvider?.();
-  drilldownRows=source?analysisDrilldownMatches(source,activeAnalysisDrilldown,context?.reports):new Map();
+  drilldownRows=source?analysisDrilldownMatches(source,activeAnalysisDrilldown,context?.reports,manageUnclassified):new Map();
   return statements.map((statement,index)=>({statement,index,id:savedIds.get(statement)}))
     .filter(item=>item.id&&!importStaged.has(item.statement)&&drilldownRows.has(item.id))
     .sort((a,b)=>(b.statement.paymentDate??'').localeCompare(a.statement.paymentDate??'')||a.index-b.index)
@@ -1963,7 +1995,7 @@ function renderManagerFilters(context?:AnalysisReportContext|null): number[] { /
   $<HTMLButtonElement>('manage-provisional-only').setAttribute('aria-pressed',String(manageProvisionalOnly));
   const indices=managerIndices(context);
   if(drilldown){
-    $('manage-drilldown-title').textContent=`${drilldown.label} · ${drilldownPeriodLabel(drilldown.periods)}`;
+    $('manage-drilldown-title').textContent=managerDrilldownTitle(drilldown);
     const source=context?.source??analysisSourceProvider?.();
     let detail='支払月で絞り込み中 · カード取引のみ表示';
     if(source){
@@ -2077,24 +2109,35 @@ async function openManagerRule(statement:ParsedStatement,row:ImportRow):Promise<
   if(reuse&&matched?.id!==before?.id)return;
   const drilldown=activeAnalysisDrilldown,fromSummary=manageReturnToSummary,fromHome=returnToHome==='manage';
   const content=document.querySelector<HTMLElement>('.workspace > .content'),scroll=content?.scrollTop??0,windowScroll=window.scrollY;
+  const filters={year:manageYear,month:manageMonth,provisional:manageProvisionalOnly,only:manageUnclassified,sort:manageSort};
+  const scrolls=['#manage-list','#manage-content .table-scroll','#manage-content','.manage-editor'].map(selector=>{
+    const node=document.querySelector<HTMLElement>(selector);return {selector,top:node?.scrollTop??0,left:node?.scrollLeft??0};
+  });
   const back=()=>{
+    manageYear=filters.year;manageMonth=filters.month;manageProvisionalOnly=filters.provisional;manageUnclassified=filters.only;manageSort=filters.sort;
+    managerRequestedId=storedId??null;
     activeAnalysisDrilldown=drilldown;manageReturnToSummary=fromSummary;homeNavigationPending=fromHome;
     activeIndex=statements.findIndex(s=>savedIds.get(s)===storedId);
+    restoreManagerScroll=()=>{
+      if(epoch!==lockSequence||$('manage-view').classList.contains('hidden'))return;
+      if(content)content.scrollTop=scroll;
+      window.scrollTo(0,windowScroll);
+      for(const {selector,top,left} of scrolls)document.querySelector<HTMLElement>(selector)?.scrollTo(left,top);
+    };
     showView('manage');
-    requestAnimationFrame(()=>{if(!$('manage-view').classList.contains('hidden')){if(content)content.scrollTop=scroll;window.scrollTo(0,windowScroll);}});
   };
   showView('rules');
   if(!reuse){
     if(matched)populateRuleEditor(matched,undefined,undefined,false,false,true);
     else populateRuleEditor({id:'preview-rule',pattern:row.merchant,mode:'exact',displayName:'',cardId:statement.cardId,enabled:true,priority:100,categoryId:null},undefined,undefined,true,false,true);
   }
-  setRuleReturnToFixedCosts(false,back);
+  setRuleReturnToFixedCosts(false,{back,merchant:row.merchant,card:statement.cardId});syncRuleReset();
 }
 
 function targetManagedRecord(id:string,billingMonth:string|null|undefined):void{
   if(managerIntentBlocks())return;
   activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();
-  manageProvisionalOnly=false;
+  manageProvisionalOnly=false;manageUnclassified=false;
   manageYear=billingMonth&&/^\d{4}-(0[1-9]|1[0-2])$/.test(billingMonth)?billingMonth.slice(0,4):'all';
   manageMonth=manageYear==='all'?'all':billingMonth!.slice(5);
   managerRequestedId=id;
@@ -2148,7 +2191,7 @@ function renderCachedManager():void {
   if(cachedManagerDirty()&&cachedManagerDraft&&activeAnalysisDrilldown){
     const original=cachedManagerDraft.base;
     const source=cachedReportSource(s=>managerScope(s.index.years)).source;
-    if(!source||!analysisDrilldownMatches(source,activeAnalysisDrilldown).has(original.id))activeAnalysisDrilldown=null;
+    if(!source||!analysisDrilldownMatches(source,activeAnalysisDrilldown,undefined,manageUnclassified).has(original.id))activeAnalysisDrilldown=null;
   }
   const request=activeAnalysisDrilldown,result=cachedReportSource(s=>managerScope(s.index.years));
   $('manage-drilldown').classList.toggle('hidden',!request);$('manage-view').classList.toggle('manage-with-drilldown',!!request);
@@ -2156,16 +2199,17 @@ function renderCachedManager():void {
   $<HTMLButtonElement>('manage-provisional-only').setAttribute('aria-pressed',String(manageProvisionalOnly));
   $<HTMLButtonElement>('manage-manual-zero-open').disabled=true;
   syncManagerPeriod?.();clearCachedManagerDom();
-  if(request){$('manage-drilldown-title').textContent=`${request.label} · ${drilldownPeriodLabel(request.periods)}`;$('manage-drilldown-description').textContent='支払月で絞り込み中 · カード取引のみ表示';}
+  if(request){$('manage-drilldown-title').textContent=managerDrilldownTitle(request);$('manage-drilldown-description').textContent='支払月で絞り込み中 · カード取引のみ表示';}
   const source=result.source;
   if(!source){if(!cachedManagerDirty())cachedManagerDraft=null;$('manage-empty').querySelector('h3')!.textContent='年度明細を取得してください';$('manage-list').append(div('empty-list',result.status??'この期間の明細は未取得です。'));return;}
   const records=source.records;
-  const matches=request?analysisDrilldownMatches(source,request):null;
-  const indices=request?records.map((r,i)=>({r,i})).filter(({r})=>matches?.has(r.id)).sort((a,b)=>(b.r.statement.paymentDate??'').localeCompare(a.r.statement.paymentDate??'')||a.i-b.i).map(({i})=>i):filteredStatementIndices(records.map(r=>r.statement),manageYear,manageMonth,manageProvisionalOnly);
+  const ordinary=request?[]:filteredStatementIndices(records.map(r=>r.statement),manageYear,manageMonth,manageProvisionalOnly);
+  const matches=request?analysisDrilldownMatches(source,request,undefined,manageUnclassified):ordinaryManagerMatches(ordinary,i=>records[i]!.statement,i=>records[i]!.id,source);
+  const indices=request?records.map((r,i)=>({r,i})).filter(({r})=>matches?.has(r.id)).sort((a,b)=>(b.r.statement.paymentDate??'').localeCompare(a.r.statement.paymentDate??'')||a.i-b.i).map(({i})=>i):ordinary.filter(i=>!manageUnclassified||matches.has(records[i]!.id));
   if(managerRequestedId){const requested=records.find(r=>r.id===managerRequestedId);cachedManagerSelection=requested?cachedManagerKey(requested):null;managerRequestedId=null;}
   const selected=indices.find(i=>cachedManagerKey(records[i]!)===cachedManagerSelection)??indices[0];
   cachedManagerSelection=selected===undefined?null:cachedManagerKey(records[selected]!);
-  $('manage-list-count').textContent=`${indices.length}件`;
+  showManagerCount(indices.length,matches);
   for(const i of indices){const record=records[i]!;$('manage-list').append(createStatementEntry(i,false,{record,selected:i===selected,select:()=>{if(cachedManagerSelection!==cachedManagerKey(record)&&managerIntentBlocks())return;cachedManagerSelection=cachedManagerKey(record);renderManager();}}));}
   if(selected===undefined){if(!cachedManagerDirty())cachedManagerDraft=null;$('manage-empty').querySelector('h3')!.textContent='該当する明細がありません';$('manage-list').append(div('empty-list','この条件に一致する明細はありません。'));return;}
   const record=records[selected]!;
@@ -2176,6 +2220,7 @@ function renderCachedManager():void {
   renderManagerDetail(cachedManagerDraft.statement,record,matches?.get(record.id));
 }
 function renderManager(): void {
+  $('manage-unclassified').setAttribute('aria-pressed',String(manageUnclassified));
   if(managerRowDialog&&!managerRowDialog.valid())closeManagerRowDialog();
   if(cacheOnly()){
     flushCachedManagerInput();
@@ -2252,12 +2297,16 @@ function renderManager(): void {
       context={source,reports:new Map(request.periods.map(p=>[p,monthlyReport(p,source,prepared)]))};}
   }
   const indices = renderManagerFilters(context);
-  $('manage-list-count').textContent = `${indices.length}件`;
+  if(restoreManagerScroll){
+    const restore=restoreManagerScroll;restoreManagerScroll=null;
+    requestAnimationFrame(restore);
+  }
+  showManagerCount(indices.length,drilldownRows);
   const managerList = $('manage-list');
   if (!indices.includes(activeIndex)) activeIndex = indices.find(index=>hasUnsavedChanges(statements[index]!))??indices[0]??-1;
   managerList.replaceChildren();
   for (const index of indices) managerList.append(createStatementEntry(index, false));
-  if (!indices.length) managerList.append(div('empty-list', activeAnalysisDrilldown?'この条件に一致する明細はありません。':manageProvisionalOnly?'暫定明細はありません。':statements.length?'この年月の明細はありません。':'明細がありません。'));
+  if (!indices.length) managerList.append(div('empty-list', activeAnalysisDrilldown||manageUnclassified?'この条件に一致する明細はありません。':manageProvisionalOnly?'暫定明細はありません。':statements.length?'この年月の明細はありません。':'明細がありません。'));
   const s = indices.includes(activeIndex) ? active() : undefined;
   const empty = $('manage-empty');
   empty.classList.toggle('hidden', !!s);
@@ -2355,9 +2404,9 @@ function renderManagerDetail(s:ParsedStatement,cached?:VaultRecordView,cachedMat
   const body = $('manage-rows'); body.replaceChildren();
   if(isZeroUsage(s)){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent=(s.sourceKind==='manual'?'請求0円・取引なし（手動登録）':'請求0円・取引なし（PDF確認済み）');tr.append(td);body.append(tr);return;}
   // Sorting is display-only: deletions must continue to address original row indices.
-  const matchingRows=cached?cachedMatches:activeAnalysisDrilldown?drilldownRows.get(savedIds.get(s)??''):null;
+  const matchingRows=cached?cachedMatches:activeAnalysisDrilldown||manageUnclassified?drilldownRows.get(savedIds.get(s)??''):null;
   const visibleRows=s.rows.map((row,index)=>({row,index,usedOn:row.usedOn,amount:row.amount}))
-    .filter(item=>!activeAnalysisDrilldown||matchingRows?.has(item.row.id));
+    .filter(item=>(!activeAnalysisDrilldown&&!manageUnclassified)||matchingRows?.has(item.row.id));
   const snapshot=cached?displayCache():null;
   const present=snapshot?merchantPresentation(sortedRules(snapshot.rules.rules),listCategories(snapshot.rules)):merchantPresentation();
   for (const {row} of orderedPreviewRows(visibleRows,manageSort)) {
@@ -2492,11 +2541,19 @@ function addRulePatternAlternative():void {
 }
 let ruleEditorBaseline:string|null=null;
 let ruleReturnToFixedCosts=false;
-let ruleReturnToManager:(()=>void)|null=null;
-function setRuleReturnToFixedCosts(on:boolean,manager:(()=>void)|null=null):void {
+let ruleReturnToManager:{back:()=>void;merchant:string;card:ParsedStatement['cardId']}|null=null;
+function setRuleReturnToFixedCosts(on:boolean,manager:typeof ruleReturnToManager=null):void {
   ruleReturnToFixedCosts=on;ruleReturnToManager=manager;
   const back=$('rule-back-fixed-costs');back.hidden=!on&&!manager;
-  back.textContent=manager?'明細管理に戻る':'固定費管理に戻る';
+  back.textContent=manager?'← 明細管理へ戻る':'← 固定費管理へ戻る';
+  syncRuleSource();
+}
+function syncRuleSource():void {
+  const button=$('rule-add-source'),source=ruleReturnToManager;
+  const card=$<HTMLSelectElement>('rule-card').value;
+  button.hidden=!source||!editingRuleId||!!card&&card!==source.card||!historyHasRoom()||
+    allRulePatternInputs().some(input=>normalizeMerchant(input.value)===normalizeMerchant(source.merchant));
+  button.textContent=source?`＋ 「${source.merchant}」を条件に追加`:'';
 }
 let fixedRuleDraft:RuleFixedCost|undefined;
 let fixedDraftKey:string|undefined;
@@ -2580,7 +2637,7 @@ function ruleDraftSnapshot():string {
     aggregation:fixed?val('rule-fixed-aggregation'):'',frequency:fixed&&val('rule-fixed-aggregation')!=='usage'?val('rule-fixed-frequency'):'',state:fixed?val('rule-fixed-state'):''});
 }
 function ruleFormHasChanges():boolean {return ruleEditorBaseline!==null&&ruleDraftSnapshot()!==ruleEditorBaseline;}
-function syncRuleReset():void {const dirty=ruleFormHasChanges();const button=$('rule-reset');button.hidden=!dirty&&!editingRuleId&&!ruleReturnToFixedCosts&&!ruleReturnToManager;button.textContent=dirty?'変更を取り消す':'編集を終了';}
+function syncRuleReset():void {syncRuleSource();const dirty=ruleFormHasChanges();const button=$('rule-reset');button.hidden=ruleReturnToManager?!editingRuleId:!dirty&&!editingRuleId&&!ruleReturnToFixedCosts;button.textContent=dirty?'変更を取り消す':'編集を終了';}
 function resetRuleEditor(keepReturn=false):void {
   if(!keepReturn)setRuleReturnToFixedCosts(false);
   ruleRecoveryBase=undefined;cachedRuleOriginal=null;cachedFixedRuleTarget=null;
@@ -2600,11 +2657,12 @@ function resetRuleEditor(keepReturn=false):void {
   ruleEditorBaseline=ruleDraftSnapshot();syncRuleReset();
 
 }
-function finishRuleEditor():void {
+function finishRuleEditor(goBack=false):void {
+  if(ruleReturnToManager&&!goBack){resetRuleEditor(true);return;}
   const visible=!$('rules-view').classList.contains('hidden');
   const returnToCosts=ruleReturnToFixedCosts&&visible,returnToManager=visible?ruleReturnToManager:null;
   resetRuleEditor();
-  if(returnToManager)returnToManager();else if(returnToCosts)showView('subscriptions');
+  if(returnToManager)returnToManager.back();else if(returnToCosts)showView('subscriptions');
 }
 async function allowRuleReplacement():Promise<boolean> {
   const epoch=lockSequence,vault=liveVault,cache=startupDisplay,baseline=ruleFormFingerprint(),editor=editingRuleId;
@@ -2619,7 +2677,7 @@ async function editRuleWithGuard(rule:MerchantRule):Promise<void>{
   populateRuleEditor(rule);
 }
 function populateRuleEditor(rule:MerchantRule,fixed?:RuleFixedCost,sourceKey?:string,isNew=false,fromFixedCosts=false,fromManager=false):void {
-  setRuleReturnToFixedCosts(fromFixedCosts);
+  if(fromFixedCosts||!ruleReturnToManager)setRuleReturnToFixedCosts(fromFixedCosts);
   // Preserve the displayed rule's baseline even if a clean editor is refreshed before typing.
   cachedFixedRuleTarget=null;
   cachedRuleOriginal=!isNew&&cacheOnly()?structuredClone(rule):null;
@@ -2705,7 +2763,18 @@ function renderRuleList():void {
   syncRuleReset();
   const list=$('rules-list');list.replaceChildren();
   if(!current.length)list.append(div('empty-list',query?'該当するルールがありません。':'利用先ルールはまだありません。'));
+  const grouped=$<HTMLSelectElement>('rules-order').value==='category';
+  const rank=new Map(definitions.map((c,i)=>[c.id,i]));
+  const group=(rule:MerchantRule)=>rank.get(rule.categoryId??'')??definitions.length;
+  if(grouped)current.sort((a,b)=>group(a)-group(b));
+  let previous=-1;
   for(const rule of current){
+    if(grouped&&previous!==group(rule)){
+      previous=group(rule);
+      const heading=document.createElement('h3'),category=categoryById(rule.categoryId,definitions);
+      heading.className='rules-category-heading';
+      heading.append(category?categoryChip(category):'未分類');list.append(heading);
+    }
     const item=div(`rules-item${rule.enabled?'':' rules-disabled'}`);
     const top=div('rules-item-top'),main=div('rules-item-main');
     const heading=div('rules-item-heading');
@@ -2926,7 +2995,7 @@ function renderRecentMerchants(append=false):void {
     }
     history=scoped.source.records.map(r=>r.statement);
   }else history=historyStatements();
-  const candidates=recentMerchants(history,{cardId:card,rules:cached?displayCache()!.rules.rules:rules(),period:recentPeriod});
+  const candidates=recentMerchants(history,{includeRegistered:true,cardId:card,rules:cached?displayCache()!.rules.rules:rules(),period:recentPeriod});
   const search=normalizeMerchant($<HTMLInputElement>('recent-merchants-search').value);
   const draftNames=new Set(allRulePatternInputs().map(input=>normalizeMerchant(input.value)).filter(Boolean));
   const filtered=candidates.filter(item=>{const key=normalizeMerchant(item.merchant);return !draftNames.has(key)&&(!search||key.includes(search));});
@@ -2940,7 +3009,7 @@ function renderRecentMerchants(append=false):void {
     const button=document.createElement('button');button.type='button';button.className='recent-merchant-item';
     const name=document.createElement('strong');name.textContent=item.merchant;
     const detail=document.createElement('small');
-    detail.textContent=`${cardDisplayName(item.cardId)??'カード不明'} · ${formatDate(item.lastDate,'利用日不明')} · ${formatYen(item.amount,0,'金額不明')}${item.count>1?` 他${item.count-1}件`:''}`;
+    detail.textContent=`${item.registered?'登録済み':'未登録'} · ${cardDisplayName(item.cardId)??'カード不明'} · ${formatDate(item.lastDate,'利用日不明')} · ${formatYen(item.amount,0,'金額不明')}${item.count>1?` 他${item.count-1}件`:''}`;
     button.append(name,detail);
     button.addEventListener('click',()=>{
       if((!canWriteOnline()&&!cacheOnly())||rulesBusy||!$<HTMLDialogElement>('recent-merchants-dialog').open)return;
@@ -2979,7 +3048,7 @@ function openRecentMerchants():void {
   const picker=$<HTMLSelectElement>('recent-merchants-card');
   picker.value=$<HTMLSelectElement>('rule-card').value;
   $<HTMLInputElement>('recent-merchants-search').value='';
-  recentPeriod=localMonth();syncRecentMerchantPeriod?.();
+  recentPeriod='';syncRecentMerchantPeriod?.();
   $<HTMLDialogElement>('recent-merchants-dialog').showModal();resetRecentMerchantResults();
   $<HTMLInputElement>('recent-merchants-search').focus();
 }
@@ -2994,7 +3063,7 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
   try {
     await vault.upsertMerchantRule(rule,submittedFromEditor?ruleRecoveryBase:undefined);
     if(editingRuleId===rule.id){
-      if(submittedFromEditor)finishRuleEditor();else resetRuleEditor();
+      if(submittedFromEditor)finishRuleEditor();else resetRuleEditor(!!ruleReturnToManager);
     }
     $('rules-sync-status').textContent='';
     operationResult('利用先ルールを保存しました。');
@@ -3034,7 +3103,7 @@ async function deleteRule(rule:MerchantRule):Promise<void> {
     $('rules-sync-status').textContent='';showActivity('利用先ルールを削除中…','working');
     await vault.removeMerchantRule(rule.id);
     if(epoch!==lockSequence||liveVault!==vault)return;
-    if(editingRuleId===rule.id)resetRuleEditor();
+    if(editingRuleId===rule.id)resetRuleEditor(!!ruleReturnToManager);
     $('rules-sync-status').textContent='';
     operationResult('利用先ルールを削除しました。');saved=true;
   } catch(error) {
@@ -3857,6 +3926,7 @@ function initTheme(): void {
 }
 
 function bindMerchantRuleControls():void {
+  $('rules-order').addEventListener('change',renderRuleList);
   $('rules-search').addEventListener('input',renderRuleList);
   for(const card of CARDS){
     const opt=document.createElement('option');opt.value=card.id;opt.textContent=card.name;
@@ -3900,8 +3970,14 @@ function bindMerchantRuleControls():void {
     recentLimit+=RECENT_PAGE_SIZE;renderRecentMerchants(true);
   },{passive:true});
   $<HTMLSelectElement>('rule-category').addEventListener('change',updateRuleCategoryVisual);
+  $('rule-add-source').addEventListener('click',()=>{
+    if(!ruleReturnToManager||rulesBusy||confirmationPending()||$('rule-add-source').hidden)return;
+    let input=allRulePatternInputs().find(field=>!field.value.trim());
+    if(!input){addRulePatternAlternative();input=rulePatternInputs().at(-1);}
+    if(input&&!input.value.trim()){input.value=ruleReturnToManager.merchant;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();syncRuleReset();}
+  });
   $('rule-reset').addEventListener('click',()=>{if((canWriteOnline()||cacheOnly())&&!rulesBusy&&!confirmationPending())resetRuleEditor(true);});
-  $('rule-back-fixed-costs').addEventListener('click',()=>{void (async()=>{if((ruleReturnToFixedCosts||ruleReturnToManager)&&await allowRuleReplacement())finishRuleEditor();})();});
+  $('rule-back-fixed-costs').addEventListener('click',()=>{void (async()=>{if((ruleReturnToFixedCosts||ruleReturnToManager)&&await allowRuleReplacement())finishRuleEditor(true);})();});
   document.querySelectorAll<HTMLInputElement>('input[name="rule-mode-choice"]').forEach(radio=>radio.addEventListener('change',()=>{
     if(radio.checked){$<HTMLSelectElement>('rule-mode').value=radio.value;updateFixedRulePreview();}
   }));
@@ -3943,6 +4019,11 @@ function bindMerchantRuleControls():void {
 }
 
 function bindManagerControls():void{
+  $('manage-unclassified').addEventListener('click',()=>{
+    if(managerIntentBlocks())return;
+    navigationRequest++;managerRequestedId=null;manageUnclassified=!manageUnclassified;
+    renderManager();
+  });
   $('manage-back-analysis').addEventListener('click',()=>{
     showView('analysis');
     const content=document.querySelector<HTMLElement>('.workspace > .content');
@@ -3951,7 +4032,7 @@ function bindManagerControls():void{
   });
   $('manage-drilldown-clear').addEventListener('click',()=>{
     if(managerIntentBlocks())return;
-    navigationRequest++;managerRequestedId=null;activeAnalysisDrilldown=null;drilldownRows.clear();activeIndex=-1;selectVisibleManagerStatement();renderManager();
+    navigationRequest++;managerRequestedId=null;startManagerDrilldown(null);drilldownRows.clear();activeIndex=-1;selectVisibleManagerStatement();renderManager();
     $('manage-back-analysis').classList.add('hidden');
   });
   $('manage-back-summary').addEventListener('click',()=>{
@@ -4029,7 +4110,7 @@ function init(): void {
   $('import-back-home').addEventListener('click',()=>showView('home'));
   $('assets-back-home').addEventListener('click',()=>showView('home'));
   $('nav-import').addEventListener('click',()=>showView('import'));
-  $('nav-manage').addEventListener('click',()=>{manageReturnToSummary=false;activeAnalysisDrilldown=null;showView('manage');});
+  $('nav-manage').addEventListener('click',()=>{manageReturnToSummary=false;startManagerDrilldown(null);showView('manage');});
   $('nav-summary').addEventListener('click',()=>showView('summary'));
   $('nav-analysis').addEventListener('click',()=>showView('analysis'));
   $('nav-reports').addEventListener('click',()=>showView('reports'));
@@ -4194,7 +4275,7 @@ function init(): void {
       analysisReturnPageY=window.scrollY;
       const content=document.querySelector<HTMLElement>('.workspace > .content');
       analysisReturnContentY=content?.scrollTop??0;
-      activeAnalysisDrilldown=request;
+      startManagerDrilldown(request);
       analysisDrilldownSeed=context;
       manageReturnToSummary=false;
       activeIndex=-1;
@@ -4222,7 +4303,7 @@ function init(): void {
       summaryReturnPageY=window.scrollY;
       const content=document.querySelector<HTMLElement>('.workspace > .content');
       summaryReturnContentY=content?.scrollTop??0;
-      activeAnalysisDrilldown=request;
+      startManagerDrilldown(request);
       manageReturnToSummary=true;
       activeIndex=-1;
       showView('manage');

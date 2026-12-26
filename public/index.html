@@ -59,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.10.0</button></span><time id="app-updated-at" datetime="2026-12-26">ビルド 2026/12/26 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.10.1</button></span><time id="app-updated-at" datetime="2026-12-26">ビルド 2026/12/26 JST</time></div>
       </div>
       </div>
     </aside>
@@ -218,7 +218,7 @@
                 <button type="button" id="manage-show-all" aria-label="全期間を表示">すべて</button>
                 <button type="button" id="manage-provisional-only" aria-pressed="false">暫定のみ</button>
               </div>
-          <div class="manage-return-bar"><button type="button" id="manage-back-analysis" class="secondary-action hidden">← 収支分析へ戻る</button><button type="button" id="manage-back-home" class="secondary-action hidden">← ホームへ戻る</button><button type="button" id="manage-back-summary" class="secondary-action hidden">← 月別サマリーへ戻る</button></div>
+          <div class="manage-return-bar"><button type="button" id="manage-unclassified" class="secondary-action" aria-pressed="false">未分類のみ</button><button type="button" id="manage-back-analysis" class="secondary-action hidden">← 収支分析へ戻る</button><button type="button" id="manage-back-home" class="secondary-action hidden">← ホームへ戻る</button><button type="button" id="manage-back-summary" class="secondary-action hidden">← 月別サマリーへ戻る</button></div>
           <div class="manage-grid">
             <section class="panel manage-index statement-index-panel">
               <div class="panel-heading"><div><h2>明細一覧</h2></div><span id="manage-list-count" class="pill neutral">0件</span></div>
@@ -245,6 +245,7 @@
         </section>
 
         <section id="rules-view" class="hidden rules-view" aria-label="利用先ルールの管理">
+          <button type="button" id="rule-back-fixed-costs" class="secondary-action" hidden>← 固定費管理へ戻る</button>
           <div class="rules-heading finance-page-heading">
 
             <h1>利用先ルール<span class="accent-dot">.</span></h1>
@@ -258,6 +259,7 @@
                 <div class="rule-pattern-editor">
                   <label class="sr-only" for="rule-pattern">利用先名</label>
                   <input id="rule-pattern" type="text" maxlength="200" required placeholder="AA運送" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore="true">
+                  <button type="button" id="rule-add-source" class="quiet-action" hidden></button>
                   <div id="rule-pattern-alternatives" class="rule-pattern-alternatives"></div>
                   <p id="rule-pattern-help" class="rules-help">過去の明細にも適用されます。</p>
                 </div>
@@ -302,12 +304,11 @@
                 <div class="rules-form-actions">
                   <button type="submit" id="rule-save" class="save-action">保存</button>
                   <button type="button" id="rule-reset" class="quiet-action" hidden>変更を取り消す</button>
-                  <button type="button" id="rule-back-fixed-costs" class="secondary-action" hidden>固定費管理に戻る</button>
                 </div>
               </form>
             </section>
             <section class="panel rules-list-panel" aria-labelledby="rules-list-title">
-              <div class="panel-heading"><div><h2 id="rules-list-title">登録済みルール</h2></div><div class="rules-list-tools"><span id="rules-list-count" class="pill neutral">0件</span></div></div>
+              <div class="panel-heading"><div><h2 id="rules-list-title">登録済みルール</h2></div><div class="rules-list-tools"><select id="rules-order" aria-label="ルールの並び順"><option value="category">カテゴリー順</option><option value="priority">優先順位順</option></select><span id="rules-list-count" class="pill neutral">0件</span></div></div>
               <label class="rules-field" for="rules-search">ルールを検索<input id="rules-search" type="search" placeholder="利用先名・表示名で検索"></label>
               <div id="rules-list" class="rules-list"></div>
               <p id="rules-sync-status" class="rules-sync-status" role="status" aria-live="polite"></p>
@@ -342,7 +343,7 @@
 
         <dialog id="recent-merchants-dialog" class="recent-merchants-dialog finance-modal" aria-labelledby="recent-merchants-title">
           <div class="finance-modal-head"><h2 id="recent-merchants-title">利用履歴から選択</h2><button type="button" id="recent-merchants-close" class="finance-modal-x" aria-label="閉じる">×</button></div>
-          <p class="finance-modal-note recent-merchants-note">登録済みの利用先を除外して表示します（カード条件ごと）。</p>
+          <p class="finance-modal-note recent-merchants-note">登録済みの利用先も選択できます。</p>
           <div class="recent-merchants-tools"><label>対象カード<select id="recent-merchants-card"><option value="">すべてのカード</option></select></label><label>利用先を検索<input id="recent-merchants-search" type="search" placeholder="店名などで検索"></label></div>
           <div id="recent-merchants-period-controls" class="finance-period-nav" role="group" aria-label="利用年月">
             <button type="button" id="recent-merchants-prev-month" aria-label="前月">‹</button>

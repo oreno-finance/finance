@@ -279,7 +279,8 @@ window.financeImportTest={
     await refreshCloud();
     return {autoBlocked,ordinaryBlocked,batchBlocked,reads,sameDraft:before===interruptionDraftFingerprint(),sameBase:fingerprint===savedFingerprints.get(edited),sameId:savedIds.get(edited)==='saved',sameActive:initialActive===activeIndex,sourceKept:mode!=='new'||pendingSources.get(added)===source,objectKept:statements.includes(edited)&&(mode!=='new'||statements.includes(added)),saveEnabled:mode!=='new'||!$('batch-import').disabled,recoveryCleared:!vault.hasSettingsWriteRecovery};
   },
-  manage(id){
+  manage(id,bindFilters=false){
+    if(bindFilters)bindManagerControls();
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
     manageYear='all';manageMonth='all';activeIndex=statements.findIndex(s=>savedIds.get(s)===id);
     document.getElementById('manage-confirm-statement').onclick=()=>{void confirmManagedStatement();};
@@ -368,7 +369,8 @@ window.financeImportTest={
   addStatement(s,source){return acceptStatement(s,source);},
   managePeriod(p){manageYear=p.slice(0,4);manageMonth=p.slice(5);renderManager();},
   drilldown(source,request){
-    analysisSourceProvider=()=>source;activeAnalysisDrilldown=request;analysisDrilldownSeed=null;
+    if(request)bindManagerControls();
+    analysisSourceProvider=()=>source;startManagerDrilldown(request);analysisDrilldownSeed=null;
     for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='manage-view');
     renderManager();
   },
@@ -1364,7 +1366,13 @@ export function fixtureMicrosoft(instance, user, id){
                       const data=emptyAssets();let unlocked=false,loading=false;
                       data.snapshots=[{id:'old-fixture',accountId:'rakuten-bank',balance:50000,observedAt:'2025-11-01T12:00:00Z'}, {id:'new-fixture',accountId:'rakuten-bank',balance:46500,observedAt:'2025-11-10T12:00:00Z'}, {id:'nisa-old-fixture',accountId:'nisa',balance:100000,observedAt:'2025-11-01T12:00:00Z'}, {id:'nisa-new-fixture',accountId:'nisa',balance:110000,observedAt:'2025-11-10T12:00:00Z'}];
                       data.oneTime=[{id:'done-fixture',name:'確認日の引落',date:'2025-11-10',kind:'expense',status:'done',amount:2500,fromAccountId:'rakuten-bank',toAccountId:null}, {id:'pending-fixture',name:'未確認の入金',date:'2025-11-10',kind:'income',status:'planned',amount:1000,fromAccountId:null,toAccountId:'rakuten-bank'}];
-                      const vault={get unlocked(){return unlocked;},hasCompleteRecords:false,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>{throw Error("unexpected full read");},async acceptBalanceReconciliation(latest,previous,predicted){const item=data.snapshots.find(x=>x.id===latest.id);item.reconciliationAcceptance={previousId:previous.id,predicted,actual:latest.balance};}};
+                      const vault={get unlocked(){return unlocked;},hasCompleteRecords:false,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>{throw Error("unexpected full read");},async acceptBalanceReconciliation(latest,previous,predicted){
+                        if(window.rejectOnce){
+                          window.rejectOnce=false;
+                          const {GraphError}=await import('finance-fixture/cloud/onedrive-api.js');
+                          throw new GraphError(429,'activityLimitReached');
+                        }
+                        const item=data.snapshots.find(x=>x.id===latest.id);item.reconciliationAcceptance={previousId:previous.id,predicted,actual:latest.balance};}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
                       const cached={assets:structuredClone(data),rules:{rules:[]},payrollConfigured:false};let showCache=true,reconciliationAvailable=true;
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{},()=>{},()=>loading?{source:null,status:'年度明細を取得中…'}:{source:{records:[]},reconciliationAvailable},()=>!unlocked&&showCache?cached:null);ui.render();
@@ -1395,8 +1403,15 @@ export function fixtureMicrosoft(instance, user, id){
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
                         self.assertTrue(rows.evaluate_all('nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1&&n.firstElementChild.getBoundingClientRect().right<=n.lastElementChild.getBoundingClientRect().left+1)'))
                     page.evaluate('reconTest.render()');self.assertTrue(ledger.locator('.assets-reconcile-ledger').is_visible())
-                    card.get_by_role('button',name='確認済みとする').click()
                     from playwright.sync_api import expect
+                    page.evaluate('window.rejectOnce=true')
+                    accept=card.get_by_role('button',name='確認済みとする')
+                    accept.click()
+                    status=page.locator('#toast .activity-message')
+                    expect(status).to_contain_text('通信を一時的に制限')
+                    expect(status).not_to_contain_text('アカウント')
+                    expect(accept).to_be_enabled()
+                    accept.click()
                     expect(card).to_have_count(0)
                     page.evaluate('reconTest.render()');expect(card).to_have_count(0)
                     page.evaluate('reconTest.changeExpense(3500)');expect(card).to_have_count(0)
@@ -3580,6 +3595,8 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertNotIn('利用中',normal.inner_text())
                     self.assertIn('毎月25日',normal.inner_text())
                     self.assertEqual(page.locator('.fixed-cost-conversion tbody tr').count(),3)
+                    self.assertLessEqual(page.locator('.fixed-cost-total th').evaluate('e=>parseFloat(getComputedStyle(e).fontSize)'),14)
+                    self.assertNotIn('換算額と残高予測に含まれません',page.locator('#subscriptions-view').inner_text())
                     geometry=normal.evaluate('e=>{const a=e.querySelector(".fixed-cost-item-actions").getBoundingClientRect(),p=e.querySelector(".fixed-cost-item-price").getBoundingClientRect();return {align:Math.abs(a.right-p.right),above:a.top<p.top}}')
                     self.assertLessEqual(geometry['align'],2);self.assertTrue(geometry['above'])
                     self.assertTrue(page.locator('.fixed-cost-registered-item').evaluate_all("rows=>rows.every(r=>Math.abs(r.querySelector('.fixed-cost-item-info').getBoundingClientRect().top-r.querySelector('.fixed-cost-item-actions').getBoundingClientRect().top)<2)"))
@@ -3703,9 +3720,9 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate('ruleFixture.beginHistoryCache()')
                     page.locator('#rules-pick-merchant').click();picker=page.locator('#recent-merchants-dialog')
                     picker.locator('input[type=month]').fill(page.evaluate('ruleEvidencePeriod'))
-                    items=picker.locator('.recent-merchant-item');self.assertEqual(items.count(),2)
-                    self.assertEqual(items.filter(has_text='DEMO SHOP').inner_text(),'DEMO SHOP\n'+picker.locator('#recent-merchants-card option[value="smbc-nl"]').inner_text()+' · '+page.evaluate('ruleEvidencePeriod').replace('-','/')+'/20 · 1,200円 他2件')
-                    self.assertEqual(items.filter(has_text='REGISTERED SHOP').count(),0)
+                    items=picker.locator('.recent-merchant-item');self.assertEqual(items.count(),4)
+                    self.assertEqual(items.filter(has_text='DEMO SHOP').inner_text(),'DEMO SHOP\n未登録 · '+picker.locator('#recent-merchants-card option[value="smbc-nl"]').inner_text()+' · '+page.evaluate('ruleEvidencePeriod').replace('-','/')+'/20 · 1,200円 他2件')
+                    self.assertIn('登録済み',items.filter(has_text='REGISTERED SHOP').inner_text())
                     items.filter(has_text='DEMO SHOP').click();evidence=page.locator('#rule-history-evidence')
                     self.assertEqual(page.locator('#rule-pattern').input_value(),'DEMO SHOP');self.assertTrue(page.locator('#rule-save').is_disabled())
                     page.evaluate('ruleFixture.finishCache()');self.assertEqual(page.locator('#rule-pattern').input_value(),'DEMO SHOP')
@@ -3718,7 +3735,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.locator('#rule-fixed-cost').uncheck();self.assertIn('1,200円',evidence.inner_text())
                     page.locator('#rule-card').select_option('recruit-jcb');page.locator('#rule-fixed-cost').check();self.assertIn('800円',evidence.inner_text())
                     page.locator('#rule-reset').click();self.assertEqual(page.locator('.finance-confirm-dialog').count(),0);self.assertFalse(evidence.is_visible())
-                    page.locator('#rules-pick-merchant').click();picker.locator('input[type=month]').fill(page.evaluate('ruleEvidencePeriod'));items.filter(has_text='PARTIAL SHOP').click();self.assertEqual(page.locator('#rule-card').input_value(),'recruit-jcb');self.assertIn('650円',evidence.inner_text())
+                    page.locator('#rules-pick-merchant').click();picker.locator('input[type=month]').fill(page.evaluate('ruleEvidencePeriod'));items.filter(has_text='PARTIAL SHOP').filter(has_text='未登録').click();self.assertEqual(page.locator('#rule-card').input_value(),'recruit-jcb');self.assertIn('650円',evidence.inner_text())
                     page.locator('#rule-pattern').fill('OTHER');self.assertFalse(evidence.is_visible())
                     self.assertEqual(page.locator('#rules-reload').count(),0)
                     self.assertTrue(page.locator('#rules-search').evaluate('e=>{const a=e.getBoundingClientRect(),b=e.closest(".panel").getBoundingClientRect();return a.width>0&&a.left>=b.left&&a.right<=b.right+1}'))
@@ -3745,11 +3762,13 @@ export function fixtureMicrosoft(instance, user, id){
                     picker.locator('input[type=month]').fill('2026-11')
                     items=picker.locator('.recent-merchant-item')
                     self.assertEqual(picker.locator('input[type=checkbox]').count(),0)
-                    self.assertEqual(items.count(),2)
+                    self.assertEqual(items.count(),6)
                     for name in ('CLASSIFIED','NAME ONLY','DISABLED SHOP'):
-                        self.assertEqual(items.filter(has_text=name).count(),0)
-                    picker.locator('#recent-merchants-card').select_option('smbc-nl');self.assertEqual(items.count(),1)
-                    picker.locator('#recent-merchants-search').fill('NAME');self.assertEqual(items.count(),0)
+                        self.assertIn('登録済み',items.filter(has_text=name).inner_text())
+                    picker.locator('#recent-merchants-card').select_option('smbc-nl')
+                    self.assertEqual(items.count(),5)
+                    picker.locator('#recent-merchants-search').fill('NAME')
+                    self.assertTrue(items.get_by_text('NAME ONLY',exact=True).is_visible())
                     picker.locator('#recent-merchants-search').fill('NEW');self.assertEqual(items.count(),1)
                     self.assertTrue(picker.evaluate('e=>e.scrollWidth<=e.clientWidth+2'))
                     items.filter(has_text='NEW SHOP').click()
@@ -3774,8 +3793,8 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(edited['categoryId'],'food');self.assertEqual(edited['priority'],250)
                     self.assertEqual(next(r for r in state['lastEditBase']['rules'] if r['id']=='name-only')['priority'],100)
                     self.assertIsNone(state['editBase'])
-                    page.locator('#rules-pick-merchant').click();picker.locator('input[type=month]').fill('2026-11');self.assertEqual(items.count(),2)
-                    self.assertEqual(items.filter(has_text='NAME ONLY').count(),0)
+                    page.locator('#rules-pick-merchant').click();picker.locator('input[type=month]').fill('2026-11');self.assertEqual(items.count(),6)
+                    self.assertIn('登録済み',items.filter(has_text='NAME ONLY').inner_text())
                     picker.locator('#recent-merchants-search').fill('does not exist');self.assertEqual(items.count(),0)
                     self.assertIn('該当する利用先がありません',picker.inner_text())
                     self.assertEqual(errors,[])
@@ -3801,7 +3820,8 @@ export function fixtureMicrosoft(instance, user, id){
                     period=picker.locator('input[type=month]');all_periods=picker.get_by_role('button',name='全期間を表示')
                     self.assertEqual(picker.locator('h2').inner_text(),'利用履歴から選択')
                     self.assertEqual(period.count(),1);self.assertEqual(period.get_attribute('aria-label'),'利用年月')
-                    self.assertEqual(period.input_value(),page.evaluate('()=>new Date().toLocaleDateString("sv-SE").slice(0,7)'));self.assertEqual(all_periods.get_attribute('aria-pressed'),'false')
+                    self.assertEqual(period.input_value(),'')
+                    self.assertEqual(all_periods.get_attribute('aria-pressed'),'true')
                     all_periods.click();self.assertEqual(period.input_value(),'');self.assertEqual(all_periods.get_attribute('aria-pressed'),'true')
                     self.assertEqual(items.count(),60);self.assertIn('REPEAT SHOP',items.first.inner_text())
                     self.assertIn('800円',items.first.inner_text());self.assertEqual(picker.get_by_role('button',name='さらに表示').count(),0)
@@ -3816,14 +3836,16 @@ export function fixtureMicrosoft(instance, user, id){
                         expect(items).to_have_count(expected)
                         self.assertAlmostEqual(listing.evaluate('e=>e.scrollTop'),old_height,delta=2)
                     load_more(120)
-                    load_more(123)
-                    listing.evaluate('e=>e.scrollTop=e.scrollHeight');self.assertEqual(items.count(),123)
+                    load_more(124)
+                    listing.evaluate('e=>e.scrollTop=e.scrollHeight');self.assertEqual(items.count(),124)
                     period.fill('2026-11');self.assertEqual(items.count(),60);self.assertEqual(all_periods.get_attribute('aria-pressed'),'false')
                     load_more(120)
                     period.fill('2024-12');picker.get_by_role('button',name='前月').click();self.assertEqual(period.input_value(),'2024-11');self.assertEqual(items.count(),1);self.assertIn('OTHER CARD',items.first.inner_text())
-                    picker.get_by_role('button',name='前月').click();self.assertEqual(period.input_value(),'2024-10');self.assertEqual(items.count(),1);self.assertIn('REPEAT SHOP',items.first.inner_text())
-                    self.assertEqual(items.filter(has_text='REGISTERED SHOP').count(),0)
-                    self.assertIn('500円',items.first.inner_text());self.assertIn('2024/10/02',items.first.inner_text())
+                    picker.get_by_role('button',name='前月').click();self.assertEqual(period.input_value(),'2024-10');self.assertEqual(items.count(),2)
+                    repeat=items.filter(has_text='REPEAT SHOP')
+                    self.assertTrue(repeat.is_visible())
+                    self.assertIn('登録済み',items.filter(has_text='REGISTERED SHOP').inner_text())
+                    self.assertIn('500円',repeat.inner_text());self.assertIn('2024/10/02',repeat.inner_text())
                     period.fill('2025-01');picker.get_by_role('button',name='前月').click();self.assertEqual(period.input_value(),'2024-12');self.assertEqual(items.count(),0)
                     picker.get_by_role('button',name='翌月').click();self.assertEqual(period.input_value(),'2025-01');self.assertEqual(items.count(),0)
                     self.assertAlmostEqual(picker.bounding_box()['height'],full_rect['height'],delta=1)
@@ -3840,7 +3862,8 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertTrue(picker.evaluate('e=>e.scrollWidth<=e.clientWidth+2'))
                     self.assertTrue(picker.locator('.finance-period-nav').evaluate_all('xs=>xs.every(e=>[...e.children].every(c=>c.getBoundingClientRect().right<=e.closest("dialog").getBoundingClientRect().right))'))
                     picker.locator('#recent-merchants-close').click();page.locator('#rules-pick-merchant').click()
-                    self.assertEqual(period.input_value(),page.evaluate('()=>new Date().toLocaleDateString("sv-SE").slice(0,7)'));self.assertEqual(all_periods.get_attribute('aria-pressed'),'false')
+                    self.assertEqual(period.input_value(),'')
+                    self.assertEqual(all_periods.get_attribute('aria-pressed'),'true')
                     self.assertEqual(errors,[])
                 finally:context.close()
 
@@ -4079,8 +4102,9 @@ export function fixtureMicrosoft(instance, user, id){
               const record=(year,merchant)=>({id:year,statement:{cardId:'smbc-nl',billingMonth:year+'-11',rows:[{merchant,usedOn:year+'-11-02',amount:100}]}});
               financeImportTest.rulesPicker([record('2026','CURRENT SHOP'),record('2020','OLD SHOP')],[{id:'other-card-rule',pattern:'CURRENT SHOP',mode:'exact',displayName:'Existing',cardId:'amazon',enabled:true,priority:100}]);window.enableRuleScopes();}""")
             page.locator('#rules-pick-merchant').click();picker=page.locator('#recent-merchants-dialog');items=picker.locator('.recent-merchant-item')
+            picker.get_by_text('fixture history unavailable').wait_for()
             picker.locator('input[type=month]').fill('2026-11');items.filter(has_text='CURRENT SHOP').wait_for()
-            items.filter(has_text='CURRENT SHOP').click();self.assertEqual(page.evaluate('ruleScopeCalls()'),[])
+            items.filter(has_text='CURRENT SHOP').click();self.assertEqual(page.evaluate('ruleScopeCalls()'),[['2026','2020']])
             self.assertEqual(page.locator('#rule-card').input_value(),'smbc-nl')
             page.locator('#rule-card').select_option('');self.assertEqual(page.locator('#rule-card').input_value(),'')
             page.locator('#rules-pick-merchant').click();picker.get_by_role('button',name='全期間を表示').click()
@@ -4569,22 +4593,61 @@ export function fixtureMicrosoft(instance, user, id){
                       await import('finance-fixture/main.js');
                       const statement={provider:'rakuten',cardId:'rakuten-mizuho',sourceKind:'pdf',sourceName:'synthetic.pdf',billingMonth:'2026-10',paymentDate:'2026-10-27',statedTotal:3000,confirmation:'confirmed',warnings:[],rows:[{id:'row-1',usedOn:'2026-09-01',merchant:'NEW SHOP',merchantOverride:'Personal label',amount:1000},{id:'row-2',usedOn:'2026-09-02',merchant:'NAME ONLY',amount:1000},{id:'row-3',usedOn:'2026-09-03',merchant:'CLASSIFIED SHOP',amount:1000}]};
                       const rule=(id,pattern,categoryId)=>({id,pattern,mode:'exact',displayName:'',cardId:null,enabled:true,priority:100,categoryId});
-                      financeImportTest.rulesPicker([{id:'manager-demo',statement}],[rule('name-only','NAME ONLY',null),rule('classified-rule','CLASSIFIED SHOP','food')]);financeImportTest.manage('manager-demo');
+                      financeImportTest.rulesPicker([{id:'manager-demo',statement}],[rule('name-only','NAME ONLY',null),rule('classified-rule','CLASSIFIED SHOP','food')]);financeImportTest.manage('manager-demo',true);
                       document.documentElement.dataset.theme='THEME';
                     }""".replace('THEME',theme))
                     rows=page.locator('#manage-rows tr');chips=rows.locator('button.manage-rule-link');expect(chips).to_have_count(3)
                     self.assertTrue(chips.evaluate_all("xs=>xs.every(x=>{const r=x.getBoundingClientRect(),c=x.closest('.manage-merchant-control').getBoundingClientRect();return r.left>=c.left-2&&r.right<=c.right+2&&r.height>=20})"))
                     self.assertTrue(page.locator('body').evaluate('e=>e.scrollWidth<=window.innerWidth+2'))
+                    only=page.locator('#manage-unclassified')
+                    expect(only).to_have_attribute('aria-pressed','false')
+                    only.click()
+                    expect(chips).to_have_count(2)
                     page.get_by_role('button',name='利用先ルールを設定：NEW SHOP').click()
                     expect(page.locator('#rules-view')).to_be_visible();expect(page.locator('#rule-pattern')).to_have_value('NEW SHOP');expect(page.locator('#rule-card')).to_have_value('rakuten-mizuho');expect(page.locator('#rule-mode')).to_have_value('exact')
-                    expect(page.locator('#rule-display-name')).to_have_value('');expect(page.locator('#rule-back-fixed-costs')).to_have_text('明細管理に戻る')
+                    expect(page.locator('#rule-display-name')).to_have_value('');back=page.locator('#rule-back-fixed-costs')
+                    expect(back).to_have_text('← 明細管理へ戻る')
+                    expect(page.locator('#rules-order')).to_have_value('category')
+                    expect(page.locator('.rules-category-heading')).to_have_count(2)
+                    page.locator('#rules-order').select_option('priority')
+                    expect(page.locator('.rules-category-heading')).to_have_count(0)
+                    page.locator('#rules-order').select_option('category')
+                    def edit(name):
+                        page.locator('.rules-item').filter(has_text=name).get_by_role('button',name='編集').click()
+                        expect(back).to_be_visible()
+                    edit('NAME ONLY')
+                    edit('CLASSIFIED SHOP')
+                    page.locator('#rule-add-source').click()
+                    expect(page.locator('input[data-rule-alternative]')).to_have_value('NEW SHOP')
+                    expect(page.locator('#rule-pattern')).to_have_value('CLASSIFIED SHOP')
+                    page.locator('#rule-reset').click()
+                    expect(back).to_be_visible()
+                    back.click()
+                    page.get_by_role('button',name='利用先ルールを設定：NEW SHOP').click()
+                    page.evaluate('ruleFixture.pauseRule()')
+                    page.locator('#rule-category').select_option('food')
+                    page.locator('#rule-save').click()
+                    page.wait_for_function('ruleFixture.rulePending()')
+                    page.evaluate('ruleFixture.finishRule(true)')
+                    expect(page.locator('#rule-save')).to_be_enabled()
+                    expect(page.locator('#rule-pattern')).to_have_value('NEW SHOP')
+                    expect(back).to_be_visible()
                     page.locator('#rule-category').select_option('food');page.locator('#rule-save').click()
+                    page.wait_for_function('ruleFixture.state().ruleWrites===1')
+                    expect(back).to_be_visible()
+                    back.click()
+                    expect(only).to_have_attribute('aria-pressed','true')
+                    expect(chips).to_have_count(1)
+                    only.click()
                     expect(page.locator('#manage-view')).to_be_visible();expect(page.get_by_role('button',name='利用先ルールを編集：NEW SHOP')).to_contain_text('食費')
                     self.assertEqual(rows.first.locator('input[aria-label="利用先"]').input_value(),'Personal label')
                     self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),1)
                     page.get_by_role('button',name='利用先ルールを設定：NAME ONLY').click();expect(page.locator('#rules-editor-title')).to_have_text('ルールの編集');expect(page.locator('#rule-card')).to_have_value('')
                     self.assertIsNotNone(page.evaluate('ruleFixture.state().editBase'))
-                    page.locator('#rule-category').select_option('food');page.locator('#rule-save').click();expect(page.locator('#manage-view')).to_be_visible()
+                    page.locator('#rule-category').select_option('food');page.locator('#rule-save').click()
+                    page.wait_for_function('ruleFixture.state().ruleWrites===2')
+                    back.click()
+                    expect(page.locator('#manage-view')).to_be_visible()
                     state=page.evaluate('ruleFixture.state()');self.assertEqual(len(state['registered']),3);self.assertEqual(next(r for r in state['registered'] if r['id']=='name-only')['categoryId'],'food')
                     page.get_by_role('button',name='利用先ルールを編集：CLASSIFIED SHOP').click();expect(page.locator('#rule-category')).to_have_value('food')
                     page.locator('#rule-back-fixed-costs').click();expect(page.locator('#manage-view')).to_be_visible();self.assertEqual(page.evaluate('ruleFixture.state().ruleWrites'),2)
@@ -5354,6 +5417,7 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertFalse(any('未分類' in item for item in report['homeActions']),report)
                     self.assertTrue(any('Payroll' in item for item in report['homeActions']),report)
                     manager=page.locator('#manage-view');self.assertTrue(manager.is_visible())
+                    self.assertEqual(manager.locator('#manage-unclassified').get_attribute('aria-pressed'),'true')
                     self.assertIn('カード取引のみ表示 · 合計 1,000円',manager.locator('#manage-drilldown-description').inner_text())
                     self.assertNotIn(report['period'],manager.locator('#manage-drilldown-title').inner_text())
                     self.assertEqual(manager.locator('#manage-rows input[aria-label="利用先"]').evaluate_all('els=>els.map(e=>e.value)'),['CARD ONLY'])
@@ -5362,6 +5426,9 @@ export function fixtureMicrosoft(instance, user, id){
                     for theme in ('light','dark'):
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
                         self.assertLessEqual(manager.locator('#manage-drilldown').bounding_box()['x']+manager.locator('#manage-drilldown').bounding_box()['width'],width+1)
+                    manager.locator('#manage-unclassified').click()
+                    self.assertEqual(manager.locator('#manage-rows tr').count(),2)
+                    self.assertTrue(manager.locator('#manage-drilldown').is_visible())
                     page.evaluate('financeImportTest.drilldown(cardOnlySource,null)')
                     self.assertFalse(manager.locator('#manage-drilldown').is_visible())
                     self.assertEqual(manager.locator('#manage-drilldown-description').text_content(),'')

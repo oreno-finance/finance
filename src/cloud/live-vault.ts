@@ -298,7 +298,9 @@ export class LiveVault {
             checkedIndex={...file,verified:{lease,key:this.key,document}};
           }
         }
-        catch(error){throw new CloudEditCancelledError(`保管庫の現行世代を確認できません。${error instanceof Error?error.message:''}`);}
+        catch(error){
+          if(error instanceof GraphError&&error.status===429)throw new CloudEditCancelledError(error.message);
+          throw new CloudEditCancelledError(`保管庫の現行世代を確認できません。${error instanceof Error?error.message:''}`);}
         guard();
       }
       result=await run(lease,checkedIndex);
