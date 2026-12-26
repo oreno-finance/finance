@@ -1,6 +1,6 @@
 /** P1-C: read-only detection of card-paid recurring charges.
  * Contract detection uses usage cycles; payment-month cashflow is unchanged. */
-import { displayMerchant, normalizeMerchant, fixedRuleKey, fixedRuleMatchesKey, fixedRouteMatchesKey } from '../cloud/merchant-rules.js';
+import { displayMerchant, normalizeMerchant, fixedRuleKeys, previousKeys, fixedRuleMatchesKey, fixedRouteMatchesKey } from '../cloud/merchant-rules.js';
 import { cardRecurringKey, nisaRuleOnDay, type CardRecurringDecision } from '../cloud/assets.js';
 import type { MonthlySource } from '../summary/monthly-summary.js';
 import {contractMerchantKeys, contractPaymentHistory, paymentTermsOn, type ContractOrigin} from '../fixed-costs/payment-history.js';
@@ -54,10 +54,10 @@ export function fixedCostEvidence(source:MonthlySource,today:string):Map<string,
 }
 export function fixedRuleRegisteredKeys(source:MonthlySource):Set<string>{
   const fixed=source.rules.filter(r=>r.fixedCost);
-  const keys=new Set(fixed.flatMap(r=>[fixedRuleKey(r),...(r.fixedCost!.previous??[]).map(x=>x.key)]));
+  const keys=new Set(fixed.flatMap(r=>[...fixedRuleKeys(r),...(r.fixedCost!.previous??[]).flatMap(previousKeys)]));
   const broad=fixed.filter(r=>r.cardId===null||r.mode!=='exact'||r.fixedCost!.previous?.some(p=>p.key.startsWith('null|')||p.mode&&p.mode!=='exact'));
   if(!broad.length)return keys;
-  const matches=(key:string)=>broad.some(r=>fixedRuleMatchesKey(r,key)||(r.fixedCost!.previous??[]).some(p=>fixedRouteMatchesKey(p.key,p.mode??'exact',key)));
+  const matches=(key:string)=>broad.some(r=>fixedRuleMatchesKey(r,key)||(r.fixedCost!.previous??[]).some(p=>previousKeys(p).some(k=>fixedRouteMatchesKey(k,p.mode??'exact',key))));
   for(const {statement:s} of source.records)if(s.cardId)for(const row of s.rows){const key=cardRecurringKey(s.cardId,row.merchant);if(matches(key))keys.add(key);}
   for(const key of Object.keys(source.assets.cardRecurringDecisions??{}))if(matches(key))keys.add(key);
   return keys;

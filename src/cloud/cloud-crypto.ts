@@ -97,7 +97,7 @@ export async function decryptRules(text:string,key:CryptoKey,expectedSalt:string
     raw=JSON.parse(dec.decode(bytes));
   }catch {throw new Error('利用先ルールの復号または整合性確認に失敗しました。');}
   const format=raw&&typeof raw==='object'&&'format' in raw?raw.format:null;
-  if(typeof format==='string'&&/^finance-merchant-rules-v[0-9]+$/.test(format)&&Number(format.slice('finance-merchant-rules-v'.length))>5)
+  if(typeof format==='string'&&/^finance-merchant-rules-v[0-9]+$/.test(format)&&Number(format.slice('finance-merchant-rules-v'.length))>6)
     throw new Error('利用先ルールは新しいFinanceの形式です。最新版を再読み込みして保管庫を開き直してください。データは変更していません。');
   try{return validateRules(raw);}catch {throw new Error('利用先ルールの復号または整合性確認に失敗しました。');}
 }

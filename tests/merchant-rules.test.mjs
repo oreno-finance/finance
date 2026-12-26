@@ -271,7 +271,7 @@ test('LiveVault saves and reopens a corrected fixed-cost prefix without changing
 test('authenticated future rule format reports upgrade rather than password failure; corrupt data still fails closed',async()=>{
  const salt=freshSalt(),key=await deriveCloudKey(secret,salt),enc=new TextEncoder();
  const seal=async doc=>{const iv=crypto.getRandomValues(new Uint8Array(12));return JSON.stringify({format:'finance-cloud-rules-envelope-v1',salt,iterations:310000,iv:Buffer.from(iv).toString('base64'),data:Buffer.from(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode('Finance OneDrive merchant rules v1')},key,enc.encode(JSON.stringify(doc)))).toString('base64')});};
- const future=await seal({...emptyRules(),format:'finance-merchant-rules-v6'});
+ const future=await seal({...emptyRules(),format:'finance-merchant-rules-v7'});
  await assert.rejects(decryptRules(future,key,salt),/最新版を再読み込み/);
  const invalid=await seal({...emptyRules(),rules:[{id:'invalid'}]});
  await assert.rejects(decryptRules(invalid,key,salt),/整合性確認に失敗/);

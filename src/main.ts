@@ -25,7 +25,7 @@ import { classifyMicrosoftAuthError } from './cloud/msal-auth.js';
 import {analysisYearSelection,monthlyYearSelection,archivedReportYearSelection,homeYearSelection,accountYearSelection,reportYearSelection,statementBucket,type YearSelection} from './cloud/layout.js';
 import { readBrowserKey, readRememberedPayrollCache, writeRememberedPayrollCache, invalidateRememberedPayrollCache, readRememberedDisplayCache, readRememberedEncryptedFiles, writeRememberedEncryptedFiles, rememberBrowserKey, forgetBrowserKey, writeRememberedDisplayCache, invalidateRememberedDisplayCache, forgetDisplayCache, applyBrowserRetentionChoice, isBrowserRemembered, InvalidRememberedBrowserKeyError, isManuallyLocked, setManualLock, notifyOtherFinanceTabs, beginBrowserRetention, browserLockEpoch, CROSS_TAB_LOCK_KEY, type BrowserKeyContext } from './cloud/remembered-browser.js';
 import {cachedDisplayRecords,displayRevision,payrollCacheMatches,type PayrollCacheSnapshot,type DisplayCacheSnapshot} from './cloud/display-cache.js';
-import { displayMerchant, listCategories, matchingSortedRule, sortedRules, normalizeMerchant, fixedRuleEligible, fixedRuleKey, fixedRulesOverlap, PALETTE, type RuleFixedCost, type CategoryDefinition, type MerchantRule, type MatchMode, type CategoryId, type PaletteId } from './cloud/merchant-rules.js';
+import { displayMerchant, listCategories, matchingSortedRule, sortedRules, normalizeMerchant, fixedRuleEligible, fixedRuleKey, fixedRuleKeys, fixedRulesOverlap, PALETTE, type RuleFixedCost, type CategoryDefinition, type MerchantRule, type MatchMode, type CategoryId, type PaletteId } from './cloud/merchant-rules.js';
 import { importErrors, importDisplayErrors, cardSelectionPending, duplicateMonths, redundantImportDrafts } from './importers/batch-policy.js';
 import { prioritizedIndices, orderedPreviewRows, type PreviewSort } from './ui/preview-order.js';
 import { calendarBillingPeriod, filteredStatementIndices } from './ui/manage-filter.js';
@@ -2501,8 +2501,7 @@ function setRuleReturnToFixedCosts(on:boolean,manager:(()=>void)|null=null):void
 let fixedRuleDraft:RuleFixedCost|undefined;
 let fixedDraftKey:string|undefined;
 let fixedDraftMode:MatchMode='exact';
-let fixedRouteSignature='';
-let splitRuleId:string|null=null;
+let fixedDraftExtras:string[]=[];
 let pickedMerchant:{item:RecentMerchant;scope:string}|null=null;
 function allRulePatternInputs():HTMLInputElement[]{return [$<HTMLInputElement>('rule-pattern'),...rulePatternInputs()];}
 function historyHasRoom():boolean{return allRulePatternInputs().some(input=>!input.value.trim())||rulePatternInputs().length<19;}
@@ -2514,8 +2513,8 @@ function ruleSource():MonthlySource|null {
   const cached=vault.cachedDisplayYears(homeYearSelection(vault.assetSettings(),ruleToday(),true));
   return cached?{...source,records:cached.records}:null;
 }
-function applyFixedRuleFields(fixed:RuleFixedCost|undefined,key?:string,mode:MatchMode='exact'):void {
-  fixedRuleDraft=fixed;fixedDraftKey=fixed?key:undefined;fixedDraftMode=mode;
+function applyFixedRuleFields(fixed:RuleFixedCost|undefined,key?:string,mode:MatchMode='exact',extras:string[]=[]):void {
+  fixedRuleDraft=fixed;fixedDraftKey=fixed?key:undefined;fixedDraftMode=mode;fixedDraftExtras=fixed?extras:[];
   const state=fixed?ruleFixedState(fixed,ruleToday()):'active';
   const saved=!!fixed&&(!!fixed.legacyId||!!cachedRuleOriginal?.fixedCost||!!ruleRecoveryBase?.document.rules.some(r=>r.id===editingRuleId&&r.fixedCost));
   const checkbox=$<HTMLInputElement>('rule-fixed-cost');
@@ -2534,7 +2533,7 @@ function fixedRuleForDraft(rule:MerchantRule):RuleFixedCost|undefined {
   const state=$<HTMLSelectElement>('rule-fixed-state').value as RuleFixedCost['state'];
   const usage=$<HTMLSelectElement>('rule-fixed-aggregation').value==='usage';
   const frequency=usage?'monthly':$<HTMLSelectElement>('rule-fixed-frequency').value as RuleFixedCost['frequency'];
-  const draft=editRuleFixedDraft(rule,fixedRuleDraft,fixedDraftKey,state,frequency,ruleToday(),ruleSource(),fixedDraftMode);
+  const draft=editRuleFixedDraft(rule,fixedRuleDraft,fixedDraftKey,state,frequency,ruleToday(),ruleSource(),fixedDraftMode,fixedDraftExtras);
   if(usage)draft.aggregation='usage';else delete draft.aggregation;
   return draft;
 }
@@ -2545,7 +2544,6 @@ function updateFixedRulePreview():void {
   const usage=$<HTMLSelectElement>('rule-fixed-aggregation').value==='usage';
   $('rule-fixed-frequency-choice').hidden=usage;
   $<HTMLSelectElement>('rule-fixed-frequency').disabled=usage;
-  syncFixedRoute(on?baseRule():null);
   const history=$('rule-history-evidence'),scope=$<HTMLSelectElement>('rule-card').value;
   const name=normalizeMerchant(pickedMerchant?.item.merchant??'');
   if(pickedMerchant&&![$<HTMLInputElement>('rule-pattern'),...rulePatternInputs()].some(input=>normalizeMerchant(input.value)===name))pickedMerchant=null;
@@ -2557,7 +2555,7 @@ function updateFixedRulePreview():void {
   const evidence=cacheOnly()?cachedReportSource(s=>homeYearSelection(s.assets,openingDay(),true)):scopedReportSource('rule-evidence',analysisSourceProvider?.()??null,vault=>homeYearSelection(vault.assetSettings(),ruleToday(),true));
   if(evidence.status){history.textContent=evidence.status;if(evidence.retry&&evidence.status!=='年度明細を取得中…'){const retry=document.createElement('button');retry.type='button';retry.className='secondary-action';retry.textContent='再試行';retry.addEventListener('click',evidence.retry);history.append(' ',retry);}return;}
   const rule=proposedRule(),source=ruleSource();
-  history.textContent=!rule||!fixedRuleEligible(rule)?(!$('rule-fixed-route').hidden?'固定費にする利用先条件を選択してください。':'固定費の利用先条件を確認してください。'):!source?'金額は確定明細から自動取得します。':(()=>{
+  history.textContent=!rule||!fixedRuleEligible(rule)?'固定費の利用先条件を確認してください。':!source?'金額は確定明細から自動取得します。':(()=>{
     if(rule.fixedCost?.aggregation==='usage'){const result=ruleUsageSummary(source,rule,ruleToday());return result.average===null?'利用実績：明細未取得・照合不可':`月額見込み：${yen(result.average)}（直近3か月のうち確認済み${result.sampleCount}か月）`;}
     const charge=ruleFixedCharge(source,rule,ruleToday());
     return charge?`${charge.previousRoute?'変更前の実績による見込み':'直近の利用実績'}：${yen(charge.amount)}（${formatDate(charge.usedOn)}）`:'明細未取得・照合不可。金額は確定明細から自動取得します。';
@@ -2579,15 +2577,14 @@ function ruleDraftSnapshot():string {
   return JSON.stringify({patterns:[$<HTMLInputElement>('rule-pattern'),...rulePatternInputs()].map(f=>f.value.trim()).filter(Boolean),
     mode:currentRuleMode(),card:val('rule-card'),category:val('rule-category'),name:val('rule-display-name').trim(),
     priority:val('rule-priority'),enabled:checked('rule-enabled'),fixed,
-    aggregation:fixed?val('rule-fixed-aggregation'):'',frequency:fixed&&val('rule-fixed-aggregation')!=='usage'?val('rule-fixed-frequency'):'',state:fixed?val('rule-fixed-state'):'',
-    route:fixed&&!$('rule-fixed-route').hidden?val('rule-fixed-pattern').trim():null});
+    aggregation:fixed?val('rule-fixed-aggregation'):'',frequency:fixed&&val('rule-fixed-aggregation')!=='usage'?val('rule-fixed-frequency'):'',state:fixed?val('rule-fixed-state'):''});
 }
 function ruleFormHasChanges():boolean {return ruleEditorBaseline!==null&&ruleDraftSnapshot()!==ruleEditorBaseline;}
 function syncRuleReset():void {const dirty=ruleFormHasChanges();const button=$('rule-reset');button.hidden=!dirty&&!editingRuleId&&!ruleReturnToFixedCosts&&!ruleReturnToManager;button.textContent=dirty?'変更を取り消す':'編集を終了';}
 function resetRuleEditor(keepReturn=false):void {
   if(!keepReturn)setRuleReturnToFixedCosts(false);
   ruleRecoveryBase=undefined;cachedRuleOriginal=null;cachedFixedRuleTarget=null;
-  editingRuleId=null;pickedMerchant=null;splitRuleId=null;fixedRouteSignature='';
+  editingRuleId=null;pickedMerchant=null;
   $('rules-editor-title').textContent='新しいルール';
   $<HTMLFormElement>('rules-form').reset();
   document.querySelector<HTMLDetailsElement>("#rules-form .rules-advanced")!.open=false;
@@ -2626,7 +2623,7 @@ function populateRuleEditor(rule:MerchantRule,fixed?:RuleFixedCost,sourceKey?:st
   // Preserve the displayed rule's baseline even if a clean editor is refreshed before typing.
   cachedFixedRuleTarget=null;
   cachedRuleOriginal=!isNew&&cacheOnly()?structuredClone(rule):null;
-  ruleRecoveryBase=isNew||cachedRuleOriginal?undefined:liveVault?.captureRuleEditBase();editingRuleId=isNew?null:rule.id;pickedMerchant=null;splitRuleId=null;fixedRouteSignature='';
+  ruleRecoveryBase=isNew||cachedRuleOriginal?undefined:liveVault?.captureRuleEditBase();editingRuleId=isNew?null:rule.id;pickedMerchant=null;
   document.querySelector<HTMLDetailsElement>('#rules-form .rules-advanced')!.open=false;
   $('rules-editor-title').textContent=isNew?'新しいルール':'ルールの編集';
   $<HTMLInputElement>('rule-pattern').value=rule.pattern;
@@ -2643,7 +2640,7 @@ function populateRuleEditor(rule:MerchantRule,fixed?:RuleFixedCost,sourceKey?:st
   $<HTMLButtonElement>('rule-save').textContent='保存';
   // Normal rule editing must not implicitly turn a legacy contract into a
   // fixed-cost draft. The dedicated fixed-cost entry point supplies that draft.
-  applyFixedRuleFields(fixed??rule.fixedCost,sourceKey??(fixedRuleEligible(rule)?fixedRuleKey(rule):undefined),rule.mode);
+  applyFixedRuleFields(fixed??rule.fixedCost,sourceKey??(fixedRuleEligible(rule)?fixedRuleKey(rule):undefined),rule.mode,fixedRuleKeys(rule).slice(1));
   ruleEditorBaseline=ruleDraftSnapshot();syncRuleReset();
 
   if(!fromManager)$<HTMLInputElement>('rule-pattern').focus();
@@ -2662,26 +2659,8 @@ function baseRule():MerchantRule | null {
     categoryId:($<HTMLSelectElement>('rule-category').value||null) as CategoryId|null};
   return rule;
 }
-/** A multi-merchant classification can nominate one contract without narrowing the saved classification. Card scope stays optional. */
-function syncFixedRoute(rule:MerchantRule|null):void {
-  const panel=$('rule-fixed-route'),merchant=$<HTMLInputElement>('rule-fixed-pattern');
-  const show=!!rule&&$<HTMLInputElement>('rule-fixed-cost').checked&&!!rule.patterns?.length&&!fixedRuleDraft;
-  panel.hidden=!show;merchant.disabled=!show;
-  if(!show||!rule){fixedRouteSignature='';merchant.value='';$('rule-fixed-pattern-options').replaceChildren();return;}
-  const names=[rule.pattern,...(rule.patterns??[])],signature=JSON.stringify(names);
-  if(signature!==fixedRouteSignature){
-    fixedRouteSignature=signature;merchant.value='';
-    const options=$('rule-fixed-pattern-options');options.replaceChildren();
-    for(const name of names){const opt=document.createElement('option');opt.value=name;options.append(opt);}
-  }
-}
 function proposedRule():MerchantRule|null {
-  let rule=baseRule();if(!rule)return null;
-  if(!$('rule-fixed-route').hidden){
-    const pattern=$<HTMLInputElement>('rule-fixed-pattern').value.trim();
-    if(!pattern||![rule.pattern,...(rule.patterns??[])].some(p=>normalizeMerchant(p)===normalizeMerchant(pattern)))return null;
-    const {patterns:_patterns,...base}=rule;rule={...base,pattern};
-  }
+  const rule=baseRule();if(!rule)return null;
   const fixed=fixedRuleForDraft(rule);if(fixed)rule.fixedCost=fixed;return rule;
 }
 /** Candidate and legacy entry points open the same rule editor, never a second price form. */
@@ -3014,7 +2993,7 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
   let saved=false;
   try {
     await vault.upsertMerchantRule(rule,submittedFromEditor?ruleRecoveryBase:undefined);
-    if(editingRuleId===rule.id||(submittedFromEditor&&editingRuleId===editor&&rule.id===splitRuleId)){
+    if(editingRuleId===rule.id){
       if(submittedFromEditor)finishRuleEditor();else resetRuleEditor();
     }
     $('rules-sync-status').textContent='';
@@ -3024,12 +3003,12 @@ async function saveRule(rule:MerchantRule,submittedFromEditor=false):Promise<voi
     const unknown=error instanceof CloudWriteUncertainError;
     const draftValid=()=>valid()&&editingRuleId===editor&&ruleFormFingerprint()===submitted;
     let removeRecovery=()=>{};
-    if(unknown&&submittedFromEditor&&(editor===rule.id||rule.id===splitRuleId)&&vault.registerSettingsDraftRecovery(error,'rules','利用先ルール',draftValid,()=>{
+    if(unknown&&submittedFromEditor&&editor===rule.id&&vault.registerSettingsDraftRecovery(error,'rules','利用先ルール',draftValid,()=>{
       finishRuleEditor();
     },(_outcome,confirmedBase)=>{removeRecovery();if(confirmedBase&&valid()&&editingRuleId===editor){
         ruleRecoveryBase=confirmedBase as RuleEditBase;
         const acknowledged=ruleRecoveryBase.document.rules.find(x=>x.id===editor);
-        if(acknowledged){fixedRuleDraft=acknowledged.fixedCost;fixedDraftKey=acknowledged.fixedCost?fixedRuleKey(acknowledged):undefined;fixedDraftMode=acknowledged.mode;ruleEditorBaseline=submittedDraft;}
+        if(acknowledged){fixedRuleDraft=acknowledged.fixedCost;fixedDraftKey=acknowledged.fixedCost?fixedRuleKey(acknowledged):undefined;fixedDraftMode=acknowledged.mode;fixedDraftExtras=fixedRuleKeys(acknowledged).slice(1);ruleEditorBaseline=submittedDraft;}
       }}))removeRecovery=offerSettingsDraftRecovery($('rules-sync-status'));
     operationResult(`利用先ルールの${unknown?'保存結果未確認':'保存失敗'}：${error instanceof Error?error.message:'不明なエラー'}。${unknown?'最新データを取得して確認してください。':'編集内容を保持しています。'}`,unknown?'warn':'bad');
   } finally{
@@ -3948,23 +3927,17 @@ function bindMerchantRuleControls():void {
       ruleRecoveryBase??=liveVault.captureRuleEditBase();
     }
     const candidate=proposedRule();
-    if(!candidate){
-      if(!$('rule-fixed-route').hidden){toast('固定費にする利用先条件を確認してください。');$('rule-fixed-pattern').focus();}
-      else toast('利用先ルールの入力内容を確認してください。');return;
-    }
+    if(!candidate){toast('利用先ルールの入力内容を確認してください。');return;}
     if(candidate.fixedCost&&!fixedRuleEligible(candidate)){
-      toast(candidate.cardId!==null&&!getCard(candidate.cardId)?'対象カードを確認してください。':candidate.patterns?.length?'固定費にする利用先条件を1件選んでください。':fixedRuleKey(candidate).length>240?'固定費の利用先条件が長すぎます。短い条件を指定してください。':'固定費の利用先条件を確認してください。');return;
+      toast(candidate.cardId!==null&&!getCard(candidate.cardId)?'対象カードを確認してください。':fixedRuleKeys(candidate).some(k=>k.length>240)?'固定費の利用先条件が長すぎます。短い条件を指定してください。':'固定費の利用先条件を確認してください。');return;
     }
-    // Preserve only multi-merchant classifications when selecting a single contract.
-    const original=rules().find(r=>r.id===editingRuleId);
-    const split=!!candidate.fixedCost&&!!original&&!original.fixedCost&&!$('rule-fixed-route').hidden;
-    if(split||candidate.fixedCost&&!original){
-      const duplicate=rules().find(r=>r.id!==editingRuleId&&fixedRuleEligible(r)&&r.mode===candidate.mode&&fixedRuleKey(r)===fixedRuleKey(candidate));
+    if(candidate.fixedCost&&!editingRuleId){
+      const keys=fixedRuleKeys(candidate);
+      const duplicate=rules().find(r=>r.mode===candidate.mode&&fixedRuleKeys(r).some(k=>keys.includes(k)));
       if(duplicate){toast('同じ対象カード・利用先条件のルールは登録済みです。一覧の該当ルールから固定費を設定してください。');return;}
     }
-    if(candidate.fixedCost&&rules().some(r=>r.id!==editingRuleId&&r.fixedCost&&(fixedRuleKey(r)===fixedRuleKey(candidate)||fixedRulesOverlap(r,candidate)))){toast('固定費の利用先条件が重複しています。登録済みルールを確認してください。');return;}
-    if(split){splitRuleId??=crypto.randomUUID();candidate.id=splitRuleId;}
-    else if(!editingRuleId){editingRuleId=crypto.randomUUID();candidate.id=editingRuleId;}
+    if(candidate.fixedCost&&rules().some(r=>r.id!==editingRuleId&&r.fixedCost&&fixedRulesOverlap(r,candidate))){toast('固定費の利用先条件が重複しています。登録済みルールを確認してください。');return;}
+    if(!editingRuleId){editingRuleId=crypto.randomUUID();candidate.id=editingRuleId;}
     void saveRule(candidate,true);
   });
 }

@@ -88,7 +88,10 @@ test('v2 encrypted rule round-trip, no amount, duplicate fixed keys rejected',as
   assert.throws(()=>validateRules({...doc,rules:[r,{...r,id:'synthetic-other'}]}));
   assert.equal(validateRules({...doc,rules:[{...r,cardId:null}]}).format,'finance-merchant-rules-v4');
   assert.throws(()=>validateRules({...doc,rules:[{...r,mode:'regex'}]}));
-  assert.throws(()=>validateRules({...doc,rules:[{...r,patterns:['OTHER']}]}));
+  const multi=validateRules({...doc,rules:[{...r,patterns:['OTHER']}]});
+  assert.equal(multi.format,'finance-merchant-rules-v6');
+  assert.deepEqual(await decryptRules(await encryptRules(multi,key,salt),key,salt),multi);
+  assert.throws(()=>validateRules({...doc,rules:[...multi.rules,rule({id:'second-rule',pattern:'other'})]}),/重複/);
   assert.equal(validateRules({...doc,rules:[{...r,mode:'contains'}]}).format,'finance-merchant-rules-v3');
 });
 test('weekly recurring prices accept separate usage days, not ambiguous same-day charges',()=>{
@@ -319,8 +322,8 @@ test('correcting a dated exact predicate to a prefix preserves the contract and 
 
 test('prefix fixed-cost estimates skip an observed usage cycle even when the issuer suffix changes',()=>{
  const assets=emptyAssets();assets.cardDebitAccounts={'smbc-nl':'rakuten-bank'};assets.cardPreferences={'smbc-nl':{payment:{monthOffset:1,day:27}}};
- const r=rule({mode:'prefix'}),oct=record('2026-10',1500,'smbc-nl','confirmed','SERVICE 10月11日');oct.statement.rows[0].usedOn='2026-10-11';
- const nov=record('2026-11',2000,'smbc-nl','confirmed','SERVICE 11月11日');nov.statement.rows[0].usedOn='2026-11-11';
+ const r=rule({mode:'prefix',patterns:['BILLING']}),oct=record('2026-10',1500,'smbc-nl','confirmed','SERVICE 10月11日');oct.statement.rows[0].usedOn='2026-10-11';
+ const nov=record('2026-11',2000,'smbc-nl','confirmed','BILLING 11月11日');nov.statement.rows[0].usedOn='2026-11-11';
  const projected=fixedCostCalculationAssets(source([oct,nov],[r],assets),today);
  const estimates=estimatedCardFixedBills(projected,[oct,nov],'2026-12-01','2027-01-31');
  assert.equal(estimates.some(x=>x.paymentDate==='2026-12-28'),false);assert.equal(estimates.some(x=>x.paymentDate.startsWith('2027-01')&&x.amount===2000),true);
@@ -518,4 +521,21 @@ test('fixed cost projection reuses an immutable snapshot but never stale setting
   assert.equal(prepareFixedCostCalculation({...s,records:freeze(corrected)},today).views[0].charge.amount,3000);
   const draft=structuredClone(s);prepareFixedCostCalculation(draft,today);draft.records[2].statement.rows[0].amount=3500;draft.records[2].statement.statedTotal=3500;
   assert.equal(prepareFixedCostCalculation(draft,today).views[0].charge.amount,3500);
+});
+
+test('merchant alternatives count each row once and survive card changes',()=>{
+  const r=rule({patterns:['OTHER','OTHER PAY'],mode:'prefix'});
+  const bill=record('2026-10',900,'smbc-nl','confirmed','OTHER PAY 10');
+  const data=source([bill],[r]);
+  assert.equal(fixedCostRuleViews(data,today)[0].charge.amount,900);
+  const next={...r,cardId:'amazon'};
+  next.fixedCost=editRuleFixedDraft(next,r.fixedCost,'smbc-nl|service','active','monthly',today,data,'prefix',['smbc-nl|other','smbc-nl|other pay']);
+  const restored=validateRules({...emptyRules(),rules:[next]}).rules;
+  assert.equal(fixedCostRuleViews(source([bill],restored),today)[0].charge.previousRoute,true);
+  bill.statement.rows.push({id:'second',usedOn:'2026-09-29',amount:600,merchant:'SERVICE'});
+  bill.statement.statedTotal=1500;
+  const usage=rule({...r,fixedCost:{...r.fixedCost,aggregation:'usage'}});
+  const month=fixedCostRuleViews(source([bill],[usage]),today)[0].usage.months.at(-1);
+  assert.equal(month.count,2);
+  assert.equal(month.amount,1500);
 });

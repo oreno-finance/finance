@@ -4362,7 +4362,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const fixed={...rule,id:'saved-fixed-rule',pattern:'FIXED SHOP',fixedCost:{frequency:'monthly',state:'active',startOn:'2026-01-01'}};
                       const assets=emptyAssets();assets.fixedCosts=[{id:'legacy-fixed-demo',name:'Legacy',payment:'card',cardId:'smbc-nl',merchantKey:'smbc-nl|legacy shop',startOn:'2026-01-01',endOn:null,frequency:'monthly',pauses:[]}];
                       const records=[{id:'history',statement:{cardId:'smbc-nl',billingMonth:'2026-11',rows:[{merchant:'HISTORY SHOP',usedOn:'2026-11-20',amount:100},{merchant:'MULTI SHOP',usedOn:'2026-11-20',amount:200}]}},{id:'history2',statement:{cardId:'recruit-jcb',billingMonth:'2026-11',rows:[{merchant:'MULTI SHOP',usedOn:'2026-11-19',amount:300}]}}];
-                      const rules=[rule,fixed,{...rule,id:'saved-multi-rule',pattern:'MULTI SHOP',cardId:null},{...rule,id:'saved-exact-rule',pattern:'EXACT SHOP'}];financeImportTest.rulesPicker(records,rules,{assets,rules,records:[]});
+                      const rules=[rule,fixed,{...rule,id:'saved-multi-rule',pattern:'MULTI SHOP',patterns:['SECOND SHOP'],cardId:null},{...rule,id:'saved-exact-rule',pattern:'EXACT SHOP'}];financeImportTest.rulesPicker(records,rules,{assets,rules,records:[]});
                       document.documentElement.dataset.theme=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
                     }''')
                     state=lambda:page.evaluate('ruleFixture.state()')
@@ -4403,7 +4403,7 @@ export function fixtureMicrosoft(instance, user, id){
                     # Enable fixed cost on an existing all-card rule without creating another rule.
                     page.locator('.rules-item').filter(has_text='HISTORY SHOP').get_by_role('button',name='編集').click()
                     page.locator('#rule-fixed-cost').check()
-                    self.assertTrue(page.locator('#rule-fixed-route').is_hidden());self.assertEqual(page.locator('#rule-card').input_value(),'');self.assertEqual(page.locator('#rule-fixed-card').count(),0)
+                    self.assertEqual(page.locator('#rule-card').input_value(),'');self.assertEqual(page.locator('#rule-fixed-card').count(),0)
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===6')
                     matches=[r for r in state()['registered'] if r['pattern']=='HISTORY SHOP'];self.assertEqual(len(matches),1)
                     self.assertEqual({k:v for k,v in matches[0].items() if k!='fixedCost'},history);self.assertTrue(matches[0]['fixedCost'])
@@ -4413,12 +4413,21 @@ export function fixtureMicrosoft(instance, user, id){
                     saved=next(r for r in state()['registered'] if r['id']=='saved-ordinary-rule');self.assertEqual(saved['mode'],'contains');self.assertIsNone(saved['cardId']);self.assertTrue(saved['fixedCost'])
                     # Explicit single-card scope still works.
                     page.locator('.rules-item').filter(has_text='EXACT SHOP').get_by_role('button',name='編集').click();page.locator('#rule-fixed-cost').check()
-                    self.assertTrue(page.locator('#rule-fixed-route').is_hidden());page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===8')
+                    page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===8')
                     self.assertTrue(next(r for r in state()['registered'] if r['id']=='saved-exact-rule')['fixedCost']);self.assertEqual(len([r for r in state()['registered'] if r['pattern']=='EXACT SHOP']),1)
                     # Multiple observed cards do not force an artificial card-specific rule.
                     page.locator('.rules-item').filter(has_text='MULTI SHOP').get_by_role('button',name='編集').click();page.locator('#rule-fixed-cost').check()
-                    self.assertTrue(page.locator('#rule-fixed-route').is_hidden());page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===9')
-                    multi=[r for r in state()['registered'] if r['pattern']=='MULTI SHOP'];self.assertEqual(len(multi),1);self.assertIsNone(multi[0]['cardId']);self.assertTrue(multi[0]['fixedCost'])
+                    self.assertEqual(page.locator('#rule-fixed-route').count(),0)
+                    self.assertEqual(page.locator('[data-rule-alternative]').input_value(),'SECOND SHOP')
+                    page.locator('#rule-fixed-aggregation').select_option('usage')
+                    page.locator('#rule-save').click()
+                    page.wait_for_function('ruleFixture.state().ruleWrites===9')
+                    multi=[r for r in state()['registered'] if r['pattern']=='MULTI SHOP']
+                    self.assertEqual(len(multi),1)
+                    self.assertIsNone(multi[0]['cardId'])
+                    self.assertEqual(multi[0]['id'],'saved-multi-rule')
+                    self.assertEqual(multi[0]['patterns'],['SECOND SHOP'])
+                    self.assertEqual(multi[0]['fixedCost']['aggregation'],'usage')
                     # One palette for creation; existing rows stay compact with a native select and live swatch.
                     page.locator('#rules-category-jump').click();dialog=page.locator('#categories-dialog');new=dialog.locator('#rules-category-color-picker')
                     self.assertEqual(new.get_by_role('button').count(),12);self.assertEqual(new.locator('details,summary,select').count(),0)
@@ -4467,7 +4476,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate("ruleFixture.openFixed('dated-fixed-demo')");expect(page.locator('#rule-back-fixed-costs')).to_be_visible()
                     page.locator('#rule-pattern').fill('SERVICE');self.choose_rule_match_mode(page,'prefix')
                     page.locator('#rule-display-name').fill('サービス')
-                    self.assertTrue(page.locator('#rule-fixed-cost').is_checked());self.assertTrue(page.locator('#rule-fixed-route').is_hidden())
+                    self.assertTrue(page.locator('#rule-fixed-cost').is_checked())
                     self.assertIn('1,500',page.locator('#rule-history-evidence').inner_text())
                     self.assertNotIn('v2.6.0以降',page.locator('#rule-history-evidence').inner_text())
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===1');expect(page.locator('#subscriptions-view')).to_be_visible()
@@ -4480,7 +4489,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate("ruleFixture.openFixed('dated-fixed-demo')");expect(page.locator('#rule-back-fixed-costs')).to_be_visible();page.locator('#rule-fixed-cost').uncheck();page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===3')
                     after=page.evaluate('ruleFixture.state().registered[0]');self.assertEqual(after,{k:v for k,v in saved.items() if k!='fixedCost'})
                     page.evaluate("ruleFixture.view('rules')");page.locator('.rules-item').filter(has_text='サービス').get_by_role('button',name='編集').click();expect(page.locator('#rule-pattern')).to_have_value('SERVICE');page.locator('#rule-fixed-cost').check()
-                    self.assertTrue(page.locator('#rule-fixed-route').is_hidden());self.choose_rule_match_mode(page,'contains')
+                    self.choose_rule_match_mode(page,'contains')
                     page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===4')
                     partial=page.evaluate('ruleFixture.state().registered');self.assertEqual(len(partial),1);self.assertEqual(partial[0]['mode'],'contains');self.assertEqual(partial[0]['pattern'],'SERVICE');self.assertEqual(partial[0]['id'],saved['id']);self.assertTrue(partial[0].get('fixedCost'))
                     page.evaluate("ruleFixture.openFixed('dated-fixed-demo')");page.locator('#rule-card').select_option('');page.locator('#rule-save').click();page.wait_for_function('ruleFixture.state().ruleWrites===5')
@@ -6437,6 +6446,7 @@ CRITICAL = ['FixtureMarkupTests'] + ['FinanceBrowserTests.' + name for name in (
     'test_polish_dashboard_coverage_and_report_preview',
     'test_analysis_partial_totals_match_annual_comparison',
     'test_future_nisa_schedule_and_card_rule_lifecycle',
+    'test_merchant_rule_save_original_names_and_category_palette',
     'test_fixed_cost_editor_modes_and_account_separation',
     'test_payroll_direct_annual_read_and_cutover',
     'test_payroll_revocation_and_late_results',
