@@ -17,7 +17,7 @@ const GENERATION_NAME=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export class GraphError extends Error {
   constructor(public readonly status: number, public readonly code: string) {
-    super(`OneDrive APIエラー (${status}${code ? ` / ${code}` : ''})。権限・接続・アカウントを確認してください。`);
+    super(status===429?'OneDriveが通信を一時的に制限しています。しばらく待ってから再試行してください。':`OneDrive APIエラー (${status}${code ? ` / ${code}` : ''})。権限・接続・アカウントを確認してください。`);
   }
 }
 
@@ -43,11 +43,11 @@ export class GraphWriteTimeoutError extends Error {
  * No lease expiry: a suspended tab must never regain permission after expiry. */
 const MUTATION_LOCK_NAME='finance-operation-lock';
 /** Honor an explicit throttling response, without replaying an ambiguous write. */
-function throttlingDelay(response:Response,attempt:number):number|null {
-  const value=response.headers.get('Retry-After');
-  const delay=value===null?1000*2**attempt:/^\d+$/.test(value)?Number(value)*1000:Date.parse(value)-Date.now();
-  if(!Number.isFinite(delay)||delay>60000)return null;
-  return Math.max(0,delay);
+function throttlingDelay(response:Response,attempt:number,limit=60000):number|null {
+  const value=response.headers.get('Retry-After')?.trim()??'';
+  const delay=/^\d+$/.test(value)?Number(value)*1000:Date.parse(value)-Date.now();
+  if(!Number.isFinite(delay)||delay<0)return 1000*2**attempt;
+  return delay>limit?null:delay;
 }
 const wait=(ms:number)=>ms>0?new Promise<void>(resolve=>setTimeout(resolve,ms)):Promise.resolve();
 // Only explicit contention is retried; normal operations incur no delay or extra request.
@@ -367,15 +367,23 @@ export class OneDriveTestClient {
       });
     });
   }
+  // Pause other reads on this client while Graph limits traffic. Lock release
+  // and unrelated write recovery must remain possible.
+  private resumeReadsAt=0;
   private async graph(path: string, init: RequestInit = {}, allowNotModified = false,lockRequest=false,nonCommitting=false,requestGuard:()=>void=()=>{}): Promise<Response> {
     return traceFinanceOperation('onedrive',async()=>{
     const method=(init.method??'GET').toUpperCase();
+    const readDeadline=Date.now()+120000;
     let sent=false,sentToken:string|undefined;
     const request=async(forceRefresh=false,rejectedToken?:string):Promise<Response>=>{
       // An old client remains usable after the access token expires; MSAL owns
       // every token's lifetime. Never hold a bearer token inside this client.
       sent=false;requestGuard();
       if(method!=='GET'&&!lockRequest)this.checkMutationGuard();
+      while(method==='GET'&&this.resumeReadsAt>Date.now()){
+        if(this.resumeReadsAt>readDeadline)throw new GraphError(429,'activityLimitReached');
+        await wait(this.resumeReadsAt-Date.now());requestGuard();
+      }
       const token=typeof this.tokenSource==='string'
         ? this.tokenSource : await this.tokenSource(forceRefresh,rejectedToken);
       requestGuard();if(method!=='GET'&&!lockRequest)this.checkMutationGuard();
@@ -393,19 +401,23 @@ export class OneDriveTestClient {
       try{return await request();}catch(error){if(sent&&method!=='GET'&&!lockRequest&&!nonCommitting)this.markMutationUncertain();throw error;}
     };
     response=await send();
-    // 429 is an explicit throttling rejection. Honor Retry-After; never replay
-    // ambiguous 408/5xx or transport failures for a data write.
-    for(let attempt=0;attempt<3&&(response.status===429||(method==='GET'&&response.status===503));attempt++){
-      const delay=response.status===429?throttlingDelay(response,attempt):200*(attempt+1);
-      if(delay===null)break;
+    let refreshed=false;
+    for(let attempt=0;;){
+      if(response.status===401&&method==='GET'&&!refreshed&&typeof this.tokenSource!=='string'){
+        refreshed=true;countFinanceRetry();response=await request(true,sentToken);
+        continue;
+      }
+      const limited=response.status===429;
+      if(!limited&&!(method==='GET'&&response.status===503))break;
+      // Only reads get a longer recovery window. A write may be retried
+      // solely on explicit rejection, never on an ambiguous 408/5xx.
+      const delay=limited?throttlingDelay(response,attempt,method==='GET'?Number.MAX_SAFE_INTEGER:60000):200*(attempt+1);
+      if(limited&&delay!==null)this.resumeReadsAt=Math.max(this.resumeReadsAt,Date.now()+delay);
+      if(delay===null||(limited&&method==='GET'&&this.resumeReadsAt>readDeadline)||attempt>=(limited&&method==='GET'?4:3))break;
+      attempt++;
       await wait(delay);countFinanceRetry();response=await send();
     }
     if(!lockRequest&&!nonCommitting&&method!=='GET'&&(response.status===408||response.status>=500))this.markMutationUncertain();
-    // One read-only 401 recovery is safe. Never replay writes, upload-session
-    // creation, chunk uploads, or any uncertain operation after a 401.
-    if(response.status===401&&method==='GET'&&typeof this.tokenSource!=='string'){
-      countFinanceRetry();response=await request(true,sentToken);
-    }
     if(response.status===401)this.onUnauthorized?.();
     if (!response.ok && !(allowNotModified && response.status === 304)) {
       let code = '';
@@ -445,6 +457,7 @@ export class OneDriveTestClient {
             const delay=throttlingDelay(response,attempt);
             if(delay!==null){try{await response.body?.cancel();}catch{/* no retry body is needed */}return {delay};}
           }
+          if(response.status===429)throw new GraphError(429,'throttled');
           if(!response.ok)throw new Error(`OneDriveからの取得に失敗しました (HTTP ${response.status})。`);
           return {bytes:await this.readResponseBytes(response,maxBytes)};
         },timeoutMs);

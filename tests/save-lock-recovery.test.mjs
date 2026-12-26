@@ -381,3 +381,45 @@ test('refresh recovery never deletes successors, uncertain writes or active lock
    assert.ok(s.marker);assert.equal(s.deleteCalls,before+(mode==='failed'?1:0));
  }
 });
+
+test('残高照合の索引429は未確認のまま解除し、回復後に確認状態だけを一度保存する',async()=>{
+ const {s,api,vault}=await writerUpgradeFixture();
+ await vault.addBalanceSnapshots([1,2].map(n=>({id:id(n),accountId:'rakuten-bank',balance:50000-n*1000,observedAt:'2026-11-0'+n+'T01:30:00.000Z'})));
+ const [prev,latest]=vault.assetSettings().snapshots;
+ const accept=()=>vault.acceptBalanceReconciliation(latest,prev,49000);
+ const http=api.http,before=s.chunkCalls;
+ let reads=0;
+ api.http=async(url,init)=>{
+  if(url.endsWith('/index.enc')&&++reads<=9)
+   return Response.json({error:{code:'activityLimitReached'}},{status:429,headers:{'Retry-After':'0'}});
+  return http(url,init);
+ };
+ await assert.rejects(accept(),error=>error instanceof CloudEditCancelledError&&/通信を一時的に制限/.test(error.message)&&!/現行世代|アカウント/.test(error.message));
+ assert.equal(reads,5);
+ assert.equal(s.marker,null);
+ assert.equal(s.chunkCalls,before);
+ assert.deepEqual(vault.assetSettings().snapshots,[prev,latest]);
+ await accept();
+ assert.equal(reads,10);
+ assert.equal(s.chunkCalls,before+1);
+ assert.equal(s.marker,null);
+ assert.deepEqual(vault.assetSettings().snapshots[1].reconciliationAcceptance,{previousId:prev.id,predicted:49000,actual:48000});
+});
+
+test('認証更新後の429でも再認証を繰り返さず読み取りを再試行する',async()=>{
+ const statuses=[401,429,200],refresh=[];
+ const api=new OneDriveTestClient(async force=>{refresh.push(force);return 'fixture';},
+  async()=>new Response('{}',{status:statuses.shift(),headers:{'Retry-After':'0'}}));
+ assert.equal((await api.graph('/fixture')).status,200);
+ assert.deepEqual(refresh,[false,true,false]);
+});
+
+test('長時間の通信制限では待機上限で終了し、別の読み取りも期限前に送らない',async()=>{
+ let calls=0;
+ const api=new OneDriveTestClient('fixture',async()=>{
+  calls++;
+  return Response.json({error:{code:'activityLimitReached'}},{status:429,headers:{'Retry-After':'300'}});
+ });
+ for(const path of ['/fixture','/other'])await assert.rejects(api.graph(path),e=>e instanceof GraphError&&e.status===429);
+ assert.equal(calls,1);
+});

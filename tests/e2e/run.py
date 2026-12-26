@@ -1364,7 +1364,13 @@ export function fixtureMicrosoft(instance, user, id){
                       const data=emptyAssets();let unlocked=false,loading=false;
                       data.snapshots=[{id:'old-fixture',accountId:'rakuten-bank',balance:50000,observedAt:'2025-11-01T12:00:00Z'}, {id:'new-fixture',accountId:'rakuten-bank',balance:46500,observedAt:'2025-11-10T12:00:00Z'}, {id:'nisa-old-fixture',accountId:'nisa',balance:100000,observedAt:'2025-11-01T12:00:00Z'}, {id:'nisa-new-fixture',accountId:'nisa',balance:110000,observedAt:'2025-11-10T12:00:00Z'}];
                       data.oneTime=[{id:'done-fixture',name:'確認日の引落',date:'2025-11-10',kind:'expense',status:'done',amount:2500,fromAccountId:'rakuten-bank',toAccountId:null}, {id:'pending-fixture',name:'未確認の入金',date:'2025-11-10',kind:'income',status:'planned',amount:1000,fromAccountId:null,toAccountId:'rakuten-bank'}];
-                      const vault={get unlocked(){return unlocked;},hasCompleteRecords:false,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>{throw Error("unexpected full read");},async acceptBalanceReconciliation(latest,previous,predicted){const item=data.snapshots.find(x=>x.id===latest.id);item.reconciliationAcceptance={previousId:previous.id,predicted,actual:latest.balance};}};
+                      const vault={get unlocked(){return unlocked;},hasCompleteRecords:false,assetSettings:()=>structuredClone(data),merchantRules:()=>[],fixedCostMigrations:()=>[],readonlyRecords:()=>{throw Error("unexpected full read");},async acceptBalanceReconciliation(latest,previous,predicted){
+                        if(window.rejectOnce){
+                          window.rejectOnce=false;
+                          const {GraphError}=await import('finance-fixture/cloud/onedrive-api.js');
+                          throw new GraphError(429,'activityLimitReached');
+                        }
+                        const item=data.snapshots.find(x=>x.id===latest.id);item.reconciliationAcceptance={previousId:previous.id,predicted,actual:latest.balance};}};
                       for(const node of document.querySelectorAll('.workspace .content > :is(section,div)[id]'))node.classList.toggle('hidden',node.id!=='assets-page');
                       const cached={assets:structuredClone(data),rules:{rules:[]},payrollConfigured:false};let showCache=true,reconciliationAvailable=true;
                       const ui=initAssetsSettings(()=>vault,()=>[],()=>{},()=>{},()=>{},()=>loading?{source:null,status:'年度明細を取得中…'}:{source:{records:[]},reconciliationAvailable},()=>!unlocked&&showCache?cached:null);ui.render();
@@ -1395,8 +1401,15 @@ export function fixtureMicrosoft(instance, user, id){
                         page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
                         self.assertTrue(rows.evaluate_all('nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1&&n.firstElementChild.getBoundingClientRect().right<=n.lastElementChild.getBoundingClientRect().left+1)'))
                     page.evaluate('reconTest.render()');self.assertTrue(ledger.locator('.assets-reconcile-ledger').is_visible())
-                    card.get_by_role('button',name='確認済みとする').click()
                     from playwright.sync_api import expect
+                    page.evaluate('window.rejectOnce=true')
+                    accept=card.get_by_role('button',name='確認済みとする')
+                    accept.click()
+                    status=page.locator('#toast .activity-message')
+                    expect(status).to_contain_text('通信を一時的に制限')
+                    expect(status).not_to_contain_text('アカウント')
+                    expect(accept).to_be_enabled()
+                    accept.click()
                     expect(card).to_have_count(0)
                     page.evaluate('reconTest.render()');expect(card).to_have_count(0)
                     page.evaluate('reconTest.changeExpense(3500)');expect(card).to_have_count(0)
