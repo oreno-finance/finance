@@ -42,6 +42,8 @@ test('merchant drill-down uses current merchant display alias, including row ove
   assert.deepEqual(ids(analysisDrilldownMatches(s,request(['2026-11'],'merchant','CLOUD'))),[]);
 });
 test('unclassified filter does not include categorized transactions',()=>{
+  assert.deepEqual(ids(analysisDrilldownMatches(batch(),request(['2026-11'],'card','smbc-nl'),undefined,true)),[['a',['r3']]]);
+  assert.deepEqual(ids(analysisDrilldownMatches(batch(),request(['2026-11'],'category','__unclassified'),undefined,false)),[['a',['r1','r2','r3']],['c',['r5']]]);
   assert.deepEqual(ids(analysisDrilldownMatches(batch(),request(['2026-11'],'category','__unclassified'))),[['a',['r3']]]);
 });
 test('NISA card row remains in card amount but excluded from merchant/category drill-down',()=>{

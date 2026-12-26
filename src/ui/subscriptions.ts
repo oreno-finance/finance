@@ -465,7 +465,6 @@ export function initSubscriptions(deps:Deps):SubscriptionsUi {
       row.append(label,el('td','',yen(subtotal.total)),el('td','',yen(subtotal.total*12)));body.append(row);
     }
     table.append(body);metrics.append(table);root!.append(metrics);
-    if(unknown)root!.append(el('p','subscriptions-muted',`金額未取得・照合不可の固定費 ${unknown}件は換算額と残高予測に含まれません。`));
     const toolbar=el('div','fixed-cost-toolbar');const tabs=el('div','subscriptions-tabs');
     const decisions=source.assets.cardRecurringDecisions??{};
     const pending=pendingCardSubscriptions(source);

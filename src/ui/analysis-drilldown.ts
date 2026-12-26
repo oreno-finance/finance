@@ -29,7 +29,7 @@ export function validateAnalysisDrilldown(request: AnalysisDrilldown): void {
 /** Remote record ID => original row IDs. A record with no matching rows is absent.
  * Invalid/duplicate statements are excluded exactly as in monthlyReport. */
 export function analysisDrilldownMatches(source: MonthlySource, request: AnalysisDrilldown,
-  reports?:ReadonlyMap<string,MonthlyReport>): Map<string, Set<string>> {
+  reports?:ReadonlyMap<string,MonthlyReport>, unclassifiedOnly=request.dimension==='category'&&request.value==='__unclassified'): Map<string, Set<string>> {
   validateAnalysisDrilldown(request);
   const prepared=reports?null:prepareMonthlyReports(source.records);
   const result = new Map<string, Set<string>>();
@@ -43,12 +43,15 @@ export function analysisDrilldownMatches(source: MonthlySource, request: Analysi
       const statement = record.statement;
       for (const row of statement.rows) {
         const nisa=isNisaCardRow(row, statement, source.assets);
-        if (request.dimension !== 'card' && nisa && request.value !== '__nisa') continue;
-        if (request.dimension === 'category') {
+        const allCategories=request.dimension==='category'&&request.value==='__unclassified'&&!unclassifiedOnly;
+        if (!allCategories&&request.dimension !== 'card' && nisa && request.value !== '__nisa') continue;
+        if (request.dimension === 'category'&&request.value!=='__unclassified'||unclassifiedOnly) {
           const resolved = nisa?'__nisa':matchingRule(row.merchant, statement.cardId, source.rules)?.categoryId;
           const categoryId = nisa?'__nisa':source.categories.some(c => c.id === resolved) ? resolved : '__unclassified';
-          if (categoryId !== request.value) continue;
-        } else if (request.dimension === 'merchant' &&
+          if(unclassifiedOnly&&categoryId!=='__unclassified')continue;
+          if(request.dimension==='category'&&categoryId!==request.value)continue;
+        }
+        if (request.dimension === 'merchant' &&
           displayMerchant(row.merchant, statement.cardId, source.rules, row.merchantOverride) !== request.value) {
           continue;
         }

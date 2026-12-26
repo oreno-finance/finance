@@ -93,7 +93,7 @@ test('recent merchant picker groups issuer names across cards, preserves latest 
   assert.equal(recentMerchants(crossYear.slice(1),{period:'2026-11',rules:[{...rule,pattern:'different'}]})[0].partiallyRegistered,false);
 
 });
-test('recent merchant picker excludes registered scopes regardless of category or enabled state',()=>{
+test('recent merchants distinguish covered scopes and keep uncovered cards selectable',()=>{
   const row=merchant=>({merchant,usedOn:'2026-11-20',amount:100});
   const statements=[{cardId:'amazon',rows:['NO RULE','NO CATEGORY','LEGACY','CLASSIFIED','DISABLED','MIXED','OVERRIDE','ALTERNATIVE'].map(row)},
     {cardId:'recruit-jcb',rows:[row('MIXED')]}];
@@ -104,6 +104,9 @@ test('recent merchant picker excludes registered scopes regardless of category o
   assert.deepEqual(names({}),['MIXED','NO RULE']);
   assert.deepEqual(names({cardId:'amazon'}),['NO RULE']);
   assert.deepEqual(names({cardId:'recruit-jcb'}),['MIXED']);
+  const picker=recentMerchants(statements,{rules,includeRegistered:true});
+  assert.equal(picker.find(x=>x.merchant==='ALTERNATIVE').registered,true);
+  assert.deepEqual(picker.filter(x=>x.merchant==='MIXED').map(x=>[x.cardId,!!x.registered]),[['amazon',true],['recruit-jcb',false]]);
   const mixed=recentMerchants(statements,{rules}).find(x=>x.merchant==='MIXED');
   assert.equal(mixed.cardId,'recruit-jcb');assert.equal(mixed.count,1);assert.equal(mixed.partiallyRegistered,true);
 });
