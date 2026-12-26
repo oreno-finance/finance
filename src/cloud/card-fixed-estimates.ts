@@ -7,7 +7,7 @@ import {cardDebitAccountOnDay,DEFAULT_MIZUHO_PLAN,cardRecurringKey,type AssetsDo
 import {mizuhoTransferForBill,type MizuhoPlannedTransfer} from './mizuho-transfer.js';
 import {confirmedRecords} from '../importers/batch-policy.js';
 import type {CloudRecord} from './merge.js';
-import {cardForecastPriceOnDay,cardForecastMatchMode,fixedCostOccurrences,pausedOnDay,type PausePeriod,type CostFrequency} from '../fixed-costs/contracts.js';
+import {cardForecastPriceOnDay,cardForecastKeys,cardForecastMatchMode,fixedCostOccurrences,pausedOnDay,type PausePeriod,type CostFrequency} from '../fixed-costs/contracts.js';
 import {cardPaymentDate,paymentTimingForMonth, type CardPaymentTiming} from '../importers/payment-date.js';
 import {CARDS,statementPeriod} from '../models/types.js';
 
@@ -65,10 +65,13 @@ export function cardFixedForecast(doc:AssetsDocument,records:readonly CloudRecor
   const exact=new Map<string,WatchedRoute[]>(),broad=new Map<string,WatchedRoute[]>();
   for(const contract of contracts){
     if(!contract.merchantKey||!contract.cardId)continue;
-    const mode=cardForecastMatchMode(contract),allCards=contract.merchantKey.startsWith('null|'),lookup=mode==='exact'&&!allCards?exact:broad,lookupKey=allCards?'null':mode==='exact'?contract.merchantKey:contract.cardId;
-    const routes=lookup.get(lookupKey)??[];
-    if(!routes.some(r=>r.key===contract.merchantKey&&r.mode===mode&&r.frequency===contract.frequency))routes.push({key:contract.merchantKey,mode,frequency:contract.frequency});
-    lookup.set(lookupKey,routes);
+    const mode=cardForecastMatchMode(contract);
+    for(const key of cardForecastKeys(contract)){
+      const allCards=key.startsWith('null|'),lookup=mode==='exact'&&!allCards?exact:broad,lookupKey=allCards?'null':mode==='exact'?key:contract.cardId;
+      const routes=lookup.get(lookupKey)??[];
+      if(!routes.some(r=>r.key===key&&r.mode===mode&&r.frequency===contract.frequency))routes.push({key,mode,frequency:contract.frequency});
+      lookup.set(lookupKey,routes);
+    }
   }
   const verified=confirmedRecords(records);
   const observedCycles=new Map<string,Set<string>>();
@@ -104,8 +107,10 @@ export function cardFixedForecast(doc:AssetsDocument,records:readonly CloudRecor
       for(const occurrence of fixedCostOccurrences(m,[contract])){
         // A known usage cycle already appears in a verified statement. A changed
         // payment schedule must not create another estimated debit for that cycle.
-        const known=contract.merchantKey?observedCycles.get(JSON.stringify([contract.merchantKey,cardForecastMatchMode(contract),contract.frequency,usageCycle(occurrence.date,contract.frequency)])):undefined;
-        if(known&&[...known].some(day=>day>=contract.startOn&&(!contract.endOn||day<=contract.endOn)))continue;
+        if(cardForecastKeys(contract).some(key=>{
+          const known=observedCycles.get(JSON.stringify([key,cardForecastMatchMode(contract),contract.frequency,usageCycle(occurrence.date,contract.frequency)]));
+          return known&&[...known].some(day=>day>=contract.startOn&&(!contract.endOn||day<=contract.endOn));
+        }))continue;
         const amount=cardForecastPriceOnDay(contract,occurrence.date);
         if(amount===null)continue;
         if(!due){if(amount>0)unknown(contract.cardId,m);continue;}

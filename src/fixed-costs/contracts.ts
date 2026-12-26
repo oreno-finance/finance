@@ -93,9 +93,11 @@ export function priceOnDay(pricing:readonly PriceChange[],day:string,defaultAmou
 /** Transient card-price evidence. Never serialized as contract pricing. */
 const cardForecastPrices=new WeakMap<FixedCostEntry,PriceChange>();
 const cardForecastModes=new WeakMap<FixedCostEntry,MatchMode>();
+const forecastKeys=new WeakMap<FixedCostEntry,string[]>();
+export function cardForecastKeys(item:FixedCostEntry):string[]{return forecastKeys.get(item)??(item.merchantKey?[item.merchantKey]:[]);}
 export function cardForecastMatchMode(item:FixedCostEntry):MatchMode{return cardForecastModes.get(item)??'exact';}
-export function withCardForecastPrice(item:FixedCostEntry,evidence:PriceChange,mode:MatchMode='exact'):FixedCostEntry {
-  const view={...item};cardForecastPrices.set(view,evidence);cardForecastModes.set(view,mode);return view;
+export function withCardForecastPrice(item:FixedCostEntry,evidence:PriceChange,mode:MatchMode='exact',keys?:string[]):FixedCostEntry {
+  const view={...item};cardForecastPrices.set(view,evidence);cardForecastModes.set(view,mode);if(keys)forecastKeys.set(view,keys);return view;
 }
 export function cardForecastPriceOnDay(item:FixedCostEntry,day:string):number|null {
   const evidence=cardForecastPrices.get(item);

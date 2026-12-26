@@ -1,5 +1,5 @@
 /** Read-only projection from encrypted rule metadata and confirmed card rows. */
-import {fixedRuleKey, fixedRuleEligible, fixedRuleMatchesKey, fixedRouteMatchesKey, matchingRule, sortedRules, type MatchMode, type MerchantRule, type RuleFixedCost} from '../cloud/merchant-rules.js';
+import {fixedRuleKey, fixedRuleKeys, previousKeys, fixedRuleEligible, fixedRuleMatchesKey, fixedRouteMatchesKey, matchingRule, sortedRules, type MatchMode, type MerchantRule, type RuleFixedCost} from '../cloud/merchant-rules.js';
 import {confirmedRecords} from '../importers/batch-policy.js';
 import {statementPeriod} from '../models/types.js';
 import {changePeriod} from '../summary/monthly-summary.js';
@@ -18,14 +18,14 @@ export function latestFixedEvidence(rows:readonly Charge[],frequency:CostFrequen
   const peers=sorted.filter(r=>frequency==='weekly'?r.usedOn===latest.usedOn:frequency==='yearly'?r.usedOn.slice(0,4)===latest.usedOn.slice(0,4):r.usedOn.slice(0,7)===latest.usedOn.slice(0,7));
   return latest.amount>0&&peers.length===1?latest:null;
 }
-function routeEvidence(evidence:Map<string,Charge[]>,key:string,mode:MatchMode):{key:string;row:Charge}[] {
-  if(mode==='exact'&&!key.startsWith('null|'))return (evidence.get(key)??[]).map(row=>({key,row}));
-  return [...evidence].flatMap(([actual,rows])=>fixedRouteMatchesKey(key,mode,actual)?rows.map(row=>({key:actual,row})):[]);
+function routeEvidence(evidence:Map<string,Charge[]>,keys:string[],mode:MatchMode):{key:string;row:Charge}[] {
+  if(mode==='exact'&&!keys[0]!.startsWith('null|'))return keys.flatMap(key=>(evidence.get(key)??[]).map(row=>({key,row})));
+  return [...evidence].flatMap(([actual,rows])=>keys.some(key=>fixedRouteMatchesKey(key,mode,actual))?rows.map(row=>({key:actual,row})):[]);
 }
 export function ruleFixedCharge(source:MonthlySource,rule:MerchantRule,today:string,evidence=fixedCostEvidence(source,today)):Charge|null {
   const fixed=rule.fixedCost;if(!fixed)return null;
   const history=fixed.previous??[];
-  const current=(fixed.endOn&&fixed.endOn<fixed.startOn?[]:routeEvidence(evidence,fixedRuleKey(rule),rule.mode)).filter(({row:r})=>(!history.length||r.usedOn>=fixed.startOn)&&(!fixed.endOn||r.usedOn<=fixed.endOn)&&!pausedOnDay(fixed.pauses??[],r.usedOn));
+  const current=(fixed.endOn&&fixed.endOn<fixed.startOn?[]:routeEvidence(evidence,fixedRuleKeys(rule),rule.mode)).filter(({row:r})=>(!history.length||r.usedOn>=fixed.startOn)&&(!fixed.endOn||r.usedOn<=fixed.endOn)&&!pausedOnDay(fixed.pauses??[],r.usedOn));
   if(current.length){
     const charge=latestFixedEvidence(current.map(x=>x.row),fixed.frequency);
     const actual=current.find(x=>x.row===charge);
@@ -38,7 +38,7 @@ export function ruleFixedCharge(source:MonthlySource,rule:MerchantRule,today:str
     const upper=history[i+1]?.through??fixed.startOn;
     // Legacy history stored the change date inclusively. Exclude that boundary
     // rather than using a potentially unrelated observation as a price.
-    const rows=routeEvidence(evidence,previous.key,previous.mode??'exact').filter(({row:r})=>r.usedOn<previous.through&&r.usedOn<upper&&(!lower||r.usedOn>=lower)&&!pausedOnDay(previous.pauses??[],r.usedOn));
+    const rows=routeEvidence(evidence,previousKeys(previous),previous.mode??'exact').filter(({row:r})=>r.usedOn<previous.through&&r.usedOn<upper&&(!lower||r.usedOn>=lower)&&!pausedOnDay(previous.pauses??[],r.usedOn));
     if(rows.length){
       if(rows.some(({key,row})=>source.rules.some(other=>other.id!==rule.id&&ruleOwnsKeyOnDay(other,key,row.usedOn))))return null;
       const charge=latestFixedEvidence(rows.map(x=>x.row),previous.frequency??fixed.frequency);const actual=rows.find(x=>x.row===charge);return charge&&actual?{...charge,cardId:actual.key.slice(0,actual.key.indexOf('|')),merchant:actual.key.slice(actual.key.indexOf('|')+1),previousRoute:true}:null;}
@@ -105,7 +105,7 @@ function ruleOwnsKeyOnDay(rule:MerchantRule,key:string,day:string):boolean {
   const f=rule.fixedCost;if(!f)return false;
   if(f.endOn&&day>f.endOn)return false;
   if(fixedRuleMatchesKey(rule,key)&&day>=f.startOn)return !pausedOnDay(f.pauses??[],day);
-  return (f.previous??[]).some((route,i)=>fixedRouteMatchesKey(route.key,route.mode??'exact',key)&&day>= (route.startOn??f.previous?.[i-1]?.through??'0001-01-01')&&day<route.through&&!pausedOnDay(route.pauses??[],day));
+  return (f.previous??[]).some((route,i)=>previousKeys(route).some(k=>fixedRouteMatchesKey(k,route.mode??'exact',key))&&day>= (route.startOn??f.previous?.[i-1]?.through??'0001-01-01')&&day<route.through&&!pausedOnDay(route.pauses??[],day));
 }
 /** Compare dated card-route intervals, not a permanent ownership of a key.
  * Unknown legacy start/end boundaries remain conservative. */
@@ -113,9 +113,9 @@ export function ruleOverlapsContract(rule:MerchantRule,contract:ContractOrigin):
   const f=rule.fixedCost;if(!f)return false;
   const routes=fixedCostsForCalculation({recurring:'kind' in contract?[contract]:[],fixedCosts:'payment' in contract?[contract]:[]});
   const previous=f.previous??[];
-  const ruleRoutes=[...previous.map((p,i)=>({key:p.key,mode:p.mode??'exact' as MatchMode,start:p.startOn??previous[i-1]?.through??'0001-01-01',endExclusive:p.through})),{key:fixedRuleKey(rule),mode:rule.mode,start:f.startOn,endExclusive:null}];
+  const ruleRoutes=[...previous.map((p,i)=>({keys:previousKeys(p),mode:p.mode??'exact' as MatchMode,start:p.startOn??previous[i-1]?.through??'0001-01-01',endExclusive:p.through})),{keys:fixedRuleKeys(rule),mode:rule.mode,start:f.startOn,endExclusive:null}];
   return routes.some(route=>route.payment==='card'&&!!route.merchantKey&&ruleRoutes.some(r=>{
-    if(!fixedRouteMatchesKey(r.key,r.mode,route.merchantKey!))return false;
+    if(!r.keys.some(k=>fixedRouteMatchesKey(k,r.mode,route.merchantKey!)))return false;
     const lower=route.startOn>r.start?route.startOn:r.start;
     return (!route.endOn||lower<=route.endOn)&&(!f.endOn||lower<=f.endOn)&&(!r.endExclusive||lower<r.endExclusive);
   }));
@@ -155,28 +155,29 @@ function calculateFixedCosts(source:MonthlySource,today:string){
       continue; // Usage estimates are payment-month buckets, never synthetic purchase dates.
     }
     const registered=source.assets.fixedCosts?.find(x=>x.id===f.legacyId);
-    const append=(key:string,mode:MatchMode,startOn:string,endOn:string|null,frequency:CostFrequency,pauses:FixedCostEntry['pauses'],price:Charge)=>{
+    const append=(keys:string[],mode:MatchMode,startOn:string,endOn:string|null,frequency:CostFrequency,pauses:FixedCostEntry['pauses'],price:Charge)=>{
       if(endOn&&endOn<startOn)return;
+      const key=keys[0]!;
       const cardId=key.startsWith('null|')?price.cardId:key.slice(0,key.indexOf('|')),day=Number(price.usedOn.slice(8,10));
       if(!cardId)return;
       fixedCosts.push(withCardForecastPrice({id:f.legacyId??rule.id,name:rule.displayName||rule.pattern,payment:'card',cardId,merchantKey:key,categoryId,
         frequency,dayOfMonth:frequency==='weekly'?null:day,monthOfYear:frequency==='yearly'?Number(price.usedOn.slice(5,7)):null,
         weekday:frequency==='weekly'?new Date(price.usedOn+'T00:00:00Z').getUTCDay():null,startOn,endOn,amount:price.amount,
-        priceKind:'fixed',pricing:registered?.pricing??[],pauses,note:'',updatedAt:'1970-01-01T00:00:00.000Z'},{effectiveOn:price.usedOn,amount:price.amount},mode));
+        priceKind:'fixed',pricing:registered?.pricing??[],pauses,note:'',updatedAt:'1970-01-01T00:00:00.000Z'},{effectiveOn:price.usedOn,amount:price.amount},mode,keys));
     };
     // Undated legacy stops have no trustworthy active interval.
     if(charge&&!(f.state==='ended'&&!f.endOn||f.state==='paused'&&!f.pauses?.some(p=>p.endOn===null)))
-      append(fixedRuleKey(rule),rule.mode,f.startOn,f.endOn??null,f.frequency,f.pauses??[],charge);
+      append(fixedRuleKeys(rule),rule.mode,f.startOn,f.endOn??null,f.frequency,f.pauses??[],charge);
     for(const previous of f.previous??[]){
       // Older histories lack lifecycle information. Never manufacture a past contract.
       if(!previous.startOn||!previous.frequency||!previous.pauses)continue;
       const end=new Date(Date.parse(previous.through+'T00:00:00Z')-86400000).toISOString().slice(0,10);
       const lower=previous.startOn;
-      const candidates=routeEvidence(evidence,previous.key,previous.mode??'exact').filter(({row:r})=>r.usedOn>=lower&&r.usedOn<=end&&!pausedOnDay(previous.pauses!,r.usedOn));
+      const candidates=routeEvidence(evidence,previousKeys(previous),previous.mode??'exact').filter(({row:r})=>r.usedOn>=lower&&r.usedOn<=end&&!pausedOnDay(previous.pauses!,r.usedOn));
       const rawCharge=latestFixedEvidence(candidates.map(x=>x.row),previous.frequency);
       const actual=candidates.find(x=>x.row===rawCharge);
       const oldCharge=rawCharge&&actual?{...rawCharge,cardId:actual.key.slice(0,actual.key.indexOf('|')),merchant:actual.key.slice(actual.key.indexOf('|')+1)}:null;
-      if(oldCharge&&!candidates.some(({key,row})=>source.rules.some(other=>other.id!==rule.id&&ruleOwnsKeyOnDay(other,key,row.usedOn))))append(previous.key,previous.mode??'exact',lower,end,previous.frequency,previous.pauses,oldCharge);
+      if(oldCharge&&!candidates.some(({key,row})=>source.rules.some(other=>other.id!==rule.id&&ruleOwnsKeyOnDay(other,key,row.usedOn))))append(previousKeys(previous),previous.mode??'exact',lower,end,previous.frequency,previous.pauses,oldCharge);
     }
   }
   return {fixedCosts,usageForecasts,views};
@@ -231,11 +232,12 @@ export function prepareCardFixedRule(source:MonthlySource,today:string,target:{c
   return {rule,fixed,key:fixedRuleEligible(rule)?fixedRuleKey(rule):key,isNew:!registered};
 }
 /** A route change uses the prior actual only until the new card has its own observation. */
-export function editRuleFixedDraft(rule:MerchantRule,draft:RuleFixedCost|undefined,oldKey:string|undefined,state:RuleFixedCost['state'],frequency:CostFrequency,today:string,source?:MonthlySource|null,oldMode:MatchMode='exact'):RuleFixedCost {
-  const key=fixedRuleKey(rule);
-  // Shortening a dated exact name into a matching prefix is a predicate correction, not a new contract.
-  const broadened=!!oldKey&&fixedRouteMatchesKey(key,rule.mode,oldKey)&&(oldMode==='exact'||oldMode===rule.mode||oldMode==='prefix'&&rule.mode==='contains');
-  const changed=!!oldKey&&(oldKey!==key||oldMode!==rule.mode)&&!broadened&&oldKey.indexOf('|')>0&&!!oldKey.slice(oldKey.indexOf('|')+1);
+export function editRuleFixedDraft(rule:MerchantRule,draft:RuleFixedCost|undefined,oldKey:string|undefined,state:RuleFixedCost['state'],frequency:CostFrequency,today:string,source?:MonthlySource|null,oldMode:MatchMode='exact',oldExtras:string[]=[]):RuleFixedCost {
+  // Adding aliases or reordering equivalent predicates keeps the same contract.
+  const keys=fixedRuleKeys(rule);
+  const covered=!!oldKey&&[oldKey,...oldExtras].every(old=>keys.some(k=>fixedRouteMatchesKey(k,rule.mode,old)))&&
+    (oldMode==='exact'||oldMode===rule.mode||oldMode==='prefix'&&rule.mode==='contains');
+  const changed=!!oldKey&&!covered&&oldKey.indexOf('|')>0&&!!oldKey.slice(oldKey.indexOf('|')+1);
   const previous=[...(draft?.previous??[])];
   // Same-day intermediate routes have no effective usage period.
   if(changed&&(!previous.length||draft?.startOn!==today)){
@@ -245,8 +247,8 @@ export function editRuleFixedDraft(rule:MerchantRule,draft:RuleFixedCost|undefin
     if(draft&&draft.startOn<=oldEnd&&!(draft.state==='ended'&&!draft.endOn)&&!(draft.state==='paused'&&!draft.pauses?.some(p=>p.endOn===null))){
       const pauses=(draft.pauses??[]).filter(p=>p.startOn<=oldEnd).map(p=>({...p,endOn:p.endOn===null||p.endOn>oldEnd?oldEnd:p.endOn}));
       const through=new Date(Date.parse(oldEnd+'T00:00:00Z')+86400000).toISOString().slice(0,10);
-      previous.push({key:oldKey!,through,...(oldMode!=='exact'?{mode:oldMode}:{}),startOn:draft.startOn,frequency:draft.frequency,pauses});
-    }else previous.push({key:oldKey!,through:today,...(oldMode!=='exact'?{mode:oldMode}:{})});
+      previous.push({key:oldKey!,...(oldExtras.length?{additionalKeys:oldExtras}:{}),through,...(oldMode!=='exact'?{mode:oldMode}:{}),startOn:draft.startOn,frequency:draft.frequency,pauses});
+    }else previous.push({key:oldKey!,...(oldExtras.length?{additionalKeys:oldExtras}:{}),through:today,...(oldMode!=='exact'?{mode:oldMode}:{})});
   }
   const oldState=draft?ruleFixedState(draft,today):'active';
   const stateChanged=!!draft&&state!==(oldState==='scheduled'?'active':oldState);

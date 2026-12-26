@@ -19,7 +19,7 @@ import { assertAccountRouteContinuity, updateCardDebitRoutes, updatePayrollDepos
 import { encryptAssets, decryptAssets, encryptMonthlyReport, decryptMonthlyReport } from './cloud-crypto.js';
 import { reportRevision, revisedDocument, snapshotHash, type ReportSnapshot, type MonthlyReportDocument } from '../reports/monthly-report.js';
 import { migratableCardCost, legacyRuleFixedCost, ruleOverlapsContract } from '../fixed-costs/rule-fixed-costs.js';
-import { fixedRuleKey, fixedRuleMatchesKey, fixedRouteMatchesKey, emptyRules, mergeRules, detectRuleEditCollisions, labelRuleEditCollisions, type RuleEditCollision, validateRule, validateCategory, listCategories, PALETTE, CATEGORIES, type CategoryDefinition, type CategoryId, type PaletteId, type MerchantRule, type MerchantRulesDocument } from './merchant-rules.js';
+import { fixedRuleKeys, previousKeys, fixedRuleMatchesKey, fixedRouteMatchesKey, emptyRules, mergeRules, detectRuleEditCollisions, labelRuleEditCollisions, type RuleEditCollision, validateRule, validateCategory, listCategories, PALETTE, CATEGORIES, type CategoryDefinition, type CategoryId, type PaletteId, type MerchantRule, type MerchantRulesDocument } from './merchant-rules.js';
 
 const clone=<T>(value:T):T=>structuredClone(value);
 // Field order may change during merge; history array order remains significant.
@@ -36,7 +36,7 @@ function sameCleanupFiles(a:readonly CleanupFile[],b:readonly CleanupFile[]):boo
 
 type FileRef={id:string;etag:string};
 const sameRef=(a:FileRef|null,b:FileRef|null)=>a===null||b===null?a===b:a.id===b.id&&!!a.etag&&a.etag===b.etag;
-const matchesRuleRoute=(rule:MerchantRule,key:string)=>fixedRuleMatchesKey(rule,key)||(rule.fixedCost?.previous??[]).some(p=>fixedRouteMatchesKey(p.key,p.mode??'exact',key));
+const matchesRuleRoute=(rule:MerchantRule,key:string)=>fixedRuleMatchesKey(rule,key)||(rule.fixedCost?.previous??[]).some(p=>previousKeys(p).some(k=>fixedRouteMatchesKey(k,p.mode??'exact',key)));
 function changedContracts(base:AssetsDocument,local:AssetsDocument):Set<string>{
   const before=new Map(originContracts(base).map(x=>[x.id,x])),after=new Map(originContracts(local).map(x=>[x.id,x]));
   return new Set([...new Set([...before.keys(),...after.keys()])].filter(id=>{
@@ -47,7 +47,7 @@ function changedFixedRules(base:MerchantRulesDocument,local:MerchantRulesDocumen
   const before=new Map(base.rules.map(x=>[x.id,x])),after=new Map(local.rules.map(x=>[x.id,x]));
   return new Set([...new Set([...before.keys(),...after.keys()])].filter(id=>{
     const a=before.get(id),b=after.get(id);
-    return !!(a?.fixedCost||b?.fixedCost)&&JSON.stringify([a?.fixedCost,a&&fixedRuleKey(a),a?.mode])!==JSON.stringify([b?.fixedCost,b&&fixedRuleKey(b),b?.mode]);
+    return !!(a?.fixedCost||b?.fixedCost)&&JSON.stringify([a?.fixedCost,a&&fixedRuleKeys(a),a?.mode])!==JSON.stringify([b?.fixedCost,b&&fixedRuleKeys(b),b?.mode]);
   }));
 }
 type Shard={document:CloudDocument;ref:FileRef};

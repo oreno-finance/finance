@@ -59,7 +59,7 @@
             </svg>
           </button>
         </div>
-        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.9.7</button></span><time id="app-updated-at" datetime="2026-12-13">ビルド 2026/12/13 JST</time></div>
+        <div class="sidebar-meta"><span><button type="button" id="release-history-open" aria-haspopup="dialog" aria-controls="release-history-dialog" title="アップデート履歴">Finance v2.10.0</button></span><time id="app-updated-at" datetime="2026-12-26">ビルド 2026/12/26 JST</time></div>
       </div>
       </div>
     </aside>
@@ -271,9 +271,6 @@
                 <div class="rule-fixed-settings">
                   <label class="rules-check" id="rule-fixed-choice"><input type="checkbox" id="rule-fixed-cost"> 固定費として管理する</label>
                   <div id="rule-fixed-fields" hidden>
-                    <div id="rule-fixed-route" hidden>
-                      <label class="rules-field" for="rule-fixed-pattern">固定費にする利用先条件<input id="rule-fixed-pattern" type="text" maxlength="200" list="rule-fixed-pattern-options" autocomplete="off"><datalist id="rule-fixed-pattern-options"></datalist></label>
-                    </div>
                     <label class="rules-field">金額の集計方法<select id="rule-fixed-aggregation"><option value="regular">定期課金（直近の請求額）</option><option value="usage">利用実績（引落月ごとに合算）</option></select></label>
                     <div class="rules-form-pair">
                       <label class="rules-field" id="rule-fixed-state-choice" hidden>契約状態<select id="rule-fixed-state"><option value="active">利用中</option><option value="paused">一時停止</option><option value="ended" hidden disabled>契約終了</option></select></label>
