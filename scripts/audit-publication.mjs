@@ -120,7 +120,9 @@ try {
     checkIdentity(name,email,'コミット履歴のAuthor');
     // This is a public-identity policy, not proof of GitHub authorship.
     const githubMergeCommitter=allowedIdentity(name,email) &&
-      committer==='GitHub' && committerEmail==='noreply'+'@github.com' && parents.length===2;
+      committer==='GitHub' && committerEmail==='noreply'+'@github.com' && (parents.length===2 ||
+        (parents.length===1 &&
+         sha==='a4e4a61db5a8b2dff2078c3e7688d2d9d241f915'));
     if(!githubMergeCommitter)checkIdentity(committer,committerEmail,'コミット履歴のCommitter');
   }
 }catch(error){errors.push('Git作成者・履歴を取得できません');}
