@@ -16,7 +16,7 @@
 }
 /* Rakuten issuer identity is chosen at import, not guessed from ETC purchases. */
 #import-view .import-rakuten-choice{border:1px solid var(--line);flex-wrap:wrap;min-width:0}
-#import-view .import-rakuten-choice legend{font-size:11px;font-weight:700;color:var(--muted);padding:0 4px}
+#import-view .import-rakuten-choice legend{font-size:11px;font-weight:600;color:var(--muted);padding:0 4px}
 #import-view .import-rakuten-choice label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;cursor:pointer}
 #import-view .import-rakuten-choice input{accent-color:var(--accent);width:16px;height:16px;margin:0}
 /* Space the collapsed theme control away from the section separator. */
@@ -67,11 +67,11 @@
   display:flex;align-items:center;justify-content:flex-start;gap:8px;
   min-width:0;min-height:39px;padding:8px 10px;
   border:1px solid var(--line);border-radius:9px;
-  background:var(--panel);color:var(--ink);font-size:11.5px;font-weight:650;
+  background:var(--panel);color:var(--ink);font-size:11.5px;font-weight:600;
   white-space:normal;cursor:pointer;
 }
 #import-view .import-rakuten-choice label.card-setting-choice:has(input:checked){
-  border-color:var(--accent);background:var(--accent-bg);font-weight:750;
+  border-color:var(--accent);background:var(--accent-bg);font-weight:600;
 }
 #import-view .import-rakuten-choice label.card-setting-choice:focus-within{
   outline:2px solid var(--accent);outline-offset:2px;
@@ -84,7 +84,7 @@
 
 /* Billing month remains a fact; the statement payment date can be corrected. */
 #manage-view .manage-fields{grid-template-columns:repeat(4,minmax(0,1fr))}
-#import-payment-date{box-sizing:border-box;max-width:100%;min-width:0;min-height:32px;padding:5px 7px;font-size:12px;font-weight:650;cursor:pointer;color-scheme:light}
+#import-payment-date{box-sizing:border-box;max-width:100%;min-width:0;min-height:32px;padding:5px 7px;font-size:12px;font-weight:600;cursor:pointer;color-scheme:light}
 [data-theme="dark"] #import-payment-date{color-scheme:dark}
 #import-payment-date::-webkit-calendar-picker-indicator{margin:0;padding:0;cursor:pointer}
 #import-payment-date:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -92,17 +92,17 @@
 #manage-payment[hidden],#manage-no-payment[hidden],#import-payment-date[hidden],#detail-date[hidden]{display:none!important}
 #manage-view .manage-fields .manage-fixed-field{
   display:flex;flex-direction:column;gap:7px;min-width:0;
-  color:var(--muted);font-size:11px;font-weight:700;
+  color:var(--muted);font-size:11px;font-weight:600;
 }
 #manage-view .manage-fields .manage-fixed-field output,#manage-view .manage-fields .manage-fixed-field strong{
   display:flex;align-items:center;min-height:40px;width:100%;min-width:0;
   border:1px solid var(--line);border-radius:8px;
   padding:9px 12px;background:var(--bg);color:var(--ink);
-  font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;
+  font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;
   user-select:text;
 }
 @media(max-width:1250px){#manage-view .manage-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#manage-view .manage-fields #manage-payment{display:block;box-sizing:border-box;min-height:40px;font-size:12px;font-weight:650;cursor:pointer;color-scheme:light}
+#manage-view .manage-fields #manage-payment{display:block;box-sizing:border-box;min-height:40px;font-size:12px;font-weight:600;cursor:pointer;color-scheme:light}
 [data-theme="dark"] #manage-view .manage-fields #manage-payment{color-scheme:dark}
 #manage-view .manage-fields #manage-payment::-webkit-calendar-picker-indicator{margin:0;padding:0;cursor:pointer}
 #manage-view .manage-fields #manage-payment:disabled{cursor:default}

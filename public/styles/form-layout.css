@@ -58,7 +58,6 @@ select:not([multiple]):disabled{
   line-height:1.6;
   font-size:12px;
 }
-.rules-form-panel #rule-pattern-help{line-height:1.6}
 
 /* Prioritize the editor: 70% for entry, 30% for review. */
 .assets-recurring-grid{

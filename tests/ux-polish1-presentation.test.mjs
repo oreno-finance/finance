@@ -34,7 +34,7 @@ test('表示文言の整理後も保存・差し替え・照合の確認情報�
  assert.match(main,/button\.disabled = !eligible\.length \|\| batchBusy/);
  const list=main.slice(main.indexOf('function renderRuleList()'),main.indexOf('function openCategoryDialog()'));
  assert.ok(list.length>0);
- assert.match(list,/metaLine\.append\(category \? categoryChip\(category\)/);
+ assert.match(list,/heading\.append\(category \? categoryChip\(category\)/);
  assert.match(list,/metaLine\.append\(cardLabel\)/);
  assert.doesNotMatch(list,/rule\.priority|ruleModes\[|完全一致|前方一致|部分一致/);
  assert.match(html,/id="rule-priority"[^>]*value="100"/);

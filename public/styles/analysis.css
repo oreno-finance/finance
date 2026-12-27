@@ -3,7 +3,7 @@
 .analysis-content{display:grid;gap:16px;min-width:0}
 .analysis-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .analysis-switch{display:flex;gap:3px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:3px;border-radius:11px}
-.analysis-switch-button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;line-height:1.3;font-weight:700;border-radius:8px;padding:10px 13px;cursor:pointer;min-height:36px;white-space:nowrap}
+.analysis-switch-button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;line-height:1.3;font-weight:600;border-radius:8px;padding:10px 13px;cursor:pointer;min-height:36px;white-space:nowrap}
 .analysis-switch-button.selected{color:var(--ink);background:var(--accent-bg);box-shadow:inset 0 0 0 1px var(--accent)}
 .analysis-period-picker{min-height:43px;min-width:130px;max-width:180px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:var(--ink);background:var(--panel);font:inherit;font-size:13px}
 .analysis-range{display:flex;align-items:center;gap:10px;font-size:15px}.analysis-muted{color:var(--muted)}
@@ -28,23 +28,23 @@
 .analysis-bar{display:block;width:100%;border-radius:5px 5px 1px 1px;min-height:2px}
 .analysis-bar-income{background:#278f85}.analysis-bar-expense{background:#d6a25a}
 .analysis-bar-missing{align-self:flex-end;color:var(--muted);font-size:20px}
-.analysis-bar-negative{align-self:flex-end;color:#b65a47;font-weight:800;font-size:20px}
-.analysis-bar-label{font-size:12px;font-weight:700}.analysis-chart-month small{font-size:10px;min-height:13px}
+.analysis-bar-negative{align-self:flex-end;color:#b65a47;font-weight:600;font-size:20px}
+.analysis-bar-label{font-size:12px;font-weight:600}.analysis-chart-month small{font-size:10px;min-height:13px}
 .analysis-table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .analysis-table :is(th,td){padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
-.analysis-table thead th{font-size:11px;color:var(--muted);font-weight:700;background:var(--panel)}
+.analysis-table thead th{font-size:11px;color:var(--muted);font-weight:600;background:var(--panel)}
 .analysis-table tbody tr:last-child :is(td,th){border-bottom:0}
 .analysis-number{text-align:right!important}.analysis-table .analysis-number{font-variant-numeric:tabular-nums}
 .analysis-link{border:none;background:transparent;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline;text-underline-offset:3px;padding:4px 0;white-space:nowrap}
 .analysis-link:hover{opacity:.8}.analysis-detail-table th:first-child{position:sticky;left:0;background:var(--panel);z-index:1;max-width:190px;min-width:120px;overflow:hidden;text-overflow:ellipsis}
 .analysis-detail-table th:not(:first-child),.analysis-detail-table td:not(:first-child){text-align:right}
 .analysis-insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.analysis-insight-line{margin:3px 0;font-size:13px;font-weight:700}
+.analysis-insight-line{margin:3px 0;font-size:13px;font-weight:600}
 .analysis-change-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .analysis-change-columns h3{font-size:13px;margin:4px 0 12px}
 .analysis-change-item{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:9px 0;font-size:12px;border-top:1px solid var(--line)}
 .analysis-change-item strong{white-space:nowrap;font-variant-numeric:tabular-nums}.analysis-increase{color:#b65a47}
-.analysis-group-switch{justify-self:start}.analysis-primary{border:0;color:#fff;background:#287d71;border-radius:9px;padding:11px 16px;font-weight:700;cursor:pointer}
+.analysis-group-switch{justify-self:start}.analysis-primary{border:0;color:#fff;background:#287d71;border-radius:9px;padding:11px 16px;font-weight:600;cursor:pointer}
 .analysis-view button:focus-visible,.analysis-view input:focus-visible,.analysis-view select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:1000px) and (min-width:531px){.analysis-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.analysis-header h1{font-size:27px}.analysis-content{gap:13px}.analysis-panel{padding:14px}.analysis-controls{gap:7px}.analysis-switch-button{padding:9px 11px}.analysis-change-columns{grid-template-columns:1fr}.analysis-period-picker{max-width:100%}}

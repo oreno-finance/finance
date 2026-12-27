@@ -2,7 +2,7 @@
 .subscriptions-content{display:grid;gap:16px;min-width:0}
 .subscriptions-tabs{display:flex;flex-wrap:wrap;gap:8px}
 .subscriptions-tab{background:var(--panel,#f3f5f7);border:1px solid var(--line,#d7dde4);color:inherit;border-radius:9px;padding:10px 14px;cursor:pointer;font:inherit;min-height:40px}
-.subscriptions-tab.selected{border-color:var(--accent,#439d7c);font-weight:700}
+.subscriptions-tab.selected{border-color:var(--accent,#439d7c);font-weight:600}
 .subscriptions-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:14px;min-width:0}
 .subscriptions-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:18px}
 .subscriptions-card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}

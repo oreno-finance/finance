@@ -21,7 +21,7 @@
   color: var(--ink);
   box-sizing: border-box;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .assets-once-dialog .assets-once-choice > label:has(input:checked) {
   border-color: var(--accent);

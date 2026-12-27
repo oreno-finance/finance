@@ -5,7 +5,7 @@
   margin: 0 0 20px;
 }
 .finance-page-heading h1 {
-  margin: 0 0 9px;
+  margin: 0;
   font-size: 30px;
   font-weight: 600;
   line-height: 1.25;
@@ -13,17 +13,16 @@
   color: var(--ink);
 }
 .finance-page-heading .lead {
-  margin: 0;
+  margin: 9px 0 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--muted);
 }
-/* Older views set stronger heading margins, so normalize them explicitly. */
-#future-view > .finance-page-heading,
-#settings-view > .finance-page-heading,
-#assets-view > .finance-page-heading {
-  margin: 0 0 20px;
-}
+/* Empty status and navigation rows must not add space below a heading. */
+#assets-scope-status:empty,
+:is(.home-return-bar,.assets-return-bar):not(:has(> button:not(.hidden))) {display:none}
+#manage-view .manage-index,
+#import-inline-entry > #import-upload-panel {padding-top: 12px}
 #summary-view > .finance-page-heading {
   align-items: flex-start;
 }

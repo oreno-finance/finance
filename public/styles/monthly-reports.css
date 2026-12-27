@@ -20,7 +20,7 @@
 .reports-period-list{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .reports-period-button,.reports-history-button{border:1px solid var(--line);border-radius:8px;padding:7px 12px;background:var(--panel);color:var(--ink);font-size:12px}
 .reports-period-button.selected{border-color:var(--accent);color:var(--accent)}
-.reports-memo-label{font-size:12px;font-weight:700}
+.reports-memo-label{font-size:12px;font-weight:600}
 .reports-memo{width:100%;min-height:85px;max-width:100%;background:var(--panel);color:var(--ink);font-size:13px}
 .reports-panel .save-action{width:auto;display:inline-flex;justify-content:center;margin:0}
 .reports-panel .secondary-action{width:fit-content}

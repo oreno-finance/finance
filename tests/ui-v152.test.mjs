@@ -16,7 +16,8 @@ test('mobile menu X uses its own static, unclipped path',()=>{
 });
 test('main merchant input remains one line and multiple options remain',()=>{
   assert.match(css,/input#rule-pattern\{height:var\(--finance-action-height\)!important;min-height:var\(--finance-action-height\)!important/);
-  assert.match(css,/#rule-pattern-help\{padding:0!important/);
+  assert.doesNotMatch(html,/id="rule-pattern-help"|過去の明細にも適用されます。/);
+  assert.match(html,/id="rule-pattern-add"/);
 });
 test('category draft form is before list and actions distinguish adding to the draft from final save',()=>{
   const modal=html.slice(html.indexOf('<dialog id="categories-dialog"'),html.indexOf('</dialog>',html.indexOf('<dialog id="categories-dialog"')));

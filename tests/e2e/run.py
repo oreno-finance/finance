@@ -1042,7 +1042,7 @@ export function fixtureMicrosoft(instance, user, id){
                       const vault={unlocked:true,loadArchivedReport:async()=>null,loadArchivedReports:async()=>[[],null]};
                       window.reports=reports.initMonthlyReports({source:()=>({source:null}),vault:()=>vault,openMonth:()=>{}});window.reports.openPeriod('2026-12');window.reports.render();
                       window.managerPeriod='2026-12';
-                      nav.bindMonthNavigator($('manage-period-controls'),{previous:$('manage-prev-month'),picker:$('manage-period'),next:$('manage-next-month'),current:$('manage-current-month'),all:$('manage-show-all')},()=>window.managerPeriod,next=>window.managerPeriod=next,()=>({label:'請求月',today:'2026-11',all:()=>window.managerPeriod=''}));
+                      nav.bindMonthNavigator($('manage-period-controls'),{previous:$('manage-prev-month'),picker:$('manage-period'),next:$('manage-next-month'),current:$('manage-current-month')},()=>window.managerPeriod,next=>window.managerPeriod=next,()=>({label:'請求月',today:'2026-11'}));
                       window.showOnly=(id)=>{for(const view of document.querySelectorAll('.workspace .content > :is(section,div)[id$="-view"]'))view.classList.toggle('hidden',view.id!==id);};
                       window.showOnly('summary-view');
                     }''')
@@ -1063,11 +1063,10 @@ export function fixtureMicrosoft(instance, user, id){
                         manager=page.locator('#manage-period-controls')
                         manager.get_by_role('button',name='翌月').click()
                         self.assertEqual(manager.locator('input').input_value(),'2027-01')
-                        manager.get_by_role('button',name='全期間を表示').click()
-                        self.assertEqual(manager.locator('input').input_value(),'')
-                        self.assertEqual(manager.get_by_role('button',name='全期間を表示').get_attribute('aria-pressed'),'true')
+                        self.assertEqual(page.locator('#manage-show-all,#manage-provisional-only').count(),0)
+                        self.assertTrue(manager.locator('#manage-unclassified').is_visible())
                         manager.get_by_role('button',name='前月').click()
-                        self.assertEqual(manager.locator('input').input_value(),'2026-10')
+                        self.assertEqual(manager.locator('input').input_value(),'2026-12')
                         manager.get_by_role('button',name='今月に戻る').click()
                         self.assertEqual(manager.locator('input').input_value(),'2026-11')
                         self.assertTrue(manager.evaluate('(el)=>el.previousElementSibling.tagName==="HEADER"'))
@@ -1093,6 +1092,34 @@ export function fixtureMicrosoft(instance, user, id){
                         self.assertEqual(result['height'],44 if mobile else 40,result);self.assertEqual(result['width'],44 if mobile else 40,result);self.assertTrue(result['fits'],result)
                     for theme in ('light','dark'):
                         page.evaluate('(t)=>document.documentElement.dataset.theme=t',theme)
+                        gaps=page.evaluate('''()=>{
+                          const rect=el=>el.getBoundingClientRect();
+                          const gaps={};
+                          for(const [view,target] of Object.entries({
+                            'reports-view':'#reports-content','subscriptions-view':'#subscriptions-content',
+                            'manage-view':'#manage-period-controls','import-view':'#import-upload-panel',
+                            'assets-page':'.assets-account-layout'
+                          })){
+                            window.showOnly(view);
+                            const root=document.getElementById(view);
+                            if(view==='assets-page'){
+                              root.classList.remove('hidden');
+                              root.querySelector('#assets-lock-message').classList.add('hidden');
+                              root.querySelector('#assets-workspace').classList.remove('hidden');
+                            }
+                            gaps[view]=rect(root.querySelector(target)).top-rect(root.querySelector('.finance-page-heading')).bottom;
+                            const panel=root.querySelector('#import-upload-panel,.manage-index');
+                            if(panel)gaps[view+'-padding']=parseFloat(getComputedStyle(panel).paddingTop);
+                            if(view==='assets-page')root.classList.add('hidden');
+                          }
+                          return gaps;
+                        }''')
+                        self.assertGreater(gaps['reports-view'],0,gaps)
+                        for key,gap in gaps.items():
+                            if key.endswith('-padding'):
+                                self.assertLess(gap,16,gaps)
+                            else:
+                                self.assertAlmostEqual(gap,gaps['reports-view'],delta=1,msg=gaps)
                         page.evaluate("window.showOnly('manage-view')")
                         result=page.locator('#manage-delete').evaluate('''el=>{const s=getComputedStyle(el);return {quiet:el.classList.contains('quiet-action'),danger:el.classList.contains('danger-action'),color:s.color,ink:getComputedStyle(document.querySelector('.workspace')).color,background:s.backgroundColor,border:s.borderTopWidth,decoration:s.textDecorationLine,opacity:Number(s.opacity)}}''')
                         self.assertTrue(result['danger'] and not result['quiet'],result)
@@ -1133,10 +1160,10 @@ export function fixtureMicrosoft(instance, user, id){
                         }''')
                         for item in result['actions']:
                             self.assertEqual(item['font'],'13px',item)
-                            self.assertEqual(item['weight'],'500' if item['secondary'] else '600',item)
+                            self.assertEqual(item['weight'],'400' if item['secondary'] else '600',item)
                             expected = 44 if item['id']=='cloud-login' or width<=630 and item['id']=='assets-recurring-save' else 36 if width<=800 else 40
                             self.assertEqual(item['min'],f'{expected}px',item)
-                            self.assertEqual(item['synthesis'],'auto',item)
+                            self.assertEqual(item['synthesis'],'none',item)
                             if width<=800 and expected==36:
                                 self.assertEqual(item['align'],'center',item)
                                 self.assertEqual(item['padTop'],item['padBottom'],item)
@@ -1386,7 +1413,7 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text(),before)
                     page.evaluate('reconTest.pending()');self.assertEqual(card.count(),0)
                     self.assertIn('46,500円',page.locator('[data-balance-account=rakuten-bank]').inner_text())
-                    self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-history-row').count(),2)
+                    self.assertTrue(page.locator('[data-balance-account=rakuten-bank] .assets-history-all').is_visible())
                     self.assertEqual(page.locator('[data-balance-account=rakuten-bank] .assets-balance').inner_text(),'未取得')
                     page.evaluate('reconTest.loaded()');self.assertEqual(card.count(),1)
                     self.assertEqual(card.locator('.assets-reconcile-footnote').count(),0)
@@ -1423,6 +1450,7 @@ export function fixtureMicrosoft(instance, user, id){
                 finally:context.close()
 
     def test_account_individual_balance_save_and_warning_details(self):
+        from playwright.sync_api import expect
         html=self.offline_document()
         for width,mobile in ((1100,False),(390,True),(320,True)):
             with self.subTest(width=width):
@@ -1458,6 +1486,7 @@ export function fixtureMicrosoft(instance, user, id){
                     recur=page.locator('#assets-recurring-name');recur.fill('Temporary');self.assertTrue(page.evaluate('balanceTest.dirty()'))
                     recur.fill('');self.assertFalse(page.evaluate('balanceTest.dirty()'))
                     rak=page.get_by_role('spinbutton',name='楽天銀行の残高',exact=True);miz=page.get_by_role('spinbutton',name='みずほ銀行の残高',exact=True)
+                    self.assertTrue(rak.evaluate('e=>e.validity.valueMissing'))
                     rak.fill('12345');miz.fill('-1')
                     page.get_by_role('button',name='楽天銀行の残高を保存').click();page.wait_for_function('balanceTest.writes.length===1')
                     self.assertEqual(page.evaluate('balanceTest.writes[0].map(x=>[x.accountId,x.balance])'),[['rakuten-bank',12345]])
@@ -1468,12 +1497,33 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(page.evaluate('balanceTest.writes[1].map(x=>[x.accountId,x.balance])'),[['mizuho-bank',0]])
                     self.assertEqual(miz.input_value(),'');self.assertFalse(page.evaluate('balanceTest.dirty()'))
                     history=page.locator('[data-balance-account=rakuten-bank] .assets-history')
-                    self.assertEqual(history.locator('.assets-history-row').count(),1)
-                    page.evaluate('balanceTest.history(0)');self.assertFalse(history.is_visible())
-                    page.evaluate('balanceTest.history(3)');self.assertEqual(history.locator('.assets-history-row').count(),3);self.assertEqual(history.get_by_role('button',name='すべて見る').count(),0)
-                    page.evaluate('balanceTest.history(15)');self.assertEqual(history.locator('.assets-history-row').count(),3)
-                    history.get_by_role('button',name='すべて見る').click();dialog=page.locator('.assets-history-dialog');self.assertTrue(dialog.is_visible());self.assertEqual(dialog.locator('.assets-history-row').count(),15)
-                    self.assertIn('1,000円',dialog.locator('.assets-history-row').last.inner_text());dialog.get_by_role('button',name='閉じる').click();self.assertFalse(dialog.is_visible());self.assertEqual(errors,[])
+                    dialog=page.locator('.assets-history-dialog')
+                    for count in (1,0,3,15):
+                        page.evaluate('(n)=>balanceTest.history(n)',count)
+                        self.assertEqual(history.locator('.assets-history-row').count(),0)
+                        self.assertEqual(history.is_visible(),count>0)
+                        if not count:continue
+                        history.get_by_role('button',name='すべて見る').click()
+                        self.assertTrue(dialog.is_visible())
+                        self.assertEqual(dialog.locator('.assets-history-row').count(),count)
+                        self.assertIn('1,000円',dialog.locator('.assets-history-row').last.inner_text())
+                        dialog.get_by_role('button',name='閉じる').click()
+                        self.assertFalse(dialog.is_visible())
+                    page.evaluate('balanceTest.fail()')
+                    save=page.get_by_role('button',name='楽天銀行の残高を保存')
+                    save.click()
+                    expect(save).to_be_enabled()
+                    self.assertEqual(page.evaluate('balanceTest.writes.length'),2)
+                    page.evaluate('balanceTest.recover()')
+                    save.click()
+                    page.wait_for_function('balanceTest.writes.length===3')
+                    self.assertEqual(page.evaluate('balanceTest.writes[2].map(x=>[x.accountId,x.balance])'),[['rakuten-bank',1014]])
+                    self.assertTrue(page.evaluate('Date.now()-Date.parse(balanceTest.writes[2][0].observedAt)<60000'))
+                    rak.fill('0')
+                    save.click()
+                    page.wait_for_function('balanceTest.writes.length===4')
+                    self.assertEqual(page.evaluate('balanceTest.writes[3][0].balance'),0)
+                    self.assertEqual(errors,[])
                 finally:context.close()
 
     def test_fixed_cost_editor_modes_and_account_separation(self):
@@ -1817,12 +1867,15 @@ export function fixtureMicrosoft(instance, user, id){
                     page.wait_for_function('window.ordinary.writes.length===1')
                     # Snapshot identity and amount remain bound to the action.
                     history=page.locator('.assets-account-card').filter(has=page.get_by_role('heading',name='楽天銀行',exact=True)).locator('.assets-history')
+                    history.get_by_role('button',name='すべて見る').click()
+                    history=page.locator('.assets-history-dialog')
                     history.get_by_role('button',name='削除').click()
                     page.evaluate('window.ordinary.data.snapshots[0].balance=20000')
                     confirm.get_by_role('button',name='削除する').click();self.assertEqual(page.evaluate('window.ordinary.writes.length'),1)
                     page.evaluate('window.ordinary.assets.render()')
                     history.get_by_role('button',name='削除').click();confirm.get_by_role('button',name='削除する').click()
                     page.wait_for_function('window.ordinary.writes.length===2')
+                    history.get_by_role('button',name='閉じる').click()
                     # Prior-month funding is available regardless of the current day.
                     page.evaluate('window.ordinary.showHome()');funding=page.locator('.home-funding-save:enabled')
                     self.assertIn('期限超過',page.locator('.home-funding-prior').inner_text())
@@ -4199,7 +4252,7 @@ export function fixtureMicrosoft(instance, user, id){
                         contained:n.width>0&&(!s||s.width>0&&s.right<=h.right+1)&&row.scrollWidth<=row.clientWidth+1,
                         ellipsis:[name,...(source?[source]:[])].every(e=>style(e).whiteSpace==='nowrap'&&style(e).textOverflow==='ellipsis'),
                         nameClipped:name.scrollWidth>name.clientWidth,sourceClipped:!!source&&source.scrollWidth>source.clientWidth,
-                        categoryFirst:meta.firstElementChild.classList.contains('category-chip')&&meta.children[1].classList.contains('rules-item-card'),
+                        cardFirst:meta.firstElementChild.classList.contains('rules-item-card')&&!row.querySelector('.category-chip'),
                         actionLine:actionRects.every(r=>Math.abs((r.top+r.bottom)/2-(actionRects[0].top+actionRects[0].bottom)/2)<2),
                         actionContained:actions.scrollWidth<=actions.clientWidth+1&&actionRects.every(r=>r.left>=bounds(row).left&&r.right<=bounds(row).right),
                         mobileOrder:h.bottom<=bounds(meta).top+1&&bounds(meta).bottom<=bounds(actions).top+1,
@@ -4209,7 +4262,7 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertLessEqual(max(x['heading'] for x in layouts)-min(x['heading'] for x in layouts),1,layouts)
                     self.assertTrue(any(x['nameClipped'] for x in layouts),layouts)
                     self.assertTrue(any(x['sourceClipped'] for x in layouts),layouts)
-                    self.assertTrue(all(x['categoryFirst'] and x['actionLine'] and x['actionContained'] for x in layouts),layouts)
+                    self.assertTrue(all(x['cardFirst'] and x['actionLine'] and x['actionContained'] for x in layouts),layouts)
                     self.assertTrue(all(not any(word in x['text'] for word in ('完全一致','前方一致','部分一致','優先 200')) for x in layouts),layouts)
                     if width<=800:self.assertTrue(all(x['mobileOrder'] for x in layouts),layouts)
                     self.assertEqual([x['stateText'] for x in layouts if x['stateCount']],['無効'])
@@ -4607,11 +4660,11 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(page.locator('#rules-view')).to_be_visible();expect(page.locator('#rule-pattern')).to_have_value('NEW SHOP');expect(page.locator('#rule-card')).to_have_value('rakuten-mizuho');expect(page.locator('#rule-mode')).to_have_value('exact')
                     expect(page.locator('#rule-display-name')).to_have_value('');back=page.locator('#rule-back-fixed-costs')
                     expect(back).to_have_text('← 明細管理へ戻る')
-                    expect(page.locator('#rules-order')).to_have_value('category')
+                    self.assertGreaterEqual(back.bounding_box()['y'],page.locator('#rules-view .finance-page-heading').evaluate('h=>h.getBoundingClientRect().bottom'))
+                    expect(page.locator('#rules-order,#rule-pattern-help')).to_have_count(0)
                     expect(page.locator('.rules-category-heading')).to_have_count(2)
-                    page.locator('#rules-order').select_option('priority')
-                    expect(page.locator('.rules-category-heading')).to_have_count(0)
-                    page.locator('#rules-order').select_option('category')
+                    expect(page.locator('.rules-category-heading').last).to_have_text('未分類')
+                    expect(page.locator('#rules-list .rules-item .category-chip')).to_have_count(0)
                     def edit(name):
                         page.locator('.rules-item').filter(has_text=name).get_by_role('button',name='編集').click()
                         expect(back).to_be_visible()
@@ -4975,7 +5028,16 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertEqual(metrics.locator('thead th').all_inner_texts(),['支払方法','利用中の月額換算','利用中の年額換算'])
                     self.assertEqual(metrics.locator('tbody th').all_inner_texts(),['カード払い\n判明分','銀行・現金払い','全体\n判明分'])
                     self.assertEqual(metrics.locator('tbody td').all_inner_texts(),['1,500円','18,000円','2,520円','30,240円','4,020円','48,240円'])
-                    self.assertTrue(metrics.evaluate("t=>{const rows=[...t.tBodies[0].rows], total=rows[2];return total.classList.contains('fixed-cost-total') && rows.slice(0,2).every(r=>[...r.cells].every((c,i)=>parseFloat(getComputedStyle(total.cells[i]).fontSize)>parseFloat(getComputedStyle(c).fontSize)&&parseFloat(getComputedStyle(total.cells[i]).fontWeight)>parseFloat(getComputedStyle(c).fontWeight)));}"))
+                    total=metrics.locator('tbody tr.fixed-cost-total')
+                    self.assertEqual(total.locator('th').inner_text(),'全体\n判明分')
+                    self.assertTrue(metrics.evaluate('''t=>{
+                      const [card,bank,total]=t.tBodies[0].rows;
+                      const size=getComputedStyle(card.cells[1]).fontSize;
+                      return [card,bank].every(row=>[...row.cells].every((cell,i)=>{
+                        const style=getComputedStyle(total.cells[i]);
+                        return style.fontSize===size && Number(style.fontWeight)>Number(getComputedStyle(cell).fontWeight);
+                      }));
+                    }'''))
                     self.assertTrue(metrics.evaluate("t=>t.scrollWidth<=t.clientWidth+1 && [...t.querySelectorAll('th,td')].every(c=>c.scrollWidth<=c.clientWidth+1)"))
                     self.assertTrue(metrics.evaluate("t=>[...t.tBodies[0].rows].every(r=>[...r.cells].every((c,i)=>Math.abs(c.getBoundingClientRect().left-t.tHead.rows[0].cells[i].getBoundingClientRect().left)<1))"))
                     groups=page.locator('.fixed-cost-group');self.assertEqual(groups.count(),2)
@@ -4993,7 +5055,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate('groupFixture.recolor()')
                     badge=groups.locator('.fixed-cost-item').filter(has=page.get_by_text('未取得カード',exact=True)).locator('.category-chip')
                     self.assertEqual(badge.inner_text(),'変更後カテゴリー');self.assertEqual(badge.evaluate("n=>n.style.getPropertyValue('--category-color')"),'#43A778')
-                    self.assertIn('1件',page.locator('#subscriptions-content > .subscriptions-muted').inner_text())
+                    self.assertEqual(page.locator('#subscriptions-content > .subscriptions-muted').count(),0)
                     self.assertTrue(groups.evaluate_all('xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1)'))
                     groups.nth(0).locator('.fixed-cost-item').filter(has_text='未取得カード').get_by_role('button',name='ルールを編集').click()
                     self.assertEqual(page.evaluate('groupEdit.rule.id'),'unknown')

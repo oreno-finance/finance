@@ -17,13 +17,13 @@
 
 /* Two separate settings in one optional disclosure. Each keeps its own save action. */
 .assets-links-panel{margin:15px 0 14px!important;padding:0!important;overflow:hidden}
-.assets-links-panel>summary{padding:15px 18px;cursor:pointer;font-size:13px;font-weight:750;list-style:none;color:var(--ink)}
+.assets-links-panel>summary{padding:15px 18px;cursor:pointer;font-size:13px;font-weight:600;list-style:none;color:var(--ink)}
 .assets-links-panel>summary::-webkit-details-marker{display:none}
 .assets-links-panel[open]>summary{border-bottom:1px solid var(--line)}
 .assets-links-panel:not([open])>.assets-links-grid{display:none!important}
 .assets-links-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:14px;min-width:0;align-items:start}
 .assets-links-grid>.assets-link-card{min-width:0;max-width:100%;height:100%;border:1px solid var(--line);border-radius:12px;background:var(--panel);margin:0!important;padding:16px!important;overflow:visible}
-.assets-links-grid>.assets-link-card h3{font-size:14px;line-height:1.4;font-weight:750;margin:0 0 13px;color:var(--ink)}
+.assets-links-grid>.assets-link-card h3{font-size:14px;line-height:1.4;font-weight:600;margin:0 0 13px;color:var(--ink)}
 .assets-links-grid>.assets-link-card>form{padding:0!important;margin:0!important;max-width:none!important;width:100%;border:0!important;min-width:0}
 .assets-links-grid .assets-nisa-fields{grid-template-columns:minmax(0,1fr)!important;gap:10px}
 .assets-links-grid .assets-nisa-actions,.assets-links-grid .assets-card-debits-actions{gap:8px;flex-wrap:wrap}
@@ -33,7 +33,7 @@
 
 /* A setting used only occasionally, closed by default. */
 #mizuho-plan-panel,#balance-warning-panel,#assets-funding-history-panel{display:block;overflow:hidden;margin:0 0 20px;padding:0!important}
-#mizuho-plan-panel>summary,#balance-warning-panel>summary,#assets-funding-history-panel>summary{padding:16px 18px;cursor:pointer;font-size:13px;font-weight:750;list-style:none;display:flex;align-items:center}
+#mizuho-plan-panel>summary,#balance-warning-panel>summary,#assets-funding-history-panel>summary{padding:16px 18px;cursor:pointer;font-size:13px;font-weight:600;list-style:none;display:flex;align-items:center}
 #mizuho-plan-panel>summary::-webkit-details-marker,#balance-warning-panel>summary::-webkit-details-marker,#assets-funding-history-panel>summary::-webkit-details-marker{display:none}
 #mizuho-plan-panel[open]>summary,#balance-warning-panel[open]>summary,#assets-funding-history-panel[open]>summary{border-bottom:1px solid var(--line)}
 #mizuho-plan-panel:not([open])>form,#balance-warning-panel:not([open])>form{display:none!important}
@@ -71,10 +71,10 @@ html.assets-once-page-locked,html.assets-once-page-locked body{overflow:hidden!i
 
 /* Radio-based matching mode. Keep the original select hidden for existing rule persistence. */
 .rules-form-pair .rule-mode-fieldset{min-width:0;margin:0;padding:0;border:0;display:flex;flex-direction:column;gap:8px}
-.rule-mode-fieldset legend{margin:0 0 8px;font-size:11px;font-weight:750;color:var(--muted)}
+.rule-mode-fieldset legend{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--muted)}
 .rule-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-items:stretch}
 .rule-mode-options label{display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:9px 7px;
-  border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12px;font-weight:650;color:var(--ink);cursor:pointer}
+  border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12px;font-weight:600;color:var(--ink);cursor:pointer}
 .rule-mode-options label:has(input:checked){border-color:var(--accent);background:var(--accent-bg)}
 .rule-mode-options input{width:15px;height:15px;flex:0 0 15px;margin:0;accent-color:var(--accent)}
 .rule-mode-options label:focus-within{outline:2px solid var(--accent);outline-offset:2px}

@@ -21,10 +21,6 @@
   #rules-view .rules-form-panel #rule-pattern-add {
     margin: 0 !important;
   }
-  /* The add button itself explains multiple entries on a narrow screen. */
-  #rules-view .rules-form-panel #rule-pattern-help {
-    display: none;
-  }
   #rules-view .rules-form-panel #rules-form > .rules-form-pair {
     display: flex;
     flex-direction: column;
