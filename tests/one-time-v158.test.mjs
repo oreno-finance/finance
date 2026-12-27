@@ -133,15 +133,15 @@ test('failed OneDrive write cannot mutate local recorded one-time entries',async
   await assert.rejects(vault.upsertOneTime(once('failed')),/failure/);
   assert.equal(vault.assetSettings().oneTime,undefined);
 });
-test('UI registers the modal and shows recent balance history directly, without showing a full-sized form',()=>{
+test('UI registers the modal and keeps balance rows in the full history dialog',()=>{
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
   const css=readFileSync(new URL('../public/styles/cloud-gate.css',import.meta.url),'utf8');
   const ui=readFileSync(new URL('../src/ui/assets-settings.ts',import.meta.url),'utf8');
   assert.match(html,/id="assets-once-add"/);
   assert.match(html,/<dialog id="assets-once-dialog"/);
   assert.match(html,/id="assets-once-list"/);
-  assert.match(ui,/items.slice\(0,3\)/);
-  assert.match(ui,/items.length>3/);
+  assert.match(ui,/history.append\(all\)/);
+  assert.match(ui,/historyList.replaceChildren\(\.\.\.items.map\(rowFor\)\)/);
   assert.match(css,/assets-history-amount\{[^}]*text-align:right/);
 });
 

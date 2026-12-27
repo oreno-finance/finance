@@ -374,7 +374,6 @@ body button.quiet-action[hidden],body button.quiet-action.hidden{display:none!im
 body .workspace .rules-item-actions button[aria-label="編集"]{text-decoration:none;font-size:18px!important}
 @media(max-width:800px){body .workspace button.quiet-action,body dialog button.quiet-action{min-height:36px!important}}
 .assets-history[hidden],.assets-account-calculation:empty{display:none!important}
-.assets-history-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--muted)}
 .assets-history-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;padding:3px 0;align-items:center;font-size:11px}
 .assets-history-amount{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .assets-history-dialog{--modal-width:560px}

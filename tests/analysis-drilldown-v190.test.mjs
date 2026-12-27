@@ -93,7 +93,7 @@ test('UI navigation filters rows by stable original row ID, not array position',
   assert.match(main,/matchingRows\?\.has\(item\.row\.id\)/);
   assert.match(main,/s\.rows\.findIndex\(entry=>entry\.id===row\.id\)/);
   assert.match(main,/drilldownRows=source\?analysisDrilldownMatches/);
-  assert.match(main,/\$\('manage-period-controls'\)\.classList\.toggle\('hidden',!!drilldown\)/);
+  assert.match(main,/\$\('manage-view'\)\.classList\.toggle\('manage-with-drilldown',!!drilldown\)/);
   assert.match(analysis,/openDrilldown\(request:AnalysisDrilldown,context:AnalysisReportContext\|null\)/);
   assert.match(analysis,/drill\(dimension,group\.id,group\.label/);
 });

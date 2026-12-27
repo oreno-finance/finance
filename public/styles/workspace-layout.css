@@ -1,7 +1,6 @@
 /* Finance 1.4.8: readable merchant editor, separate asset forecast view,
    and a mobile layout that prioritizes vertical reading. */
 .future-view{max-width:1350px;min-width:0;margin:0 auto}
-.future-view>.assets-heading{margin:0 0 18px}
 .future-view>#future-panel{margin:0 0 20px;max-width:100%}
 
 /* Desktop: inputs start on the same top edge even when the merchant has metadata. */

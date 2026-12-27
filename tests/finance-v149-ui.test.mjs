@@ -22,7 +22,7 @@ test('sidebar exposes both statement routes directly, with settings at bottom',(
 });
 
 test('management pager navigates by a whole calendar month without rewriting imported statements',()=>{
-  for(const id of ['manage-prev-month','manage-next-month','manage-period','manage-current-month','manage-show-all']){
+  for(const id of ['manage-prev-month','manage-next-month','manage-period','manage-current-month','manage-unclassified']){
     assert.equal(html.split(`id="${id}"`).length-1,1,id);
   }
   assert.doesNotMatch(html,/id="manage-filter-(year|month)"/);

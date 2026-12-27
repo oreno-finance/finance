@@ -60,9 +60,9 @@ test('同一確定明細は再登録しない、別カードは差し替えな�
 test('承認中に対象が変化した場合は差し替えない',async()=>{
  const old=bill('provisional'),incoming=bill('confirmed');const h=harness(old,incoming,async()=>{old.statedTotal=1200;return true;});await h.run();assert.equal(h.ctx.statements.length,2);assert.equal(h.ctx.statements[0],incoming);assert.equal(h.ctx.statements[1],old);
 });
-test('暫定絞り込みは全期間・指定月を扱い、未知状態や確定を含めない',()=>{
+test('指定月の一覧に確定・暫定・状態不明の明細を含める',()=>{
  const records=[bill('confirmed'),bill('provisional'),{...bill('provisional'),billingMonth:'2025-12'},bill('unknown')];
- assert.deepEqual(filteredStatementIndices(records,'all','all',true),[1,2]);assert.deepEqual(filteredStatementIndices(records,'2026','01',true),[1]);assert.deepEqual(filteredStatementIndices(records,'2026','01'),[0,1,3]);
+ assert.deepEqual(filteredStatementIndices(records,'2026','01'),[0,1,3]);
 });
 test('保存ロックの存在・不存在・形式不明・認証失敗を区別し、書き込まない',async()=>{
  let mode='present';const methods=[];const client=new OneDriveTestClient('synthetic-token',async(_url,init)=>{methods.push(init.method??'GET');if(mode==='absent')return Response.json({error:{code:'itemNotFound'}},{status:404});if(mode==='auth')return Response.json({error:{code:'accessDenied'}},{status:403});return Response.json(mode==='invalid'?{id:'synthetic-marker'}:{id:'synthetic-marker',name:'finance-operation-lock',folder:{childCount:0},createdDateTime:'2026-01-01T00:00:00Z'});});client.folderPath=async()=> 'synthetic-parent';

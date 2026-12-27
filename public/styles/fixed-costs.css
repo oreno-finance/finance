@@ -1,7 +1,7 @@
 /* Finance: summary controls below the title; all view widths remain consistent. */
 /* Quiet secondary documentation. Overrides inherited subscriptions large-note styles. */
 #subscriptions-view .fixed-cost-guidance{font-size:12px!important;line-height:1.55!important;font-weight:400!important;color:var(--muted,#687387);margin:13px 0 0}
-#summary-view > .monthly-heading.finance-page-heading{display:block!important;align-items:initial!important;justify-content:initial!important;margin-bottom:12px}
+#summary-view > .monthly-heading.finance-page-heading{display:block!important;align-items:initial!important;justify-content:initial!important}
 #summary-view > .monthly-controls.finance-period-nav{display:flex;justify-content:flex-start;align-items:center;flex-wrap:wrap;width:fit-content;max-width:100%;margin:0 0 20px}
 #summary-view > .monthly-controls #monthly-report-open{width:auto;flex:0 0 auto}
 /* Use the lightweight text action inside the otherwise outlined period navigator. */

@@ -123,6 +123,8 @@ test('uncategorized remains counted but not actionable on home; balance and payr
   assert.ok(monthlyReport(today.slice(0,7),s).unclassifiedCount>0);
   assert.ok(!actions.some(x=>x.kind==='unclassified'));
   assert.ok(actions.some(x=>x.kind==='stale-balance'&&x.target==='assets'));
+  s.assets.snapshots.push(snapshot('other','mizuho-bank',1000,'2026-09-01'),snapshot('fresh','rakuten-bank',200000,today));
+  assert.deepEqual(homeOverview(s,today).actions.filter(x=>x.kind==='stale-balance').map(x=>x.id),['stale:mizuho-bank']);
   s.payroll.ready=false;
   assert.ok(homeOverview(s,today).actions.some(x=>x.kind==='payroll'&&x.target==='settings'));
 });

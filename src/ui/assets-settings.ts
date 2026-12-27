@@ -377,8 +377,11 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     try {
       const prior=balanceDrafts.get(accountId);
       if(vault.hasUnconfirmedSettings)throw new Error('先に設定の保存結果を確認してください。');
-      const sameObservation=prior?.balance===Number(entered);
-      const snapshot=validateSnapshot({id:sameObservation?prior.id:crypto.randomUUID(),accountId,balance:Number(entered),observedAt:sameObservation?prior.observedAt:new Date().toISOString()});
+      const now=new Date().toISOString();
+      const balance=entered===''?latestBalance(vault.assetSettings(),accountId,now)?.balance:amount.valueAsNumber;
+      if(balance===undefined){amount.required=true;amount.reportValidity();return;}
+      const sameObservation=prior?.balance===balance;
+      const snapshot=validateSnapshot({id:sameObservation?prior.id:crypto.randomUUID(),accountId,balance,observedAt:sameObservation?prior.observedAt:now});
       balanceDrafts.set(accountId,snapshot);
       toggleBusy(true);status(node,`${accountName(accountId)}の残高を保存中…`);
       await vault.addBalanceSnapshots([snapshot]);
@@ -767,16 +770,13 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     }
   }
   function renderBalanceHistory(accountId:AssetAccountId,data:Pick<ReturnType<LiveVault['assetSettings']>,'snapshots'>):void {
-    const history=histories.get(accountId)!;history.replaceChildren();
+    amounts.get(accountId)!.required=!latestBalance(data,accountId,new Date().toISOString());
+    histories.get(accountId)!.hidden=!data.snapshots.some(item=>item.accountId===accountId);
+    if(historyAccount!==accountId)return;
     const items=data.snapshots.filter(x=>x.accountId===accountId).sort((a,b)=>b.observedAt.localeCompare(a.observedAt)||b.id.localeCompare(a.id));
-    history.hidden=!items.length;
     const rowFor=(item:BalanceSnapshot)=>{const row=make('div','assets-history-row');row.append(make('span','',formatDateTime(item.observedAt,true)),make('span','assets-history-amount',yen(item.balance)),mutationButton('削除',()=>{void deleteSnapshot(item);},true));return row;};
-    if(items.length){
-      const heading=make('div','assets-history-heading');heading.append(make('span','','記録履歴'));
-      if(items.length>3){const all=addButton('すべて見る',()=>{historyAccount=accountId;historyTitle.textContent=`${accountName(accountId)}の記録履歴`;renderBalanceHistory(accountId,displayAssets()!);historyDialog.showModal();});all.className='quiet-action assets-history-all';heading.append(all);}
-      history.append(heading,...items.slice(0,3).map(rowFor));
-    }
-    if(historyAccount===accountId){historyList.replaceChildren(...items.map(rowFor));if(!items.length)historyList.append(make('p','assets-help','記録履歴はありません。'));}
+    historyList.replaceChildren(...items.map(rowFor));
+    if(!items.length)historyList.append(make('p','assets-help','記録履歴はありません。'));
   }
   function renderBalanceWarnings():void {
     const data=displayAssets();if(!data||balanceWarningDirty)return;
@@ -1159,6 +1159,15 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     fields.append(amountLabel,save);
     fields.addEventListener('submit',event=>{event.preventDefault();void saveSnapshot(account.id);});
     const history=make('div','assets-history');history.hidden=true;histories.set(account.id,history);
+    const all=addButton('すべて見る',()=>{
+      const data=displayAssets();if(!data)return;
+      historyAccount=account.id;
+      historyTitle.textContent=`${account.name}の記録履歴`;
+      renderBalanceHistory(account.id,data);
+      historyDialog.showModal();
+    });
+    all.className='quiet-action assets-history-all';
+    history.append(all);
     const reconciliation=make('div','assets-reconciliation');reconciliationViews.set(account.id,reconciliation);
     const detail=make('div','assets-account-calculation assets-info-text');accountDetails.set(account.id,detail);
     article.append(header,balance,detail,reconciliation,fields,history);
@@ -1272,7 +1281,7 @@ export function initAssetsSettings(getVault:()=>LiveVault|null,getCategories:()=
     status($('assets-payroll-status'),'');
     for(const account of ASSET_ACCOUNTS){
       amounts.get(account.id)!.value='';
-      latestTexts.get(account.id)!.replaceChildren();histories.get(account.id)!.replaceChildren();
+      latestTexts.get(account.id)!.replaceChildren();amounts.get(account.id)!.required=true;
       reconciliationViews.get(account.id)!.replaceChildren();accountDetails.get(account.id)!.replaceChildren();
       histories.get(account.id)!.hidden=true;
     }

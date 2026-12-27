@@ -181,7 +181,6 @@ let manageSort: PreviewSort | null = null; /* finance-v145 */
 const initialCalendar = calendarBillingPeriod();
 let manageYear = initialCalendar.year;
 let manageMonth = initialCalendar.month;
-let manageProvisionalOnly=false;
 let manageUnclassified=false;
 let restoreManagerScroll:(()=>void)|null=null;
 function startManagerDrilldown(request:AnalysisDrilldown|null):void{
@@ -562,7 +561,7 @@ function clearUnlockedFinanceViews():void {
   $<HTMLInputElement>('rules-search').value='';
   summaryUi?.reset();futureUi?.reset();homeUi?.reset();analysisUi?.reset();reportsUi?.reset();subscriptionsUi?.reset();
   statements.splice(0);failedImports.splice(0);activeIndex=-1;
-  manageProvisionalOnly=false;manageUnclassified=false;restoreManagerScroll=null;managerRequestedId=null;
+  manageUnclassified=false;restoreManagerScroll=null;managerRequestedId=null;
   $('cloud-lock-check-result').textContent='';
   // Hidden views and the import render deferral must not retain financial DOM.
   for(const id of ['statement-list','transaction-rows','notice-list','manage-list','manage-rows','manage-drilldown-title','manage-drilldown-description','manage-validation'])$(id).replaceChildren();
@@ -1967,7 +1966,7 @@ function showManagerCount(count:number,matches:Map<string,Set<string>>|null):voi
 }
 function managerIndices(context?:AnalysisReportContext|null): number[] {
   if(!activeAnalysisDrilldown){
-    const indices=filteredStatementIndices(statements, manageYear, manageMonth,manageProvisionalOnly).filter(index=>savedIds.has(statements[index]!)&&!importStaged.has(statements[index]!));
+    const indices=filteredStatementIndices(statements, manageYear, manageMonth).filter(index=>savedIds.has(statements[index]!)&&!importStaged.has(statements[index]!));
     const id=(i:number)=>savedIds.get(statements[i]!)!;
     drilldownRows=ordinaryManagerMatches(indices,i=>statements[i]!,id);
     return manageUnclassified?indices.filter(i=>drilldownRows.has(id(i))):indices;
@@ -1990,9 +1989,7 @@ function renderManagerFilters(context?:AnalysisReportContext|null): number[] { /
   const drilldown=activeAnalysisDrilldown;
   $('manage-drilldown').classList.toggle('hidden',!drilldown);
   $('manage-view').classList.toggle('manage-with-drilldown',!!drilldown);
-  $('manage-period-controls').classList.toggle('hidden',!!drilldown);
-  $('manage-provisional-only').classList.toggle('hidden',!!drilldown);
-  $<HTMLButtonElement>('manage-provisional-only').setAttribute('aria-pressed',String(manageProvisionalOnly));
+
   const indices=managerIndices(context);
   if(drilldown){
     $('manage-drilldown-title').textContent=managerDrilldownTitle(drilldown);
@@ -2017,7 +2014,7 @@ function renderManagerFilters(context?:AnalysisReportContext|null): number[] { /
   return indices;
 }
 let syncManagerPeriod:(()=>void)|undefined;
-const managerPeriodOptions=()=>({label:'請求月',today:localMonth(),all:()=>{if(managerIntentBlocks())return;navigationRequest++;managerRequestedId=null;manageYear='all';manageMonth='all';selectVisibleManagerStatement();renderManager();}});
+const managerPeriodOptions=()=>({label:'請求月',today:localMonth()});
 function manageChangePeriod(period:string):void {
   if (!monthInRange(period,managerPeriodOptions())||managerIntentBlocks()){syncManagerPeriod?.();return;}
   navigationRequest++;managerRequestedId=null;manageYear=period.slice(0,4);manageMonth=period.slice(5);
@@ -2109,12 +2106,12 @@ async function openManagerRule(statement:ParsedStatement,row:ImportRow):Promise<
   if(reuse&&matched?.id!==before?.id)return;
   const drilldown=activeAnalysisDrilldown,fromSummary=manageReturnToSummary,fromHome=returnToHome==='manage';
   const content=document.querySelector<HTMLElement>('.workspace > .content'),scroll=content?.scrollTop??0,windowScroll=window.scrollY;
-  const filters={year:manageYear,month:manageMonth,provisional:manageProvisionalOnly,only:manageUnclassified,sort:manageSort};
+  const filters={year:manageYear,month:manageMonth,only:manageUnclassified,sort:manageSort};
   const scrolls=['#manage-list','#manage-content .table-scroll','#manage-content','.manage-editor'].map(selector=>{
     const node=document.querySelector<HTMLElement>(selector);return {selector,top:node?.scrollTop??0,left:node?.scrollLeft??0};
   });
   const back=()=>{
-    manageYear=filters.year;manageMonth=filters.month;manageProvisionalOnly=filters.provisional;manageUnclassified=filters.only;manageSort=filters.sort;
+    manageYear=filters.year;manageMonth=filters.month;manageUnclassified=filters.only;manageSort=filters.sort;
     managerRequestedId=storedId??null;
     activeAnalysisDrilldown=drilldown;manageReturnToSummary=fromSummary;homeNavigationPending=fromHome;
     activeIndex=statements.findIndex(s=>savedIds.get(s)===storedId);
@@ -2137,7 +2134,7 @@ async function openManagerRule(statement:ParsedStatement,row:ImportRow):Promise<
 function targetManagedRecord(id:string,billingMonth:string|null|undefined):void{
   if(managerIntentBlocks())return;
   activeAnalysisDrilldown=null;analysisDrilldownSeed=null;drilldownRows.clear();
-  manageProvisionalOnly=false;manageUnclassified=false;
+  manageUnclassified=false;
   manageYear=billingMonth&&/^\d{4}-(0[1-9]|1[0-2])$/.test(billingMonth)?billingMonth.slice(0,4):'all';
   manageMonth=manageYear==='all'?'all':billingMonth!.slice(5);
   managerRequestedId=id;
@@ -2195,15 +2192,13 @@ function renderCachedManager():void {
   }
   const request=activeAnalysisDrilldown,result=cachedReportSource(s=>managerScope(s.index.years));
   $('manage-drilldown').classList.toggle('hidden',!request);$('manage-view').classList.toggle('manage-with-drilldown',!!request);
-  $('manage-period-controls').classList.toggle('hidden',!!request);$('manage-provisional-only').classList.toggle('hidden',!!request);
-  $<HTMLButtonElement>('manage-provisional-only').setAttribute('aria-pressed',String(manageProvisionalOnly));
   $<HTMLButtonElement>('manage-manual-zero-open').disabled=true;
   syncManagerPeriod?.();clearCachedManagerDom();
   if(request){$('manage-drilldown-title').textContent=managerDrilldownTitle(request);$('manage-drilldown-description').textContent='支払月で絞り込み中 · カード取引のみ表示';}
   const source=result.source;
   if(!source){if(!cachedManagerDirty())cachedManagerDraft=null;$('manage-empty').querySelector('h3')!.textContent='年度明細を取得してください';$('manage-list').append(div('empty-list',result.status??'この期間の明細は未取得です。'));return;}
   const records=source.records;
-  const ordinary=request?[]:filteredStatementIndices(records.map(r=>r.statement),manageYear,manageMonth,manageProvisionalOnly);
+  const ordinary=request?[]:filteredStatementIndices(records.map(r=>r.statement),manageYear,manageMonth);
   const matches=request?analysisDrilldownMatches(source,request,undefined,manageUnclassified):ordinaryManagerMatches(ordinary,i=>records[i]!.statement,i=>records[i]!.id,source);
   const indices=request?records.map((r,i)=>({r,i})).filter(({r})=>matches?.has(r.id)).sort((a,b)=>(b.r.statement.paymentDate??'').localeCompare(a.r.statement.paymentDate??'')||a.i-b.i).map(({i})=>i):ordinary.filter(i=>!manageUnclassified||matches.has(records[i]!.id));
   if(managerRequestedId){const requested=records.find(r=>r.id===managerRequestedId);cachedManagerSelection=requested?cachedManagerKey(requested):null;managerRequestedId=null;}
@@ -2258,8 +2253,8 @@ function renderManager(): void {
     importedSignatures.set(draft,statementSignature(latest.statement));if(latest.originalId)originalSaved.add(draft);
     if(scoped)scopedStatementBases.set(draft,structuredClone(latest));
     statements.splice(i,1,draft);activeIndex=i;managerRequestedId=null;
-    if(!activeAnalysisDrilldown&&(!filteredStatementIndices([draft],manageYear,manageMonth,manageProvisionalOnly).includes(0))){
-      manageYear=latest.statement.billingMonth?.slice(0,4)??'all';manageMonth=latest.statement.billingMonth?.slice(5)??'all';manageProvisionalOnly=false;
+    if(!activeAnalysisDrilldown&&(!filteredStatementIndices([draft],manageYear,manageMonth).includes(0))){
+      manageYear=latest.statement.billingMonth?.slice(0,4)??'all';manageMonth=latest.statement.billingMonth?.slice(5)??'all';
     }
     cachedManagerDraft=null;
   }else if(!cachedManagerDirty())cachedManagerDraft=null;
@@ -2306,7 +2301,7 @@ function renderManager(): void {
   if (!indices.includes(activeIndex)) activeIndex = indices.find(index=>hasUnsavedChanges(statements[index]!))??indices[0]??-1;
   managerList.replaceChildren();
   for (const index of indices) managerList.append(createStatementEntry(index, false));
-  if (!indices.length) managerList.append(div('empty-list', activeAnalysisDrilldown||manageUnclassified?'この条件に一致する明細はありません。':manageProvisionalOnly?'暫定明細はありません。':statements.length?'この年月の明細はありません。':'明細がありません。'));
+  if (!indices.length) managerList.append(div('empty-list', activeAnalysisDrilldown||manageUnclassified?'この条件に一致する明細はありません。':statements.length?'この年月の明細はありません。':'明細がありません。'));
   const s = indices.includes(activeIndex) ? active() : undefined;
   const empty = $('manage-empty');
   empty.classList.toggle('hidden', !!s);
@@ -4048,14 +4043,8 @@ function bindManagerControls():void{
       renderManager();
     });
   }
-  $('manage-provisional-only').addEventListener('click',()=>{
-    if(managerIntentBlocks())return;
-    navigationRequest++;managerRequestedId=null;manageProvisionalOnly=!manageProvisionalOnly;
-    if(manageProvisionalOnly){manageYear='all';manageMonth='all';}
-    selectVisibleManagerStatement();renderManager();
-  });
   syncManagerPeriod=bindMonthNavigator($('manage-period-controls'),{
-    previous:$<HTMLButtonElement>('manage-prev-month'),picker:$<HTMLInputElement>('manage-period'),next:$<HTMLButtonElement>('manage-next-month'),current:$<HTMLButtonElement>('manage-current-month'),all:$<HTMLButtonElement>('manage-show-all')
+    previous:$<HTMLButtonElement>('manage-prev-month'),picker:$<HTMLInputElement>('manage-period'),next:$<HTMLButtonElement>('manage-next-month'),current:$<HTMLButtonElement>('manage-current-month')
   },()=>manageYear==='all'||manageMonth==='all'?'':`${manageYear}-${manageMonth}`,manageChangePeriod,managerPeriodOptions);
   $('manage-clear-changes').addEventListener('click',clearManagerChanges);
   $('manage-confirm-statement').addEventListener('click',()=>{void confirmManagedStatement();});
