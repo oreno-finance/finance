@@ -6,7 +6,7 @@
 .points-benefits-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px}
 .points-benefits-row{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
 .points-benefits-card{display:flex;flex-direction:column;gap:4px;min-width:0}
-.points-benefits-card>span{font-size:12px;font-weight:700;color:var(--ink);overflow-wrap:anywhere}
+.points-benefits-card>span{font-size:12px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .points-benefits-card>small{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .points-benefits-row>strong{font-size:14px;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .points-benefits-empty{font-size:12px;color:var(--muted)}

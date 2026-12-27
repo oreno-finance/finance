@@ -2758,13 +2758,12 @@ function renderRuleList():void {
   syncRuleReset();
   const list=$('rules-list');list.replaceChildren();
   if(!current.length)list.append(div('empty-list',query?'該当するルールがありません。':'利用先ルールはまだありません。'));
-  const grouped=$<HTMLSelectElement>('rules-order').value==='category';
   const rank=new Map(definitions.map((c,i)=>[c.id,i]));
   const group=(rule:MerchantRule)=>rank.get(rule.categoryId??'')??definitions.length;
-  if(grouped)current.sort((a,b)=>group(a)-group(b));
+  current.sort((a,b)=>group(a)-group(b));
   let previous=-1;
   for(const rule of current){
-    if(grouped&&previous!==group(rule)){
+    if(previous!==group(rule)){
       previous=group(rule);
       const heading=document.createElement('h3'),category=categoryById(rule.categoryId,definitions);
       heading.className='rules-category-heading';
@@ -2780,8 +2779,6 @@ function renderRuleList():void {
     main.append(heading);
     const card=rule.cardId?cardDisplayName(rule.cardId)??rule.cardId:'全カード';
     const metaLine=div('rules-item-meta-line');
-    const category=categoryById(rule.categoryId,definitions);
-    metaLine.append(category?categoryChip(category):div('category-chip manage-uncategorized','未分類'));
     const cardLabel=div('rules-item-meta rules-item-card',card);cardLabel.title=card;metaLine.append(cardLabel);
     if(rule.fixedCost&&ruleFixedState(rule.fixedCost,ruleToday())!=='ended')metaLine.append(div('rules-item-meta',ruleFixedState(rule.fixedCost,ruleToday())==='paused'?'固定費・停止中':'固定費'));
     main.append(metaLine);
@@ -3921,7 +3918,6 @@ function initTheme(): void {
 }
 
 function bindMerchantRuleControls():void {
-  $('rules-order').addEventListener('change',renderRuleList);
   $('rules-search').addEventListener('input',renderRuleList);
   for(const card of CARDS){
     const opt=document.createElement('option');opt.value=card.id;opt.textContent=card.name;

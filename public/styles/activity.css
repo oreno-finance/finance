@@ -14,7 +14,7 @@
 .toast.activity-toast.visible {visibility:visible;opacity:1;transform:translateX(0) scale(1);transition-delay:0s}
 .activity-toast .activity-icon {position:relative;display:grid;place-items:center;flex:0 0 21px;
   width:21px;height:21px;border-radius:100%;border:1.6px solid #94b3c7;color:#c6e5f3;font-size:13px}
-.activity-toast .activity-icon::before {content:'i';font-weight:750;font-style:normal}
+.activity-toast .activity-icon::before {content:'i';font-weight:600;font-style:normal}
 .activity-toast[data-kind="good"] .activity-icon {border-color:#80d6b5;color:#98e4c8}
 .activity-toast[data-kind="good"] .activity-icon::before {content:'✓'}
 .activity-toast[data-kind="warn"] .activity-icon {border-color:#e4c08b;color:#efcf97}
@@ -28,7 +28,7 @@
 .activity-toast .activity-action:focus-visible{outline:2px solid #b7e5fc;outline-offset:3px}
 @keyframes finance-activity-spin {to{transform:rotate(360deg)}}
 /* Tooltip escapes the clipped side rail and is hidden during temporary expansion. */
-.sidebar-tooltip {position:fixed;z-index:320;background:#18263c;color:#fff;font-size:12px;font-weight:650;
+.sidebar-tooltip {position:fixed;z-index:320;background:#18263c;color:#fff;font-size:12px;font-weight:600;
   padding:8px 11px;line-height:1.3;border:1px solid #506077;border-radius:8px;box-shadow:0 7px 18px #101b3040;white-space:nowrap;pointer-events:none}
 .sidebar-tooltip[hidden]{display:none!important}
 .activity-toast .activity-dismiss{pointer-events:auto;flex:0 0 28px;min-width:28px;min-height:28px;
@@ -40,7 +40,7 @@
 @media(prefers-reduced-motion:reduce){.toast.activity-toast{transition:none!important}.activity-toast[data-kind="working"] .activity-icon{animation-duration:1.8s}}
 
 /* Operation results are session-local, not a financial notification inbox. */
-.activity-log-panel > summary .activity-log-count{margin-left:auto;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
+.activity-log-panel > summary .activity-log-count{margin-left:auto;color:var(--muted);font-size:12px;font-weight:400;white-space:nowrap}
 .activity-log-panel > summary::after{margin-left:0}
 .activity-log-list{max-height:320px;overflow-y:auto;overflow-x:hidden;min-width:0;scrollbar-gutter:stable;overscroll-behavior-y:contain;overflow-anchor:none}
 .activity-log-list:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

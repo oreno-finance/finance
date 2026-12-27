@@ -244,11 +244,11 @@
         </section>
 
         <section id="rules-view" class="hidden rules-view" aria-label="利用先ルールの管理">
-          <button type="button" id="rule-back-fixed-costs" class="secondary-action" hidden>← 固定費管理へ戻る</button>
           <div class="rules-heading finance-page-heading">
 
             <h1>利用先ルール<span class="accent-dot">.</span></h1>
           </div>
+          <button type="button" id="rule-back-fixed-costs" class="secondary-action" hidden>← 固定費管理へ戻る</button>
           <div id="rules-lock-message" class="panel rules-lock-message hidden">ルールの管理には、OneDriveへの接続と保管庫のロック解除が必要です。</div>
           <div id="rules-workspace" class="rules-workspace hidden">
             <section class="panel rules-form-panel" aria-labelledby="rules-editor-title">
@@ -260,7 +260,6 @@
                   <input id="rule-pattern" type="text" maxlength="200" required placeholder="AA運送" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore="true">
                   <button type="button" id="rule-add-source" class="quiet-action" hidden></button>
                   <div id="rule-pattern-alternatives" class="rule-pattern-alternatives"></div>
-                  <p id="rule-pattern-help" class="rules-help">過去の明細にも適用されます。</p>
                 </div>
                 <div class="rules-form-pair">
                   <label class="rules-field" for="rule-card">対象カード
@@ -307,7 +306,7 @@
               </form>
             </section>
             <section class="panel rules-list-panel" aria-labelledby="rules-list-title">
-              <div class="panel-heading"><div><h2 id="rules-list-title">登録済みルール</h2></div><div class="rules-list-tools"><select id="rules-order" aria-label="ルールの並び順"><option value="category">カテゴリー順</option><option value="priority">優先順位順</option></select><span id="rules-list-count" class="pill neutral">0件</span></div></div>
+              <div class="panel-heading"><div><h2 id="rules-list-title">登録済みルール</h2></div><span id="rules-list-count" class="pill neutral">0件</span></div>
               <label class="rules-field" for="rules-search">ルールを検索<input id="rules-search" type="search" placeholder="利用先名・表示名で検索"></label>
               <div id="rules-list" class="rules-list"></div>
               <p id="rules-sync-status" class="rules-sync-status" role="status" aria-live="polite"></p>

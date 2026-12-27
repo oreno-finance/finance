@@ -13,10 +13,10 @@
 #startup-recovery .startup-recovery-symbol {
   flex:0 0 34px;display:grid;place-items:center;width:34px;height:34px;
   border:1px solid #e5ebf2;border-radius:10px;background:#f2f6f9;color:#48627b;
-  font-size:18px;font-weight:750;line-height:1;
+  font-size:18px;font-weight:600;line-height:1;
 }
 #startup-recovery .startup-recovery-heading {flex:1;min-width:0;padding-top:1px}
-#startup-recovery strong {display:block;margin:0;font-size:14px;line-height:1.5;font-weight:750;letter-spacing:-.02em;color:inherit}
+#startup-recovery strong {display:block;margin:0;font-size:14px;line-height:1.5;font-weight:600;letter-spacing:-.02em;color:inherit}
 #startup-recovery .startup-recovery-description {margin:4px 0 0;color:#66788a;font-size:12px;line-height:1.6}
 #startup-recovery .startup-recovery-actions {
   display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:8px;
@@ -25,7 +25,7 @@
 #startup-recovery .startup-recovery-actions button {
   box-sizing:border-box;flex:0 0 auto;width:auto;min-width:0;min-height:38px;padding:8px 12px;
   border:1px solid transparent;border-radius:9px;background:transparent;
-  color:#566b80;font:inherit;font-size:12px;font-weight:700;
+  color:#566b80;font:inherit;font-size:12px;font-weight:600;
   line-height:1.45;text-align:center;white-space:nowrap;cursor:pointer;
   transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease;
 }

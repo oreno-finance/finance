@@ -4,7 +4,7 @@
   box-sizing:border-box;min-height:var(--finance-action-height);height:var(--finance-action-height);margin:0;border:1px solid var(--line);border-radius:var(--radius-control);
   background:var(--panel);color:var(--ink);font:inherit;font-size:13px;line-height:1.25;padding:7px 10px;
 }
-.finance-period-nav>button{min-width:var(--finance-action-height);display:inline-flex;align-items:center;justify-content:center;font-weight:650}
+.finance-period-nav>button{min-width:var(--finance-action-height);display:inline-flex;align-items:center;justify-content:center;font-weight:400}
 .finance-period-nav>input,.finance-period-nav>select{width:148px;min-width:0;max-width:148px;font-variant-numeric:tabular-nums}
 .finance-period-nav>button[aria-label="前月"],.finance-period-nav>button[aria-label="翌月"],.finance-period-nav>button[aria-label="前年"],.finance-period-nav>button[aria-label="翌年"]{width:var(--finance-action-height);padding:1px 5px;font-size:19px;line-height:1}
 .finance-period-nav>button[aria-pressed="true"],.finance-period-nav>button:not(:disabled):hover{border-color:var(--accent);background:var(--accent-bg)}

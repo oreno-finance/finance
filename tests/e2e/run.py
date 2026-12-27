@@ -1160,10 +1160,10 @@ export function fixtureMicrosoft(instance, user, id){
                         }''')
                         for item in result['actions']:
                             self.assertEqual(item['font'],'13px',item)
-                            self.assertEqual(item['weight'],'500' if item['secondary'] else '600',item)
+                            self.assertEqual(item['weight'],'400' if item['secondary'] else '600',item)
                             expected = 44 if item['id']=='cloud-login' or width<=630 and item['id']=='assets-recurring-save' else 36 if width<=800 else 40
                             self.assertEqual(item['min'],f'{expected}px',item)
-                            self.assertEqual(item['synthesis'],'auto',item)
+                            self.assertEqual(item['synthesis'],'none',item)
                             if width<=800 and expected==36:
                                 self.assertEqual(item['align'],'center',item)
                                 self.assertEqual(item['padTop'],item['padBottom'],item)
@@ -4252,7 +4252,7 @@ export function fixtureMicrosoft(instance, user, id){
                         contained:n.width>0&&(!s||s.width>0&&s.right<=h.right+1)&&row.scrollWidth<=row.clientWidth+1,
                         ellipsis:[name,...(source?[source]:[])].every(e=>style(e).whiteSpace==='nowrap'&&style(e).textOverflow==='ellipsis'),
                         nameClipped:name.scrollWidth>name.clientWidth,sourceClipped:!!source&&source.scrollWidth>source.clientWidth,
-                        categoryFirst:meta.firstElementChild.classList.contains('category-chip')&&meta.children[1].classList.contains('rules-item-card'),
+                        cardFirst:meta.firstElementChild.classList.contains('rules-item-card')&&!row.querySelector('.category-chip'),
                         actionLine:actionRects.every(r=>Math.abs((r.top+r.bottom)/2-(actionRects[0].top+actionRects[0].bottom)/2)<2),
                         actionContained:actions.scrollWidth<=actions.clientWidth+1&&actionRects.every(r=>r.left>=bounds(row).left&&r.right<=bounds(row).right),
                         mobileOrder:h.bottom<=bounds(meta).top+1&&bounds(meta).bottom<=bounds(actions).top+1,
@@ -4262,7 +4262,7 @@ export function fixtureMicrosoft(instance, user, id){
                     self.assertLessEqual(max(x['heading'] for x in layouts)-min(x['heading'] for x in layouts),1,layouts)
                     self.assertTrue(any(x['nameClipped'] for x in layouts),layouts)
                     self.assertTrue(any(x['sourceClipped'] for x in layouts),layouts)
-                    self.assertTrue(all(x['categoryFirst'] and x['actionLine'] and x['actionContained'] for x in layouts),layouts)
+                    self.assertTrue(all(x['cardFirst'] and x['actionLine'] and x['actionContained'] for x in layouts),layouts)
                     self.assertTrue(all(not any(word in x['text'] for word in ('完全一致','前方一致','部分一致','優先 200')) for x in layouts),layouts)
                     if width<=800:self.assertTrue(all(x['mobileOrder'] for x in layouts),layouts)
                     self.assertEqual([x['stateText'] for x in layouts if x['stateCount']],['無効'])
@@ -4660,11 +4660,11 @@ export function fixtureMicrosoft(instance, user, id){
                     expect(page.locator('#rules-view')).to_be_visible();expect(page.locator('#rule-pattern')).to_have_value('NEW SHOP');expect(page.locator('#rule-card')).to_have_value('rakuten-mizuho');expect(page.locator('#rule-mode')).to_have_value('exact')
                     expect(page.locator('#rule-display-name')).to_have_value('');back=page.locator('#rule-back-fixed-costs')
                     expect(back).to_have_text('← 明細管理へ戻る')
-                    expect(page.locator('#rules-order')).to_have_value('category')
+                    self.assertGreaterEqual(back.bounding_box()['y'],page.locator('#rules-view .finance-page-heading').evaluate('h=>h.getBoundingClientRect().bottom'))
+                    expect(page.locator('#rules-order,#rule-pattern-help')).to_have_count(0)
                     expect(page.locator('.rules-category-heading')).to_have_count(2)
-                    page.locator('#rules-order').select_option('priority')
-                    expect(page.locator('.rules-category-heading')).to_have_count(0)
-                    page.locator('#rules-order').select_option('category')
+                    expect(page.locator('.rules-category-heading').last).to_have_text('未分類')
+                    expect(page.locator('#rules-list .rules-item .category-chip')).to_have_count(0)
                     def edit(name):
                         page.locator('.rules-item').filter(has_text=name).get_by_role('button',name='編集').click()
                         expect(back).to_be_visible()
@@ -5055,7 +5055,7 @@ export function fixtureMicrosoft(instance, user, id){
                     page.evaluate('groupFixture.recolor()')
                     badge=groups.locator('.fixed-cost-item').filter(has=page.get_by_text('未取得カード',exact=True)).locator('.category-chip')
                     self.assertEqual(badge.inner_text(),'変更後カテゴリー');self.assertEqual(badge.evaluate("n=>n.style.getPropertyValue('--category-color')"),'#43A778')
-                    self.assertIn('1件',page.locator('#subscriptions-content > .subscriptions-muted').inner_text())
+                    self.assertEqual(page.locator('#subscriptions-content > .subscriptions-muted').count(),0)
                     self.assertTrue(groups.evaluate_all('xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1)'))
                     groups.nth(0).locator('.fixed-cost-item').filter(has_text='未取得カード').get_by_role('button',name='ルールを編集').click()
                     self.assertEqual(page.evaluate('groupEdit.rule.id'),'unknown')

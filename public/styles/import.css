@@ -2,7 +2,7 @@
 .import-panel{min-height:0}
 .import-methods{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .import-methods .import-paste-details{min-width:0;border:1px solid var(--line);border-radius:12px;padding:0;overflow:hidden}
-.import-paste-details>summary{cursor:pointer;padding:13px 16px;font-size:12px;font-weight:650;color:var(--ink)}
+.import-paste-details>summary{cursor:pointer;padding:13px 16px;font-size:12px;font-weight:600;color:var(--ink)}
 .import-paste-details[open]>summary{border-bottom:1px solid var(--line)}
 .import-paste-body{display:grid;gap:10px;padding:13px 15px}
 .import-paste-body textarea{min-height:115px;max-width:100%;width:100%;box-sizing:border-box}
@@ -30,14 +30,14 @@
 @media(min-width:801px){#import-view:not(.has-import-drafts) .import-inline-entry .dropzone{min-height:156px!important;height:auto!important;padding:22px 18px}}
 #import-view:not(.has-import-drafts):not(.hidden){min-height:0!important;height:auto!important;display:block!important}
 .import-page-heading{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:10px}
-.import-page-heading .import-add-open{width:auto;flex:0 0 auto;min-height:33px;margin:0;padding:7px 12px;font-size:12px;font-weight:700;white-space:nowrap;border-radius:9px}
+.import-page-heading .import-add-open{width:auto;flex:0 0 auto;min-height:33px;margin:0;padding:7px 12px;font-size:12px;font-weight:600;white-space:nowrap;border-radius:9px}
 .import-page-heading .import-add-open.hidden{display:none!important}
 .manual-zero-heading-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-width:0;max-width:100%;margin-inline-start:auto}
 .manual-zero-form{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
 .manual-zero-form .card-setting-field{max-width:none}
 .manual-zero-form .card-setting-field :is(select,input){min-height:max(42px,var(--finance-action-height,42px))}
 .manual-zero-amount{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg)}
-.manual-zero-amount>span{font-size:12px;font-weight:650;color:var(--muted)}
+.manual-zero-amount>span{font-size:12px;font-weight:600;color:var(--muted)}
 .manual-zero-amount>strong{font-size:24px;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums}
 .manual-zero-form #manual-zero-error{color:var(--bad,#b91c1c)}
 /* Reuse the established Finance native-dialog visual language. */
